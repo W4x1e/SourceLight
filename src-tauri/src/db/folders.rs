@@ -345,11 +345,54 @@ fn move_folder(conn: &mut Connection, id: i32, old: &str, new_path: &str) -> Res
             }
         }
     }
+    move_shoots(&tx, old, new_path)?;
     tx.execute(
         "UPDATE library_folders SET path = ?2 WHERE id = ?1",
         params![id, new_path],
     )?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Takes the shoots imported into `old` along to `new`: their files, which they
+/// know by path, and where they went, which finishing a backup starts from.
+fn move_shoots(tx: &Connection, old: &str, new: &str) -> Result<()> {
+    let files: Vec<(i32, String)> = tx
+        .prepare("SELECT shoot_id, path FROM shoot_files")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let moved: Vec<(i32, String, String)> = files
+        .into_iter()
+        .filter_map(|(shoot, path)| moved_path(&path, old, new).map(|to| (shoot, path, to)))
+        .collect();
+    // All out before any goes in, so a new path that is another's old one
+    // is never in the way.
+    let mut out = tx.prepare("DELETE FROM shoot_files WHERE shoot_id = ?1 AND path = ?2")?;
+    for (shoot, path, _) in &moved {
+        out.execute(params![shoot, path])?;
+    }
+    let mut back =
+        tx.prepare("INSERT OR IGNORE INTO shoot_files (shoot_id, path) VALUES (?1, ?2)")?;
+    for (shoot, _, to) in &moved {
+        back.execute(params![shoot, to])?;
+    }
+    let shoots: Vec<(i32, String)> = tx
+        .prepare("SELECT id, destination FROM shoots")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (shoot, destination) in shoots {
+        let to = if Path::new(&destination) == Path::new(old) {
+            Some(new.to_string())
+        } else {
+            moved_path(&destination, old, new)
+        };
+        if let Some(to) = to {
+            tx.execute(
+                "UPDATE shoots SET destination = ?2 WHERE id = ?1",
+                params![shoot, to],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -448,13 +491,21 @@ pub fn relink_candidate(
 
 /// Points a master row — and every virtual copy of it, which shares its file —
 /// at the file's new location, keeping everything else: rating, flag, label,
-/// tags, place, faces, edits, collections. Clears the missing mark.
+/// tags, place, faces, edits, collections, and its card import's shoot, which
+/// knows its photos by path. Clears the missing mark.
 pub fn relink(conn: &Connection, id: i32, new_path: &str, new_filename: &str) -> Result<()> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE OR REPLACE shoot_files SET path = ?2
+          WHERE path = (SELECT path FROM photos WHERE id = ?1)",
+        params![id, new_path],
+    )?;
+    tx.execute(
         "UPDATE photos SET path = ?2, filename = ?3, missing = 0
          WHERE id = ?1 OR variant_of = ?1",
         params![id, new_path, new_filename],
     )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -725,6 +776,41 @@ mod tests {
         for photo in [copy, old_copy] {
             assert!(get_photo(&conn, photo).unwrap().is_some(), "photo {photo}");
         }
+    }
+
+    /// A shoot knows its photos by path, so it follows them: when their
+    /// folder is located somewhere else, and when a scan finds one moved.
+    #[test]
+    fn a_shoot_follows_its_photos() {
+        let mut conn = open_memory().unwrap();
+        let (a, b) = (native(r"C:\Photos\Wed\a.arw"), native(r"C:\Photos\Wed\b.arw"));
+        photo_at(&conn, 1, &a);
+        photo_at(&conn, 2, &b);
+        let (old, new) = (native(r"C:\Photos"), native(r"E:\Moved"));
+        let folder = add_library_folder(&mut conn, &old).unwrap();
+        let shoot = create_shoot(&mut conn, "Wed", "E:/", &old, &[a, b]).unwrap();
+        let inside = create_shoot(
+            &mut conn,
+            "Inside",
+            "E:/",
+            &native(r"C:\Photos\Wed"),
+            &[],
+        )
+        .unwrap();
+        let elsewhere = create_shoot(&mut conn, "Other", "E:/", &native(r"D:\Other"), &[]).unwrap();
+
+        move_folder(&mut conn, folder, &old, &new).unwrap();
+        assert_eq!(shoot_photo_ids(&conn, shoot).unwrap(), [1, 2]);
+        let (to, _, files) = shoot_backup_plan(&conn, shoot).unwrap();
+        assert_eq!(to, new);
+        assert!(files.iter().all(|f| Path::new(f).starts_with(&new)));
+        let dest = |id| shoot_backup_plan(&conn, id).unwrap().0;
+        assert_eq!(dest(inside), native(r"E:\Moved\Wed"));
+        assert_eq!(dest(elsewhere), native(r"D:\Other"));
+
+        let renamed = native(r"E:\Moved\Smith\a.arw");
+        relink(&conn, 1, &renamed, "a.arw").unwrap();
+        assert_eq!(shoot_photo_ids(&conn, shoot).unwrap(), [1, 2]);
     }
 
     /// Locate onto or from a drive root: the folder keeps the root's
