@@ -721,6 +721,23 @@ struct Scan {
     /// Every capture-date field's value, `None` for one that isn't a whole
     /// time: a merge replaces them only if each is one it may.
     dates: Vec<Option<chrono::NaiveDateTime>>,
+    /// Where the packet says the photo was taken, as (qualified name, value).
+    /// The app reads no location from a sidecar, so `meta` never holds one,
+    /// but [`same_content`] has to see one that changed.
+    located: Vec<(&'static str, String)>,
+}
+
+/// The location property `n` is, by its usual qualified name.
+fn location_property(n: &Name) -> Option<&'static str> {
+    use crate::export::location::{XMP_NAMESPACES, XMP_PROPERTIES};
+    XMP_PROPERTIES.into_iter().find(|p| {
+        let Some((prefix, local)) = p.split_once(':') else {
+            return false;
+        };
+        XMP_NAMESPACES
+            .iter()
+            .any(|(known, ns)| *known == prefix && n.is(ns, local))
+    })
 }
 
 /// A list property: which one an `rdf:li` belongs to.
@@ -790,6 +807,8 @@ enum Capture {
     /// An item of a list, with its `xml:lang`.
     Item(List, Option<String>),
     Simple(Name),
+    /// A location property, by its qualified name.
+    Located(&'static str),
 }
 
 /// A region being read.
@@ -989,6 +1008,7 @@ impl Scanner {
             self.out.meta.region_dims = Some((w, h));
         }
         self.out.meta.captured = self.date_original.or(self.date_created);
+        self.out.located.sort();
         self.out.regions = (!self.all_regions.is_empty()).then(|| fingerprint(&self.all_regions));
         self.out
     }
@@ -1017,6 +1037,10 @@ fn scan(xml: &str) -> Result<Scan> {
     let mut list: Option<(List, usize)> = None;
     let mut regions_at: Option<usize> = None;
     let mut region_at: Option<usize> = None;
+    // The depth of `rdf:RDF`. A photo's own properties are attributes of the
+    // `rdf:Description` in it, or elements in that; a `City` any deeper is some
+    // structure's, such as a contact address.
+    let mut rdf_at: Option<usize> = None;
     // The element whose text is being read, and its depth. Text accumulates
     // in `buf`: quick-xml emits each entity (`&amp;`) as its own event,
     // splitting an element's text into pieces, so a keyword like "a & b"
@@ -1037,6 +1061,9 @@ fn scan(xml: &str) -> Result<Scan> {
                 }
                 let name = Name::of(reader.resolver().resolve_element(e.name()));
                 let is_li = name.is(RDF_NS, "li");
+                if rdf_at.is_none() && name.is(RDF_NS, "RDF") {
+                    rdf_at = Some(at);
+                }
 
                 // An item of the region list is a region. It opens before its
                 // attributes are read, since they may be its fields.
@@ -1058,7 +1085,13 @@ fn scan(xml: &str) -> Result<Scan> {
                         continue;
                     }
                     let n = Name::of(reader.resolver().resolve_attribute(attr.key));
-                    s.simple(&n, &decode(&attr.value));
+                    let value = decode(&attr.value);
+                    if rdf_at.is_some_and(|rdf| at == rdf + 1) {
+                        if let Some(property) = location_property(&n) {
+                            s.out.located.push((property, value.trim().to_string()));
+                        }
+                    }
+                    s.simple(&n, &value);
                 }
 
                 if empty {
@@ -1084,6 +1117,11 @@ fn scan(xml: &str) -> Result<Scan> {
                         }
                     } else if s.wants_text(&name) {
                         capture = Some((Capture::Simple(name), at));
+                        buf.clear();
+                    } else if let Some(property) =
+                        location_property(&name).filter(|_| rdf_at.is_some_and(|rdf| at == rdf + 2))
+                    {
+                        capture = Some((Capture::Located(property), at));
                         buf.clear();
                     }
                 }
@@ -1113,6 +1151,7 @@ fn scan(xml: &str) -> Result<Scan> {
                             match c {
                                 Capture::Item(l, lang) => s.item(l, text, lang),
                                 Capture::Simple(n) => s.simple(&n, &text),
+                                Capture::Located(property) => s.out.located.push((property, text)),
                             }
                         }
                     }
@@ -2048,6 +2087,46 @@ pub(crate) mod tests {
             country: Some("South Africa".into()),
             ..Default::default()
         }
+    }
+
+    /// A photo put on the map after its sidecar was written has something new
+    /// to say, however the sidecar spells its location.
+    #[test]
+    fn a_location_added_later_is_a_change() {
+        let mut meta = XmpMeta {
+            rating: Some(4),
+            ..Default::default()
+        };
+        let once = write(&meta);
+        meta.location = Some(karoo());
+        let placed = merge(&once, &meta).unwrap();
+        assert!(!same_content(&once, &placed));
+        assert!(same_content(&placed, &merge(&placed, &meta).unwrap()));
+
+        // Moved: the same properties, other values.
+        let mut moved = meta.clone();
+        moved.location = Some(crate::export::location::PhotoLocation {
+            position: Some((-33.9, 18.4)),
+            ..karoo()
+        });
+        assert!(!same_content(&placed, &merge(&placed, &moved).unwrap()));
+
+        // Another editor's element form is read too, and a City inside a
+        // contact's address isn't the photo's.
+        let foreign = |body: &str| {
+            format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF
+ xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+ xmlns:e="http://example.com/"><rdf:Description rdf:about="">{body}</rdf:Description></rdf:RDF></x:xmpmeta>"#
+            )
+        };
+        let city = foreign("<photoshop:City>Prince Albert</photoshop:City>");
+        assert!(!same_content(&city, &foreign("")));
+        let contact = foreign(
+            "<e:contact><rdf:Description><photoshop:City>Leeds</photoshop:City></rdf:Description></e:contact>",
+        );
+        assert!(same_content(&contact, &foreign("<e:contact/>")));
     }
 
     #[test]
