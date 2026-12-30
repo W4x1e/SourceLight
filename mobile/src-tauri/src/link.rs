@@ -14,7 +14,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sl_develop::develop::EditStack;
 use sl_link::protocol::{ImageSize, PairingOffer, Platform, Refusal, Request, Response};
-use sl_link::{new_secret_key, PairedDesktop, Phone, Relay, Session};
+use sl_link::{new_secret_key, LinkError, PairedDesktop, Phone, Relay, Session};
 use tauri::{Emitter, Manager, State};
 
 use crate::cache::{Cache, Kind};
@@ -53,6 +53,9 @@ pub struct Link {
     /// Edits to library photos go one at a time: a second would carry a
     /// base the first has just changed.
     sending_edits: tokio::sync::Mutex<()>,
+    /// Decisions too: a second batch overtaking the first on its way would
+    /// have the older tap applied last.
+    sending_decisions: tokio::sync::Mutex<()>,
     /// What became of edits sent since the last sync's summary, which says
     /// so: most go straight after they are made, not with a sync.
     edits_unsaid: Mutex<EditsSent>,
@@ -93,6 +96,7 @@ impl Link {
             cache: Cache::new(&dir),
             syncing: tokio::sync::Mutex::new(()),
             sending_edits: tokio::sync::Mutex::new(()),
+            sending_decisions: tokio::sync::Mutex::new(()),
             edits_unsaid: Mutex::default(),
             copies: Mutex::default(),
         };
@@ -209,7 +213,7 @@ impl Link {
             else {
                 return Err(format!("unexpected answer to changes: {response:?}"));
             };
-            {
+            let other_images = {
                 let mut replica = self.replica.lock().unwrap();
                 let known = replica.catalogue().map_err(|e| e.to_string())?;
                 // Another library, or this one went back in time (a restored
@@ -221,9 +225,9 @@ impl Link {
                 }
                 replica
                     .apply(&rows, &removed, next)
-                    .map_err(|e| e.to_string())?;
-            }
-            for id in &removed {
+                    .map_err(|e| e.to_string())?
+            };
+            for id in removed.iter().chain(&other_images) {
                 self.cache.forget(*id);
             }
             changed += (rows.len() + removed.len()) as u32;
@@ -608,7 +612,36 @@ impl Link {
         Ok(())
     }
 
+    /// Keeps the recordings the phone or the app went down during as tracks,
+    /// to send like any other. Once, as the app starts, unless one is still
+    /// going (Android's service outlives the app).
+    pub async fn keep_left_tracks(&self, app: &tauri::AppHandle, started_ms: i64) {
+        match app.shoot_track().status().await {
+            Ok(status) if !status.recording => {}
+            _ => return,
+        }
+        for (recording, began) in track::left_behind(&self.dir, started_ms) {
+            let mut replica = self.replica.lock().unwrap();
+            let name = replica.local_time(began).unwrap_or_default();
+            let kept = match track::finish(&recording, &name) {
+                Ok(Some(done)) => {
+                    let gpx = done.gpx.file_name().unwrap_or_default().to_string_lossy();
+                    replica
+                        .add_track(&gpx, &name, done.started_ms, done.ended_ms, done.points)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
+                Ok(None) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Err(e) = kept {
+                eprintln!("track: {} not kept: {e}", recording.display());
+            }
+        }
+    }
+
     async fn send_decisions(&self, session: &Session) -> Result<(), String> {
+        let _one = self.sending_decisions.lock().await;
         let (verdicts, last) = self
             .replica
             .lock()
@@ -632,6 +665,18 @@ impl Link {
                 .map_err(|e| e.to_string()),
             other => Err(format!("decisions not applied: {other:?}")),
         }
+    }
+}
+
+/// Why the computer can't be used, for the page: a code it words
+/// (`mobile.sync.*`) when the computer itself said no and there is something
+/// to do about it, else what went wrong.
+fn link_error(e: &LinkError) -> String {
+    match e {
+        LinkError::Refused(Refusal::NotPaired) => "notPaired".into(),
+        LinkError::Refused(Refusal::UpdatePhone) => "updatePhone".into(),
+        LinkError::Refused(Refusal::UpdateDesktop) => "updateComputer".into(),
+        other => other.to_string(),
     }
 }
 
@@ -787,14 +832,28 @@ pub async fn connect(link: State<'_, Link>) -> Result<Connected, String> {
         let phone = phone.as_ref().expect("started above");
         phone.connect(&desktop).await.map_err(|e| e.to_string())?
     };
-    let name = session
+    let now = session
         .hello(env!("CARGO_PKG_VERSION"), "phone")
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| link_error(&e))?;
+    // Where to find it next time: its address may have changed, and Away
+    // from home may have been turned on since pairing.
+    let moved = {
+        let mut saved = link.saved.lock().unwrap();
+        let fresh = desktop.updated(&now);
+        let moved = saved.desktop.as_ref() == Some(&desktop) && fresh != desktop;
+        if moved {
+            saved.desktop = Some(fresh);
+        }
+        moved
+    };
+    if moved {
+        link.save();
+    }
     let relayed = session.is_relayed();
     *link.session.lock().unwrap() = Some(session);
     Ok(Connected {
-        desktop_name: name,
+        desktop_name: now.name,
         relayed,
         millis: started.elapsed().as_millis() as u32,
     })
@@ -817,7 +876,7 @@ pub async fn ping(link: State<'_, Link>) -> Result<Pinged, String> {
         }),
         Err(e) => {
             link.drop_session();
-            Err(e.to_string())
+            Err(link_error(&e))
         }
     }
 }
@@ -1087,7 +1146,101 @@ pub async fn forget(link: State<'_, Link>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::*;
+
+    /// What the person can do something about reaches the page as a code; a
+    /// computer that is only out of reach doesn't.
+    #[test]
+    fn a_refusal_says_what_to_do() {
+        let refused = |r| link_error(&LinkError::Refused(r));
+        assert_eq!(refused(Refusal::NotPaired), "notPaired");
+        assert_eq!(refused(Refusal::UpdatePhone), "updatePhone");
+        assert_eq!(refused(Refusal::UpdateDesktop), "updateComputer");
+        let away = link_error(&LinkError::Network("timed out".into()));
+        assert_eq!(away, "network: timed out");
+    }
+
+    /// A desktop that takes its time over the first batch of decisions, and
+    /// notes what it has applied, in order.
+    #[derive(Default)]
+    struct Slow {
+        asked: std::sync::atomic::AtomicUsize,
+        applied: Mutex<Vec<Option<i8>>>,
+    }
+    type Later<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
+    struct Desk(std::sync::Arc<Slow>);
+    impl sl_link::Service for Desk {
+        fn handle(&self, _: String, request: Request, _: Vec<u8>) -> Later<(Response, Vec<u8>)> {
+            let slow = self.0.clone();
+            Box::pin(async move {
+                let Request::Verdicts { verdicts } = request else {
+                    return (Response::Pong, Vec::new());
+                };
+                if slow.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+                let applied = verdicts.len() as u32;
+                let flags = verdicts.iter().map(|v| v.flag);
+                slow.applied.lock().unwrap().extend(flags);
+                (Response::Applied { applied }, Vec::new())
+            })
+        }
+    }
+    impl sl_link::PeerStore for Desk {
+        fn is_paired(&self, _: &str) -> bool {
+            true
+        }
+        fn add(&self, _: &sl_link::PairCandidate) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    impl sl_link::Approver for Desk {
+        fn approve(&self, _: sl_link::PairCandidate) -> Later<bool> {
+            Box::pin(async { true })
+        }
+    }
+
+    /// Pick, then Reject before the pick has been answered: the reject is
+    /// what the computer ends with, however slow it was over the pick.
+    #[test]
+    fn quick_taps_arrive_in_order() {
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("sl-taps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        tauri::async_runtime::block_on(async {
+            let slow = Arc::new(Slow::default());
+            let desktop = sl_link::Desktop::start(sl_link::DesktopConfig {
+                secret_key: new_secret_key(),
+                relay: Relay::Off,
+                port: None,
+                name: "PC".into(),
+                peers: Arc::new(Desk(slow.clone())),
+                approver: Arc::new(Desk(slow.clone())),
+                service: Arc::new(Desk(slow.clone())),
+                offer_ttl: sl_link::OFFER_TTL,
+            })
+            .await
+            .unwrap();
+            let phone = Phone::start(new_secret_key(), Relay::Off).await.unwrap();
+            let offer = desktop.offer().await;
+            let paired = phone.pair(&offer, "P", Platform::Other).await.unwrap();
+            let session = phone.connect(&paired).await.unwrap();
+
+            let link = Arc::new(Link::load(dir.clone()).unwrap());
+            let tap = |flag| {
+                link.replica.lock().unwrap().set_flag(1, flag).unwrap();
+                let (link, session) = (link.clone(), session.clone());
+                tauri::async_runtime::spawn(async move { link.send_decisions(&session).await })
+            };
+            let pick = tap(1);
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let reject = tap(-1);
+            pick.await.unwrap().unwrap();
+            reject.await.unwrap().unwrap();
+            assert_eq!(*slow.applied.lock().unwrap(), [Some(1), Some(-1)]);
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// What the desktop sends is a name, and only ever used as one.
     #[test]

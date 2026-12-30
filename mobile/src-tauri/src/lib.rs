@@ -135,6 +135,12 @@ pub fn run() {
             app.manage(link::Link::load(dir.clone())?);
             app.manage(edit::Editor::load(&dir)?);
             app.manage(gpu_test::GpuTest::default());
+            // A track the phone died during is kept now.
+            let (handle, started) = (app.handle().clone(), track::now_ms());
+            tauri::async_runtime::spawn(async move {
+                let link = handle.state::<link::Link>();
+                link.keep_left_tracks(&handle, started).await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

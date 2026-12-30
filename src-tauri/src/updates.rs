@@ -107,8 +107,17 @@ pub async fn install<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String
     if !configured(app.config()) {
         return Err("Updates are not set up for this build.".into());
     }
+    let leaving = app.clone();
     let update = app
-        .updater()
+        .updater_builder()
+        // On Windows the plugin starts the installer and ends the process
+        // itself, with no exit event: without this the next launch said the
+        // app had closed unexpectedly.
+        .on_before_exit(move || {
+            crate::leaving(&leaving);
+            leaving.cleanup_before_exit();
+        })
+        .build()
         .map_err(|e| e.to_string())?
         .check()
         .await

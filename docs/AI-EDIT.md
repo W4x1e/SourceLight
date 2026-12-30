@@ -73,6 +73,13 @@ the GPU gate, outside the develop lock.
 - **Within the renderer's caps.** 8 masks, 16 parts, 40 spots. Top-level and
   mask adjustments are clamped to their slider ranges.
 - **Only the open photo.** No library access and no files.
+- **Only the photo it looked at.** People move on to the next photo while a
+  model thinks. Every tool that previews or changes the edit, masks, erase,
+  denoise, auto and undo included, works only on the photo `get_photo` last
+  showed. With another one open it changes nothing and tells the model to
+  check with the user and call `get_photo` again (`on_photo` in `mcp.rs`).
+  Which photo that was is kept for the server, not for each session, as newer
+  clients have no session: two AI apps used at once share it.
 - **What leaves the computer is the AI app's choice.** SourceLight sends
   nothing out itself. The app gets the previews and settings it asks for and
   sends them wherever its model runs: an app that uses a cloud model, such as
@@ -105,6 +112,11 @@ none, and never goes through a proxy. It runs before the app proper, at the
 top of `run` in `lib.rs`, so single-instance doesn't turn it away. If the app
 isn't open, or the switch is off, each request gets a JSON-RPC error saying
 so.
+
+**Sessions last as long as the client.** rmcp drops one after five minutes
+without a message unless told not to (`mcp::sessions`). The bridge can't start
+a new one for its client, so a pause that long left Claude Desktop cut off
+until it was restarted.
 
 **Plain schemas.** `list_tools` publishes each tool's schema flattened
 (`mcp::plain`): no `$ref`/`$defs`, `oneOf` of constants as an `enum`,

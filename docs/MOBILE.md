@@ -13,7 +13,8 @@ Built so far (2026-10-02), each part stacked on the one before:
   rejects in both directions.
 - Shoot track (Android): a plugin (`mobile/plugins/shoot-track`) records a
   fix every 10 seconds from a foreground service, with the screen off. A
-  stopped track is sent as GPX; the desktop keeps it in `tracks/` and offers
+  stopped track is sent as GPX, and one the phone or the app went down during
+  is kept the next time the app opens (`track::left_behind`); the desktop keeps it in `tracks/` and offers
   to place the shoot's photos through the Places track dialog.
 - QR scanning on ZXing (`mobile/plugins/qr-scan`), replacing the official
   plugin's closed-source ML Kit.
@@ -408,7 +409,14 @@ to a relay. Most traffic ends up direct.
   with our relay's address; a setting can point it at another.
 - With one relay of our own, the phone needs no lookup service: it stores the
   desktop's key and relay address at pairing and on every connection, and
-  dials that.
+  dials that. The desktop's addresses go with them (`Response::Welcome`), and
+  the desktop keeps its UDP port (`phone.port` in `settings`), so a phone at
+  home finds it again after a restart with no relay. A desktop given a new
+  address by the router while Away from home is off is not found until Bonjour
+  is built, or the phone is paired again.
+- With a relay on, iroh also asks the router to open a port (UPnP, NAT-PMP or
+  PCP) for direct connections. With Away from home off it doesn't
+  (`port_mapping` in `sl-link`).
 - The relay cannot read the traffic, but it sees IP addresses and timing. Say
   so where away-from-home is switched on, and keep relay logs off. It is on by
   default once a phone is paired, with a switch in Settings → Phone.
