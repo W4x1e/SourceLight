@@ -86,8 +86,6 @@ export default {
   "places.map.zoomIn": "Zoom in",
   "places.map.zoomOut": "Zoom out",
   "places.map.fitHint": "Fit the map to the places on it",
-  // Short button label: fit the map view to the pins.
-  "places.map.fit": "Fit",
   "places.map.credit": "Map: Natural Earth · Places: GeoNames",
 
   // GpxDialog

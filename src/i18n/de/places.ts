@@ -84,7 +84,6 @@ export default {
   "places.map.zoomIn": "Vergrößern",
   "places.map.zoomOut": "Verkleinern",
   "places.map.fitHint": "Die Karte auf die darauf vorhandenen Orte einpassen",
-  "places.map.fit": "Einpassen",
   "places.map.credit": "Karte: Natural Earth · Orte: GeoNames",
 
   // GpxDialog

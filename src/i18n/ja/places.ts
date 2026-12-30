@@ -75,7 +75,6 @@ export default {
   "places.map.zoomIn": "拡大",
   "places.map.zoomOut": "縮小",
   "places.map.fitHint": "マップを、配置された場所に合わせて表示します",
-  "places.map.fit": "全体表示",
   "places.map.credit": "マップ：Natural Earth · 地名：GeoNames",
 
   // GpxDialog

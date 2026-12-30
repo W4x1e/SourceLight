@@ -87,7 +87,6 @@ export default {
   "places.map.zoomIn": "Zoom avant",
   "places.map.zoomOut": "Zoom arrière",
   "places.map.fitHint": "Ajuster la carte aux lieux qu’elle contient",
-  "places.map.fit": "Ajuster",
   "places.map.credit": "Carte : Natural Earth · Lieux : GeoNames",
 
   // GpxDialog

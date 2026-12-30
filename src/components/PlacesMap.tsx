@@ -350,12 +350,12 @@ export default function PlacesMap({
           <Icon name="minus" size={14} />
         </button>
         <button
-          className="grid h-7 w-7 place-items-center border-t border-line text-label font-semibold text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+          className="grid h-7 w-7 place-items-center border-t border-line text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
           title={t("places.map.fitHint")}
           disabled={own == null}
           onClick={() => setOwn(null)}
         >
-          {t("places.map.fit")}
+          <Icon name="expand" size={14} />
         </button>
       </div>
 
