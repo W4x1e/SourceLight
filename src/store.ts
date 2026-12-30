@@ -29,7 +29,15 @@ export type { AppMode } from "./store/app";
 export { DUPLICATE_THRESHOLD } from "./store/compare";
 export type { CompareSource, CompareState, PhotoPatch } from "./store/compare";
 export type { CullSession } from "./store/cull";
-export { AUTO_FIELDS, developShown } from "./store/develop";
+export {
+  AUTO_FIELDS,
+  changedFields,
+  developPhotos,
+  developShown,
+  developSubject,
+  editsPending,
+  editsSettled,
+} from "./store/develop";
 export { EXTRA_SECTIONS, PAGE, extraGroups } from "./store/library";
 export { SIMILAR_THRESHOLD } from "./store/search";
 export type { SelectMode } from "./store/selection";

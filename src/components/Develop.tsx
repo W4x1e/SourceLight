@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 // Aliased: `save` is already the store's save-edits action in this component,
 // and the shadowing resolves silently to the wrong function.
 import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
-import { ensureAi } from "../lib/aiReady";
+import { ensureAi, errorText } from "../lib/aiReady";
 import { api, developUrl, type ViewPort } from "../lib/api";
 import { canPan, clampCentre, panBy } from "../lib/viewport";
 import { usePanDrag } from "../lib/usePanDrag";
@@ -20,7 +20,15 @@ import { comboToLabel, resolveAction } from "../lib/keymap";
 import { COPIED_BY_DEFAULT } from "../lib/developGroups";
 import GroupsDialog, { type GroupsAsk } from "./dev/GroupsDialog";
 import { confirm, prompt, toast } from "../lib/dialogs";
-import { useStore, AUTO_FIELDS } from "../store";
+import {
+  useStore,
+  AUTO_FIELDS,
+  changedFields,
+  developPhotos,
+  developSubject,
+  editsPending,
+  editsSettled,
+} from "../store";
 import { t, formatList } from "../i18n";
 import type {
   DevelopInfo,
@@ -91,7 +99,7 @@ async function attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
   try {
     return await run();
   } catch (e) {
-    toast(t("develop.actionFailed", { error: String(e) }), "error");
+    toast(t("develop.actionFailed", { error: errorText(e) }), "error");
     return undefined;
   }
 }
@@ -99,7 +107,8 @@ async function attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
 export default function Develop() {
   const develop = useStore((s) => s.develop);
   const error = useStore((s) => s.developError);
-  const adjust = useStore((s) => s.adjust);
+  const commitEdit = useStore((s) => s.adjust);
+  const changeEdit = useStore((s) => s.changeEdit);
   const close = useStore((s) => s.closeDevelop);
   const undo = useStore((s) => s.undoDevelop);
   const redo = useStore((s) => s.redoDevelop);
@@ -137,9 +146,46 @@ export default function Develop() {
   // other object is an edit mid-drag — shown by the surface and the histogram
   // before the release commits it.
   const committedDraft = useRef<Stack | null>(null);
+  // The edit the draft was last committed as, or reset to: what the draft
+  // differs from it in is a change not committed yet, and is kept when an
+  // answer about an earlier one arrives in the middle of it.
+  const draftBase = useRef<Stack>(draft);
+  // The photo the draft is of.
+  const draftPhoto = useRef<number | null>(null);
   const writeDraft = (next: Stack) => {
     draftRef.current = next;
     setDraft(next);
+  };
+  // The photo a press began on. One still held when the next photo arrives was
+  // for the last: its slider would otherwise go on to move this photo's.
+  const pressedOn = useRef<number | null>(null);
+  useEffect(() => {
+    const down = () => (pressedOn.current = useStore.getState().develop?.photoId ?? null);
+    // Heard last, after the control that was pressed has.
+    const up = () => (pressedOn.current = null);
+    // Dragging the window by the title bar never says the button came up.
+    const move = (e: PointerEvent) => {
+      if (e.buttons === 0) up();
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, []);
+  /** Whether what is being done began on another photo than the draft's. */
+  const strayPress = () => pressedOn.current !== null && pressedOn.current !== draftPhoto.current;
+  /** Commits `next`, made on the draft, as one step in history. */
+  const adjust = async (label: string, next: Stack) => {
+    if (strayPress() || draftPhoto.current !== useStore.getState().develop?.photoId) return;
+    const base = draftBase.current;
+    draftBase.current = next;
+    await commitEdit(label, next, base);
   };
 
   // Whether the full Auto is currently applied and untouched — drives the toggle
@@ -181,16 +227,7 @@ export default function Develop() {
   const hasCopied = clipboard !== null;
   // The photo open before this one, for "Paste previous".
   const previousId = useStore((s) => s.previousDevelopId);
-  const setPreviousId = useStore((s) => s.setPreviousDevelopId);
-  const openId = useRef<number | null>(null);
   const [showHistory, setShowHistory] = useState(false);
-  useEffect(() => {
-    const now = develop?.photoId ?? null;
-    if (now !== openId.current) {
-      if (openId.current !== null) setPreviousId(openId.current);
-      openId.current = now;
-    }
-  }, [develop?.photoId]);
 
   const refreshPresets = () => void api.listPresets().then(setPresets);
   useEffect(refreshPresets, []);
@@ -210,7 +247,10 @@ export default function Develop() {
   /** Puts built-in preset `id` on at full amount, or takes it off with "": one step. */
   const useBuiltin = (id: string) =>
     attempt(async () => {
+      const photo = draftPhoto.current;
       const next = withStackDefaults(await api.presetStack(draftRef.current, id, 1));
+      // Worked out on another photo's edit since left: not this one's.
+      if (draftPhoto.current !== photo) return;
       apply(
         next,
         id
@@ -226,10 +266,11 @@ export default function Develop() {
     const id = draftRef.current.preset.id;
     if (!id) return;
     const seq = ++amountSeq.current;
+    const photo = draftPhoto.current;
     amountPending.current = api
       .presetStack(draftRef.current, id, amount)
       .then((next) => {
-        if (seq === amountSeq.current) set(withStackDefaults(next));
+        if (seq === amountSeq.current && draftPhoto.current === photo) set(withStackDefaults(next));
       })
       .catch(() => undefined);
   };
@@ -254,7 +295,7 @@ export default function Develop() {
     }
   }, []);
   const applySuggestion = async (s: Suggestion) => {
-    if (s.kind === "auto") setDevelop(await api.autoAllDevelop());
+    if (s.kind === "auto") await attempt(() => changeEdit((photoId) => api.autoAllDevelop(photoId)));
     else await useBuiltin(s.id);
   };
 
@@ -396,7 +437,7 @@ export default function Develop() {
       danger: true,
     });
     if (!yes) return;
-    await api.deleteLut(name);
+    if ((await attempt(async () => (await api.deleteLut(name), true))) === undefined) return;
     if (draftRef.current.lut.name === name) chooseLut(""); // deselect if in use
     refreshLuts();
     void loadLutPreviews(); // the list changed — refresh its thumbnails
@@ -410,6 +451,7 @@ export default function Develop() {
       withName: true,
     });
     if (!answer) return;
+    await editsSettled();
     if (!(await attempt(() => api.savePreset(answer.name, answer.groups)))) return;
     refreshPresets();
     void loadPresetPreviews(); // the list changed — refresh its thumbnails
@@ -423,26 +465,28 @@ export default function Develop() {
       danger: true,
     });
     if (!yes) return;
-    await api.deletePreset(id);
+    if ((await attempt(async () => (await api.deletePreset(id), true))) === undefined) return;
     refreshPresets();
     void loadPresetPreviews(); // the list changed — refresh its thumbnails
   };
 
   // Applying a preset lands in history as one step, so it can be undone as a
   // single action rather than slider by slider.
-  const usePreset = (id: number) => attempt(async () => setDevelop(await api.applyPreset(id)));
+  const usePreset = (id: number) => attempt(() => changeEdit((photoId) => api.applyPreset(photoId, id)));
 
   const pasteToSelection = async () => {
     const st = useStore.getState();
-    const ids = [...st.selected].filter((id) => id !== st.develop?.photoId);
-    if (ids.length === 0) return;
+    const photoId = st.develop?.photoId;
+    const ids = [...st.selected].filter((id) => id !== photoId);
+    if (photoId === undefined || ids.length === 0) return;
     const answer = await askGroups({
       title: t("develop.copy.toSelectedAsk", { count: ids.length }),
       message: t("develop.copy.toSelectedAskMessage"),
       confirmLabel: t("develop.copy.confirm"),
     });
     if (!answer) return;
-    const n = await attempt(() => api.copySettingsTo(ids, answer.groups));
+    await editsSettled();
+    const n = await attempt(() => api.copySettingsTo(photoId, ids, answer.groups));
     if (n === undefined) return;
     toast(t("develop.copy.toSelectedDone", { count: n }), "success");
   };
@@ -464,28 +508,36 @@ export default function Develop() {
       toast(t("develop.copy.nothingCopied", { copy }), "info");
       return;
     }
-    await attempt(async () => setDevelop(await api.pasteSettings(from.stack, from.groups)));
+    await attempt(() => changeEdit((photoId) => api.pasteSettings(photoId, from.stack, from.groups)));
   };
   // "Previous", as photographers know it: the last photo's settings, less what
   // fits only it.
   const pastePrevious = async () => {
     if (previousId == null) return;
-    await attempt(async () => setDevelop(await api.pasteSettingsFrom(previousId, COPIED_BY_DEFAULT)));
+    await attempt(() =>
+      // Read once the photo is open: stepping on made another the previous.
+      changeEdit((photoId) =>
+        api.pasteSettingsFrom(photoId, useStore.getState().previousDevelopId ?? previousId, COPIED_BY_DEFAULT),
+      ),
+    );
   };
-  const goToStep = async (index: number) => setDevelop(await api.developGoTo(index));
+  const goToStep = async (index: number) => {
+    await attempt(() => changeEdit((photoId) => api.developGoTo(photoId, index), "shown"));
+  };
 
   // Verdicts and stepping through the shoot, as everywhere else.
   const verdict = (patch: { rating?: number; flag?: number; colorLabel?: number }) => {
-    const id = useStore.getState().develop?.photoId;
-    if (id != null) void useStore.getState().compareApply([id], patch);
+    const id = developSubject(useStore.getState());
+    if (id !== null) void useStore.getState().compareApply([id], patch);
   };
   const step = (delta: number) => {
     const st = useStore.getState();
     // From the photo last asked for, not the one open yet: three presses
     // before the first open lands go three photos on, not one.
     const from = st.developWanted ?? st.develop?.photoId;
-    const i = st.photos.findIndex((p) => p.id === from);
-    const next = st.photos[i + delta];
+    const photos = developPhotos(st);
+    const i = photos.findIndex((p) => p.id === from);
+    const next = photos[i + delta];
     if (i >= 0 && next) void st.openDevelop(next.id);
   };
 
@@ -644,14 +696,14 @@ export default function Develop() {
 
 
   const filename = useStore(
-    (s) => s.photos.find((p) => p.id === develop?.photoId)?.filename ?? "export",
+    (s) => developPhotos(s).find((p) => p.id === develop?.photoId)?.filename ?? "export",
   );
   // The photo asked for while another is still on screen: stepping with the
   // arrows or the filmstrip. Decoding a raw is the one slow step, and the old
   // photo sat there unchanged meanwhile, as if the step had not been taken.
   const nextName = useStore((s) =>
     s.developWanted !== null && s.developWanted !== s.develop?.photoId && !s.developError
-      ? (s.photos.find((p) => p.id === s.developWanted)?.filename ?? "")
+      ? (developPhotos(s).find((p) => p.id === s.developWanted)?.filename ?? "")
       : null,
   );
   const opening = useShownAfter(nextName !== null, 250);
@@ -976,8 +1028,17 @@ export default function Develop() {
   useEffect(() => {
     if (!develop) return;
     const committed = withStackDefaults(develop.stack);
+    const here = draftPhoto.current === develop.photoId;
+    // An answer with a later change still on its way: the draft has both, and
+    // the last answer will.
+    if (here && editsPending()) return;
     committedDraft.current = committed;
-    writeDraft(committed);
+    // A slider moved, or a dab painted, since the last commit goes on top. It
+    // was thrown away, and letting go then committed the old value.
+    const moved = here ? changedFields(draftBase.current, draftRef.current) : {};
+    draftPhoto.current = develop.photoId;
+    draftBase.current = committed;
+    writeDraft(Object.keys(moved).length ? { ...committed, ...moved } : committed);
   }, [develop]);
 
   // Latest handlers + toggle state for the keydown listener, so it binds once
@@ -1223,11 +1284,13 @@ export default function Develop() {
 
   const set = (patch: Partial<Stack>) => {
     writeDraft({ ...draftRef.current, ...patch });
+    if (strayPress()) return;
   };
   const commit = (label: string) => void adjust(label, draftRef.current);
   /** Set locally *and* commit in one step — for resets and discrete controls. */
   const apply = (patch: Partial<Stack>, label: string) => {
     const next = { ...draftRef.current, ...patch };
+    if (strayPress()) return;
     writeDraft(next);
     void adjust(label, next);
   };
@@ -1350,7 +1413,8 @@ export default function Develop() {
   /**
    * Adds a click and re-runs the selection. The first click creates the mask;
    * each later one refines the same mask in place, so the user sees the
-   * selection tighten rather than accumulating masks.
+   * selection tighten rather than accumulating masks. Only its bitmap is
+   * replaced: its adjustments, name and other components are the user's.
    */
   const addPickPoint = async (p: SelectPoint) => {
     // Only the first click of a selection has to check — once a mask exists the
@@ -1466,7 +1530,8 @@ export default function Develop() {
     try {
       // The first erase downloads the model, shown in the panel with Cancel.
       if (!(await ensureAi("erase", { inline: true })) || !stillHere()) return;
-      const info = await api.eraseDevelop(selection, eraseSel.picked ? "Selection" : "Brushed");
+      if (photo === undefined) return;
+      const info = await api.eraseDevelop(photo, selection, eraseSel.picked ? "Selection" : "Brushed");
       if (!stillHere()) return;
       setDevelop(info);
       setEraseSel(NO_SELECTION);
@@ -1478,7 +1543,7 @@ export default function Develop() {
   };
   const removeErase = async (i: number) => {
     try {
-      setDevelop(await api.removeErase(i));
+      await changeEdit((photoId) => api.removeErase(photoId, i), "shown");
     } catch (e) {
       setEraseError(String(e));
     }

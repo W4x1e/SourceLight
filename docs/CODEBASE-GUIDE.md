@@ -831,8 +831,9 @@ sequence diagrams.
 ### Flow E — developing and exporting
 1. **D** on a photo → `open_develop`: LibRaw decodes the sensor, and the mosaic
    pass demosaics it on the GPU, once.
-2. Each slider change → `set_develop_stack`, and the canvas requests the next
-   frame over `develop://`; the develop pass renders it in a few milliseconds.
+2. Each slider change → `set_develop_stack`, which is refused if another photo
+   has been opened since, and the canvas requests the next frame over
+   `develop://`; the develop pass renders it in a few milliseconds.
 3. **Export** → `export_batch` runs the same shader at full resolution for each
    photo, resizes, tags the colour profile and metadata, and writes the file.
 

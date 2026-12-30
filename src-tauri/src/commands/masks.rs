@@ -6,7 +6,9 @@ use tauri::{AppHandle, Emitter, State};
 
 #[cfg(feature = "ai")]
 use super::common::count;
-use super::common::{ai_models_dir, err, persist_develop, with_develop};
+use super::common::{ai_models_dir, edit_open, err, with_develop};
+#[cfg(feature = "ai")]
+use super::common::{check_open, persist_develop};
 #[cfg(feature = "ai")]
 use crate::models::ScanProgress;
 #[cfg(feature = "ai")]
@@ -126,20 +128,42 @@ pub(crate) fn ai_select_subject(
 /// `denoise`; a long run shows its result so far as `denoise-preview` events.
 #[tauri::command(async)]
 #[specta::specta]
+pub(crate) fn denoise_develop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    photo_id: i32,
+    amount: Option<f32>,
+    focus: Option<(f32, f32)>,
+) -> Result<develop::DevelopInfo, String> {
+    denoise_open(&app, &state, Some(photo_id), amount, focus)
+}
+
+/// [`denoise_develop`] on whichever photo is open, for the editing server,
+/// whose tools name none.
 pub(crate) fn develop_denoise(
     app: AppHandle,
     state: State<'_, AppState>,
     amount: Option<f32>,
     focus: Option<(f32, f32)>,
 ) -> Result<develop::DevelopInfo, String> {
+    denoise_open(&app, &state, None, amount, focus)
+}
+
+fn denoise_open(
+    app: &AppHandle,
+    state: &AppState,
+    made_for: Option<i32>,
+    amount: Option<f32>,
+    focus: Option<(f32, f32)>,
+) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_denoise(&app, &state, amount, focus, true)?;
-        persist_develop(&state, info)
+        let info = run_denoise(app, state, made_for, amount, focus, true)?;
+        persist_develop(state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (app, state, amount, focus);
+        let _ = (app, state, made_for, amount, focus);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -151,20 +175,41 @@ pub(crate) fn develop_denoise(
 /// progress comes as `erase-progress`, and it is cancellable as `erase`.
 #[tauri::command(async)]
 #[specta::specta]
+pub(crate) fn erase_develop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    photo_id: i32,
+    selection: develop::mask::Mask,
+    label: String,
+) -> Result<develop::DevelopInfo, String> {
+    erase_open(&app, &state, Some(photo_id), &selection, &label)
+}
+
+/// [`erase_develop`] on whichever photo is open, for the editing server.
 pub(crate) fn develop_erase(
     app: AppHandle,
     state: State<'_, AppState>,
     selection: develop::mask::Mask,
     label: String,
 ) -> Result<develop::DevelopInfo, String> {
+    erase_open(&app, &state, None, &selection, &label)
+}
+
+fn erase_open(
+    app: &AppHandle,
+    state: &AppState,
+    made_for: Option<i32>,
+    selection: &develop::mask::Mask,
+    label: &str,
+) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_erase(&app, &state, &selection, label.trim())?;
-        persist_develop(&state, info)
+        let info = run_erase(app, state, made_for, selection, label.trim())?;
+        persist_develop(state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (app, state, selection, label);
+        let _ = (app, state, made_for, selection, label);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -174,10 +219,12 @@ pub(crate) fn develop_erase(
 #[specta::specta]
 pub(crate) fn develop_remove_erase(
     state: State<'_, AppState>,
+    photo_id: i32,
     index: u32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.remove_erase(index as usize).map_err(err))?;
-    persist_develop(&state, info)
+    edit_open(&state, Some(photo_id), |dev| {
+        dev.remove_erase(index as usize).map_err(err)
+    })
 }
 
 /// LaMa, loaded once from `<models>/erase`.
@@ -202,11 +249,15 @@ fn eraser(
 fn run_erase(
     app: &AppHandle,
     state: &AppState,
+    made_for: Option<i32>,
     selection: &develop::mask::Mask,
     label: &str,
 ) -> Result<develop::DevelopInfo, String> {
     let engine = eraser(app, state)?;
-    let mut input = with_develop(state, |dev| dev.erase_selection(selection).map_err(err))?;
+    let mut input = with_develop(state, |dev| {
+        check_open(dev.open_photo_id(), made_for)?;
+        dev.erase_selection(selection).map_err(err)
+    })?;
     let cancel = state.jobs.start("erase");
     let emit = |current: usize, total: usize| {
         let _ = app.emit(
@@ -285,6 +336,7 @@ pub(crate) fn denoise_engine(
 fn run_denoise(
     app: &AppHandle,
     state: &AppState,
+    made_for: Option<i32>,
     amount: Option<f32>,
     focus: Option<(f32, f32)>,
     looks: bool,
@@ -295,10 +347,14 @@ fn run_denoise(
         width: w,
         height: h,
         focus: stored_focus,
-    }) = with_develop(state, |dev| dev.linear_for_denoise(focus).map_err(err))?
+    }) = with_develop(state, |dev| {
+        check_open(dev.open_photo_id(), made_for)?;
+        dev.linear_for_denoise(focus).map_err(err)
+    })?
     else {
         // It has run on this photo already: only the Amount changes.
         return with_develop(state, |dev| {
+            check_open(dev.open_photo_id(), made_for)?;
             let info = dev.info().map_err(err)?;
             match amount {
                 Some(a) => {
@@ -407,7 +463,7 @@ pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), S
     {
         // Develop hears of it, or its panel would still offer "Run now" over
         // a result the export just made.
-        let info = run_denoise(app, state, None, None, false)?;
+        let info = run_denoise(app, state, None, None, None, false)?;
         let _ = app.emit("develop-updated", info);
         Ok(())
     }

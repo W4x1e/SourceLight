@@ -62,6 +62,7 @@ export default {
   "store.types.faces6": "Seis o más",
   "store.develop.openFailed": "No se pudo abrir {name}: {error}",
   "store.develop.thisPhoto": "esta foto",
+  "store.develop.notMade": "El cambio no se ha aplicado: {name} no estaba en Revelar.",
   "store.selection.narrowed": { one: "{count} foto seleccionada ya no se muestra y se ha deseleccionado.", other: "{count} fotos seleccionadas ya no se muestran y se han deseleccionado." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Ahora no",
