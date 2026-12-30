@@ -620,7 +620,8 @@ fn part_path(dest: &Path) -> PathBuf {
 ///
 /// Each file lands via a `.part` temp then an atomic rename, and the whole set
 /// is fetched in order; a failure leaves the already-finished files in place
-/// (they are individually valid) and surfaces the error.
+/// (they are individually valid) and surfaces the error. The next attempt
+/// checks those against their digests and fetches only the rest.
 ///
 /// Stops between chunks once `cancel` is set, removing the partial file and
 /// returning [`Cancelled`](crate::jobs::Cancelled). Files already finished are
@@ -663,16 +664,28 @@ pub async fn download_files(
         );
     }
 
+    // Files an earlier attempt finished: nothing to fetch again.
+    let mut have = Vec::with_capacity(files.len());
+    for f in files {
+        have.push(verified(&models_dir.join(f.rel_path), f.sha256, cancel).await?);
+    }
+
     let grand_total_est = (approx_mb as u64) * 1_048_576;
     // Refused up front, not discovered at 90% of a multi-gigabyte download.
-    crate::hardware::ensure_space(models_dir, grand_total_est, name)?;
+    let still_to_come = grand_total_est.saturating_sub(have.iter().flatten().sum());
+    crate::hardware::ensure_space(models_dir, still_to_come, name)?;
     let client = reqwest::Client::builder()
         .user_agent("SourceLight")
         .build()
         .context("building the download client")?;
 
     let mut prior_files: u64 = 0; // bytes finished in earlier files of this model
-    for f in files {
+    for (f, have) in files.iter().zip(have) {
+        if let Some(size) = have {
+            prior_files += size;
+            on_progress(prior_files, grand_total_est.max(prior_files));
+            continue;
+        }
         let dest = models_dir.join(f.rel_path);
         if let Some(parent) = dest.parent() {
             tokio::fs::create_dir_all(parent)
@@ -701,6 +714,36 @@ pub async fn download_files(
 
     on_progress(prior_files, prior_files.max(1));
     Ok(())
+}
+
+/// The size of the file at `path` if it is already the one `sha256` pins, or
+/// `None` if it is missing, damaged or another version. Stops on `cancel`: a
+/// vision model is gigabytes to read.
+async fn verified(
+    path: &Path,
+    sha256: &str,
+    cancel: &crate::jobs::CancelToken,
+) -> Result<Option<u64>> {
+    use tokio::io::AsyncReadExt;
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return Ok(None);
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut size = 0u64;
+    loop {
+        cancel.check()?;
+        match file.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => {
+                hasher.update(&buf[..n]);
+                size += n as u64;
+            }
+            Err(_) => return Ok(None),
+        }
+    }
+    let got = crate::hashing::hex(&hasher.finalize());
+    Ok(got.eq_ignore_ascii_case(sha256).then_some(size))
 }
 
 /// Streams `url` into `tmp`, checking it is complete and hashes to `sha256`,
@@ -756,41 +799,75 @@ pub(crate) async fn next_chunk(
     }
 }
 
-/// How many times one download that breaks off part-way picks up where it
-/// stopped before it gives up.
+/// Sends `request`, with the same two ways out as [`next_chunk`]: `cancel`,
+/// and [`STALL`] without an answer. `send()` alone waits for ever on a proxy or
+/// a captive portal that takes the connection and never replies, with Cancel
+/// doing nothing, and every later request for the model waiting behind it.
+pub(crate) async fn send(
+    request: reqwest::RequestBuilder,
+    cancel: &crate::jobs::CancelToken,
+) -> Result<reqwest::Response> {
+    let waiting = tokio::time::Instant::now();
+    let mut answer = std::pin::pin!(request.send());
+    loop {
+        cancel.check()?;
+        match tokio::time::timeout(CANCEL_POLL, &mut answer).await {
+            Ok(resp) => return Ok(resp?),
+            Err(_) if waiting.elapsed() >= STALL => {
+                return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// How many times one download that breaks off part-way asks for the rest
+/// before it gives up.
 const RESUMES: u32 = 5;
 
 /// How long a broken-off download waits before asking for the rest, so a
-/// connection that has just dropped has a moment to come back.
+/// connection that has just dropped has a moment to come back. Doubled each
+/// time in a row nothing answers: a router restarting takes a minute.
 const RESUME_PAUSE: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_millis(20)
 } else {
     std::time::Duration::from_secs(2)
 };
 
-/// The rest of `url` from byte `from`, or `None` if the server will not send
-/// exactly that, or the download is cancelled meanwhile. A server that
-/// answers a range with the whole file is no use mid-file: the download then
-/// fails, as it did before, and starts again from the next attempt.
+/// What asking for the rest of a broken-off download came to.
+enum Rest {
+    Coming(reqwest::Response),
+    /// The server answered, but not with exactly the rest. One that answers a
+    /// range with the whole file is no use mid-file: the download then fails,
+    /// as it did before, and starts again from the next attempt.
+    Refused,
+    /// Nothing answered, or only to say it can't now: worth asking again.
+    Unreachable,
+}
+
+/// Asks for `url` from byte `from`, after `pause`. An error only when the
+/// download is cancelled meanwhile.
 async fn resume_from(
     client: &reqwest::Client,
     url: &str,
     from: u64,
+    pause: std::time::Duration,
     cancel: &crate::jobs::CancelToken,
-) -> Option<reqwest::Response> {
+) -> Result<Rest> {
     let paused = tokio::time::Instant::now();
-    while paused.elapsed() < RESUME_PAUSE {
-        if cancel.is_cancelled() {
-            return None;
-        }
-        tokio::time::sleep(CANCEL_POLL.min(RESUME_PAUSE)).await;
+    while paused.elapsed() < pause {
+        cancel.check()?;
+        tokio::time::sleep(CANCEL_POLL.min(pause)).await;
     }
-    let resp = client
+    let request = client
         .get(url)
-        .header(reqwest::header::RANGE, format!("bytes={from}-"))
-        .send()
-        .await
-        .ok()?;
+        .header(reqwest::header::RANGE, format!("bytes={from}-"));
+    let resp = match send(request, cancel).await {
+        Ok(resp) if resp.status().is_server_error() => return Ok(Rest::Unreachable),
+        Ok(resp) => resp,
+        Err(e) if e.is::<crate::jobs::Cancelled>() => return Err(e),
+        Err(_) => return Ok(Rest::Unreachable),
+    };
     let starts_at = resp
         .headers()
         .get(reqwest::header::CONTENT_RANGE)
@@ -798,8 +875,11 @@ async fn resume_from(
         .and_then(|v| v.strip_prefix("bytes "))
         .and_then(|v| v.split('-').next())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    (resp.status() == reqwest::StatusCode::PARTIAL_CONTENT && starts_at == Some(from))
-        .then_some(resp)
+    if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT && starts_at == Some(from) {
+        Ok(Rest::Coming(resp))
+    } else {
+        Ok(Rest::Refused)
+    }
 }
 
 /// [`fetch`]'s work, which may leave `tmp` behind on an error.
@@ -812,9 +892,7 @@ async fn fetch_into(
     cancel: &crate::jobs::CancelToken,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<u64> {
-    let mut resp = client
-        .get(url)
-        .send()
+    let mut resp = send(client.get(url), cancel)
         .await
         .with_context(|| format!("requesting {url}"))?
         .error_for_status()
@@ -858,7 +936,11 @@ async fn fetch_into(
         // model takes the best part of an hour, and starting it again from
         // nothing at 90% is the difference between finishing and not. The
         // digest is still checked over the whole file below.
-        let resumed = if resumes < RESUMES && this_total > 0 {
+        let mut pause = RESUME_PAUSE;
+        let resumed = loop {
+            if resumes == RESUMES || this_total == 0 {
+                break None;
+            }
             resumes += 1;
             eprintln!(
                 "download of {what} broke off at {received} of {this_total} bytes ({}); resuming",
@@ -866,9 +948,11 @@ async fn fetch_into(
                     .as_ref()
                     .map_or("closed early".to_string(), |e| format!("{e:#}"))
             );
-            resume_from(client, url, received, cancel).await
-        } else {
-            None
+            match resume_from(client, url, received, pause, cancel).await? {
+                Rest::Coming(rest) => break Some(rest),
+                Rest::Refused => break None,
+                Rest::Unreachable => pause *= 2,
+            }
         };
         match (resumed, broke) {
             (Some(rest), _) => resp = rest,
@@ -1196,6 +1280,164 @@ mod tests {
                 assert!(!tmp.exists(), "a failed download leaves nothing behind");
             }
         }
+    }
+
+    /// A cancel is heard while the server has yet to answer, not only once
+    /// bytes arrive: a captive portal can hold a request for ever.
+    #[tokio::test]
+    async fn a_server_that_never_answers_can_be_cancelled() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model.onnx", listener.local_addr().unwrap());
+        // Takes the connection and says nothing.
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let root = scratch("no-answer");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let jobs = crate::jobs::Jobs::default();
+        let cancel = jobs.start("model:test");
+        let tmp = root.join("model.onnx.part");
+        let fetching = fetch(
+            &client,
+            &url,
+            &tmp,
+            "",
+            "the test model",
+            &cancel,
+            |_, _| {},
+        );
+        let stop = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            jobs.cancel("model:test");
+        };
+        let (got, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(fetching, stop)
+        })
+        .await
+        .expect("the cancel was not heard");
+        assert!(got.unwrap_err().is::<crate::jobs::Cancelled>());
+    }
+
+    /// A tiny server for the tests below: `answer(n, range)` is the raw reply
+    /// to the `n`th request, `None` for hanging up without one.
+    async fn serve(
+        answer: impl Fn(usize, Option<usize>) -> Option<Vec<u8>> + Send + 'static,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let from = request.lines().find_map(|l| {
+                    l.strip_prefix("range: bytes=")?
+                        .trim_end_matches('-')
+                        .parse()
+                        .ok()
+                });
+                let nth = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if let Some(reply) = answer(nth, from) {
+                    let _ = socket.write_all(&reply).await;
+                }
+                let _ = socket.shutdown().await;
+            }
+        });
+        (url, asked)
+    }
+
+    /// A connection still down when the rest is first asked for is asked
+    /// again, rather than the download starting over.
+    #[tokio::test]
+    async fn a_reconnect_that_fails_is_tried_again() {
+        let body: Vec<u8> = (0..50_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let sha = crate::hashing::hex(&Sha256::digest(&body));
+        let served = body.clone();
+        let (url, asked) = serve(move |nth, from| {
+            let len = served.len();
+            match (nth, from) {
+                (0, _) => {
+                    let mut out = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n").into_bytes();
+                    out.extend(&served[..len / 2]);
+                    Some(out)
+                }
+                (1 | 2, _) => None,
+                (_, from) => {
+                    let from = from?;
+                    let mut out = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{len}\r\nContent-Length: {}\r\n\r\n",
+                        len - 1,
+                        len - from
+                    )
+                    .into_bytes();
+                    out.extend(&served[from..]);
+                    Some(out)
+                }
+            }
+        })
+        .await;
+        let root = scratch("reconnect");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let jobs = crate::jobs::Jobs::default();
+        let cancel = jobs.start("model:test");
+        let tmp = root.join("model.onnx.part");
+        let got = fetch(
+            &client,
+            &url,
+            &tmp,
+            &sha,
+            "the test model",
+            &cancel,
+            |_, _| {},
+        )
+        .await;
+        assert_eq!(got.unwrap(), body.len() as u64);
+        assert_eq!(std::fs::read(&tmp).unwrap(), body);
+        assert!(asked.load(std::sync::atomic::Ordering::SeqCst) >= 4);
+    }
+
+    /// A download tried again keeps the files the last attempt finished, and
+    /// fetches one that is there but damaged.
+    #[tokio::test]
+    async fn a_retry_fetches_only_what_is_missing_or_damaged() {
+        fn leak(s: String) -> &'static str {
+            Box::leak(s.into_boxed_str())
+        }
+        let (url, asked) =
+            serve(|_, _| Some(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nmore".to_vec())).await;
+        let file = |rel_path, bytes: &[u8]| ModelFile {
+            url: leak(url.clone()),
+            rel_path,
+            sha256: leak(crate::hashing::hex(&Sha256::digest(bytes))),
+        };
+        let files = [
+            file("two/first.onnx", b"done"),
+            file("two/second.onnx", b"more"),
+        ];
+        let root = scratch("retry");
+        std::fs::create_dir_all(root.join("two")).unwrap();
+        std::fs::write(root.join("two/first.onnx"), b"done").unwrap();
+        std::fs::write(root.join("two/second.onnx"), b"half").unwrap();
+        let jobs = crate::jobs::Jobs::default();
+        let cancel = jobs.start("model:test");
+        let mut last = (0, 0);
+        download_files("the test model", 0, &files, &root, &cancel, |r, t| {
+            last = (r, t)
+        })
+        .await
+        .unwrap();
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            std::fs::read(root.join("two/second.onnx")).unwrap(),
+            b"more"
+        );
+        assert_eq!(last, (8, 8));
     }
 
     #[test]
