@@ -1,5 +1,6 @@
 import type { StoreApi } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
+import { beginRead } from "./onScreen";
 import { api } from "../lib/api";
 import type { ExtraFacets, FacetGroups, LibraryFolder, LibraryFolders } from "../bindings";
 import { confirm, toast } from "../lib/dialogs";
@@ -82,6 +83,7 @@ async function scanOnce(
   if (added > 0 || relinked > 0 || missingChanged) {
     await get().reload();
   }
+  if (added > 0 || relinked > 0) void get().refreshStacks();
   if (added > 0) {
     toast(t("store.scan.added", { count: added }), "success");
     // New photos are unsearchable, untagged and faceless until something
@@ -218,6 +220,22 @@ export interface LibrarySlice {
   runScan: (root?: string, asked?: boolean) => Promise<void>;
 }
 
+/**
+ * Keeps an open Lightbox on its photo when the grid behind it is reloaded. It is
+ * an index into the grid's photos, and a scan or an analysis pass that finishes
+ * reloads them: new photos went in ahead of it, and the next key judged another
+ * one. A photo the reload left out, judged out of the filter, keeps the set it
+ * was in.
+ */
+function keepLightbox(s: State, next: Photo[]): Partial<State> {
+  const at = s.lightboxIndex;
+  if (at === null || s.lightboxSet || s.searchResults) return {};
+  const shown = s.photos[at];
+  if (!shown || next[at]?.id === shown.id) return {};
+  const to = next.findIndex((p) => p.id === shown.id);
+  return to >= 0 ? { lightboxIndex: to } : { lightboxSet: s.photos };
+}
+
 export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
   libraryFolders: null,
   photos: [],
@@ -310,6 +328,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
   reload: async () => {
     const mine = ++reloadSeq;
     set({ loading: true });
+    const read = beginRead();
     try {
       const filter = viewFilterFor(get(), get().committedFilter);
       // A newer reload stops this one's queries where they are.
@@ -319,7 +338,8 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
         api.getFacets(filter, request),
       ]);
       if (mine !== reloadSeq) return;
-      set({ photos, facets });
+      const rows = read.current(photos);
+      set({ photos: rows, facets, ...keepLightbox(get(), rows) });
       void get().refreshExtraFacets();
       // Once per language: names for tags a vision model wrote freely.
       void learnTagNames(facets);
@@ -328,6 +348,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       console.error("load failed", e);
       set({ error: String(e) });
     } finally {
+      read.end();
       if (mine === reloadSeq) set({ loading: false });
     }
   },
@@ -345,6 +366,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       return st.reload();
     }
     const mine = reloadSeq;
+    const read = beginRead();
     try {
       const [rows, facets] = await Promise.all([
         api.getPhotosByIds(ids),
@@ -352,17 +374,20 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       ]);
       // A full reload since then has the newer answer.
       if (mine !== reloadSeq) return;
-      const byId = new Map(rows.map((p) => [p.id, p]));
+      const byId = new Map(read.current(rows).map((p) => [p.id, p]));
       const apply = (p: Photo): Photo => byId.get(p.id) ?? p;
       set({
         photos: get().photos.map(apply),
         lightboxSet: get().lightboxSet?.map(apply) ?? null,
+        developSet: get().developSet?.map(apply) ?? null,
         facets,
       });
       void get().refreshExtraFacets();
     } catch (e) {
       console.error("refresh failed", e);
       await get().reload();
+    } finally {
+      read.end();
     }
   },
 

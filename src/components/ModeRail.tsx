@@ -65,8 +65,6 @@ export default function ModeRail() {
   const mode = useStore((s) => s.mode);
   const setMode = useStore((s) => s.setMode);
   const developing = useStore(developShown);
-  const focusId = useStore((s) => s.focusId);
-  const hasSelection = useStore((s) => s.selected.size > 0);
   const openDevelop = useStore((s) => s.openDevelop);
   const setShowSettings = useStore((s) => s.setShowSettings);
   const showActivity = useStore((s) => s.showActivity);
@@ -84,9 +82,12 @@ export default function ModeRail() {
       Object.keys(s.jobs).length > 0,
   );
 
-  // Develop opens on the focused photo, or the first selected one as a fallback.
-  const developTarget = useStore((s) => s.focusId ?? [...s.selected][0] ?? null);
-  const canDevelop = focusId !== null || hasSelection;
+  // Develop opens on the photo Cull is on, else on the grid's focused photo, or
+  // the first selected one as a fallback.
+  const developTarget = useStore((s) =>
+    s.mode === "cull" ? (s.cullTarget[0] ?? null) : (s.focusId ?? [...s.selected][0] ?? null),
+  );
+  const canDevelop = developTarget !== null;
 
   return (
     // `library-view`: hidden while Develop draws through a transparent page.

@@ -1,3 +1,4 @@
+import { developPhotos } from "../store/onScreen";
 import { wheelIntent } from "../lib/wheel";
 import { fromView, orientedAspect, toView } from "../lib/cropView";
 import { useWindowWidth } from "../lib/useWindowWidth";
@@ -484,8 +485,9 @@ export default function Develop() {
     // From the photo last asked for, not the one open yet: three presses
     // before the first open lands go three photos on, not one.
     const from = st.developWanted ?? st.develop?.photoId;
-    const i = st.photos.findIndex((p) => p.id === from);
-    const next = st.photos[i + delta];
+    const set = developPhotos(st);
+    const i = set.findIndex((p) => p.id === from);
+    const next = set[i + delta];
     if (i >= 0 && next) void st.openDevelop(next.id);
   };
 
@@ -639,19 +641,20 @@ export default function Develop() {
 
   // Export lives in its own dialog off the toolbar (ExportDialog), which owns
   // every export setting; Develop only opens it and shows when it is busy.
-  const [showExport, setShowExport] = useState(false);
+  const showExport = useStore((s) => s.showDevelopExport);
+  const setShowExport = useStore((s) => s.setShowDevelopExport);
   const [exporting, setExporting] = useState(false);
 
 
   const filename = useStore(
-    (s) => s.photos.find((p) => p.id === develop?.photoId)?.filename ?? "export",
+    (s) => developPhotos(s).find((p) => p.id === develop?.photoId)?.filename ?? "export",
   );
   // The photo asked for while another is still on screen: stepping with the
   // arrows or the filmstrip. Decoding a raw is the one slow step, and the old
   // photo sat there unchanged meanwhile, as if the step had not been taken.
   const nextName = useStore((s) =>
     s.developWanted !== null && s.developWanted !== s.develop?.photoId && !s.developError
-      ? (s.photos.find((p) => p.id === s.developWanted)?.filename ?? "")
+      ? (developPhotos(s).find((p) => p.id === s.developWanted)?.filename ?? "")
       : null,
   );
   const opening = useShownAfter(nextName !== null, 250);

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDirectoryDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
+import type { State } from "../store/types";
+import type { Photo } from "../types";
 import type { BitDepth, RenderingIntent, SharpenLevel, TextWatermark, Watermark } from "../bindings";
 import { api } from "../lib/api";
 import { confirm, prompt, toast } from "../lib/dialogs";
@@ -29,6 +31,15 @@ const ANCHORS: readonly (readonly [string, Key])[] = [
   ["bottom-right", "transfer.export.anchorBottomRight"],
 ] as const;
 
+/** The photos a batch export writes, in the order they are shown, and the list
+ *  their names come from. */
+function toExport(st: State, batch: boolean): { ids: number[]; view: Photo[] } {
+  const view = [...(st.searchResults ?? st.photos), ...(st.lightboxSet ?? [])];
+  const asked = new Set((batch ? st.exportIds : null) ?? st.selected);
+  const shown = [...new Set(view.filter((p) => asked.has(p.id)).map((p) => p.id))];
+  return { ids: shown.length === asked.size ? shown : [...asked], view };
+}
+
 /**
  * The export dialog: format, size, quality, colour space and rendering intent,
  * output sharpening, metadata, watermark, and single or batch export.
@@ -53,7 +64,7 @@ export default function ExportDialog({
   /** Told when an export starts and ends, for the toolbar's Export button. */
   onExportingChange?: (exporting: boolean) => void;
 }) {
-  const selectedCount = useStore((s) => s.selected.size);
+  const selectedCount = useStore((s) => (batch && s.exportIds ? s.exportIds.length : s.selected.size));
   // The open photo's framed size, for what a single export will write.
   // Two numbers, not an object: a selector must not build a new value on
   // every call.
@@ -225,13 +236,10 @@ export default function ExportDialog({
     if (typeof directory !== "string") return;
 
     const st = useStore.getState();
-    const all = st.searchResults ?? st.photos;
     // In the order they are shown — a collection's own order — so
     // numbered files come out in it.
-    const view = st.searchResults ?? st.photos;
-    const shown = view.filter((p) => st.selected.has(p.id)).map((p) => p.id);
-    const ids = shown.length === st.selected.size ? shown : [...st.selected];
-    const byId = new Map(all.map((p) => [p.id, p]));
+    const { ids, view } = toExport(st, batch);
+    const byId = new Map(view.map((p) => [p.id, p]));
     const files = ids.map((id) => byId.get(id)?.filename ?? t("transfer.export.photoFallback", { id: String(id) }));
     const options = exportOptions(settings, exportChoices);
     // Asked before anything is written, not discovered at photo 300 of 400.
@@ -263,9 +271,7 @@ export default function ExportDialog({
       return;
     }
     const st = useStore.getState();
-    const view = st.searchResults ?? st.photos;
-    const shown = view.filter((p) => st.selected.has(p.id)).map((p) => p.id);
-    const ids = shown.length === st.selected.size ? shown : [...st.selected];
+    const { ids, view } = toExport(st, batch);
     const byId = new Map(view.map((p) => [p.id, p]));
     const files = ids.map((id) => byId.get(id)?.filename ?? t("transfer.export.photoFallback", { id: String(id) }));
     onClose();

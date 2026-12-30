@@ -221,8 +221,18 @@ export default function PlacesWorkspace() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    let live = true;
     setClusters(null);
-    void api.getTripClusters(gapHours).then(setClusters);
+    api
+      .getTripClusters(gapHours)
+      .catch((e) => {
+        toast(String(e), "error");
+        return [];
+      })
+      .then((found) => live && setClusters(found));
+    return () => {
+      live = false;
+    };
   }, [gapHours]);
 
   /** Names a trip — what was typed into its card, or `suggested`. */

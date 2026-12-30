@@ -23,7 +23,7 @@ export type ActionId =
   | "label-1" | "label-2" | "label-3" | "label-4" | "label-5" | "label-none"
   | "undo-verdict"
   | "accept-suggestion"
-  | "prev-photo" | "next-photo" | "next-undecided" | "open-develop" | "close-overlay"
+  | "prev-photo" | "next-photo" | "next-undecided" | "open-develop" | "close-overlay" | "delete-photo"
   | "toggle-filters" | "select-all" | "clear-selection"
   | "toggle-zoom" | "develop-zoom-in" | "develop-zoom-out"
   | "compare-keep" | "compare-reject-extras" | "compare-prev-set" | "compare-next-set"
@@ -85,6 +85,8 @@ export const ACTIONS: ActionDef[] = [
   { id: "next-photo", label: "shell.keymap.action.nextPhoto", group: "shell.keymap.group.navigation", contexts: ["lightbox", "compare", "cull", "develop"], def: "arrowright" },
   { id: "next-undecided", label: "shell.keymap.action.nextUndecided", group: "shell.keymap.group.navigation", contexts: ["cull"], def: "n" },
   { id: "open-develop", label: "shell.keymap.action.openDevelop", group: "shell.keymap.group.navigation", contexts: PHOTO, def: "d" },
+  // Asks first, and uses the Recycle Bin. On a Mac with Command, as in Finder.
+  { id: "delete-photo", label: "shell.keymap.action.deletePhoto", group: "shell.keymap.group.navigation", contexts: ["library", "lightbox"], def: MAC ? "mod+backspace" : "delete" },
   // In Compare it zooms every frame of the set together.
   { id: "toggle-zoom", label: "shell.keymap.action.toggleZoom", group: "shell.keymap.group.navigation", contexts: ["lightbox", "cull", "compare", "develop"], def: "z" },
   // Works with nothing selected: it changes the view, not a photo.

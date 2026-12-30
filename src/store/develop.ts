@@ -3,7 +3,8 @@ import { errorText } from "../lib/aiReady";
 import type { Group } from "../bindings";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
-import type { DevelopInfo, EditStack } from "../types";
+import type { DevelopInfo, EditStack, Photo } from "../types";
+import { developPhotos } from "./onScreen";
 import type { Slice, State } from "./types";
 
 /**
@@ -62,12 +63,17 @@ export interface DevelopSlice {
    *  post-auto stacks so clicking Auto again can toggle it back off. Cleared the
    *  moment the auto-owned fields are edited by hand. */
   autoActive: { before: EditStack; after: EditStack } | null;
-  /** Replaces the develop state after a command that returns fresh info. */
+  /** Replaces the develop state after a command that returns fresh info, if
+   *  that photo is still the one on screen. */
   setDevelopInfo: (info: DevelopInfo) => void;
   /** The photo Develop was last asked to open, which may not be open yet:
    *  stepping goes on from it, and a slower answer for another is dropped. */
   developWanted: number | null;
-  openDevelop: (photoId: number) => Promise<void>;
+  /** Opens a photo. `from` is the set to step through, when it isn't what the
+   *  grid or the Lightbox is showing: Cull's picks, in Cull's order. */
+  openDevelop: (photoId: number, from?: Photo[] | null) => Promise<void>;
+  /** The set Develop was opened from, when it isn't the grid's. */
+  developSet: Photo[] | null;
   closeDevelop: () => Promise<void>;
   adjust: (label: string, patch: Partial<EditStack>) => Promise<void>;
   undoDevelop: () => Promise<void>;
@@ -97,6 +103,38 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   const onScreen = (): boolean => {
     const shown = get().develop;
     return shown !== null && (coreOn === null || coreOn === shown.photoId);
+  };
+
+  /** Makes a change to the open edit and shows the answer, unless Develop has
+   *  closed or gone on to another photo since: Escape straight after Undo
+   *  used to bring Develop back with nothing open in it. */
+  const change = async (
+    work: () => Promise<DevelopInfo>,
+    failed: (e: unknown) => void = (e) => set({ developError: errorText(e) }),
+  ): Promise<DevelopInfo | null> => {
+    const from = get().develop?.photoId;
+    if (from === undefined || !onScreen()) return null;
+    try {
+      const info = await work();
+      if (get().develop?.photoId !== from) return null;
+      set({ develop: info });
+      return info;
+    } catch (e) {
+      if (get().develop?.photoId === from) failed(e);
+      return null;
+    }
+  };
+
+  /** A photo opened from outside every list on screen still has a name, which
+   *  its title and its export take. */
+  const nameStray = async (photoId: number): Promise<void> => {
+    if (developPhotos(get()).some((p) => p.id === photoId)) return;
+    try {
+      const found = await api.getPhotosByIds([photoId]);
+      if (get().develop?.photoId === photoId && found.length > 0) set({ developSet: found });
+    } catch (e) {
+      console.error("could not look up the photo in Develop", e);
+    }
   };
 
   /** Brings the core back to the photo on screen once nothing is opening. The
@@ -131,10 +169,18 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   developError: null,
   autoActive: null,
 
-  setDevelopInfo: (info) => set({ develop: info }),
+  setDevelopInfo: (info) => {
+    if (get().develop?.photoId === info.photoId) set({ develop: info });
+  },
 
   developWanted: null,
-  openDevelop: async (photoId) => {
+  developSet: null,
+  openDevelop: async (photoId, from) => {
+    // Going in, it takes the set it came from; stepping, it stays in it.
+    // Taken now, since the Lightbox's goes as the Lightbox closes.
+    const was = get();
+    const set_ = from ?? (developShown(was) ? was.developSet : was.lightboxIndex !== null ? was.lightboxSet : null);
+    set({ developSet: set_?.some((p) => p.id === photoId) ? set_ : null });
     // The photo asked for last wins: stepping fast asks for several
     // before the first is open, and an answer for one since passed over
     // is dropped rather than shown for a moment.
@@ -157,6 +203,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       }
       developTouched.add(photoId);
       set({ develop: opened, lightboxIndex: null });
+      void nameStray(photoId);
     } catch (e) {
       if (get().developWanted !== photoId || String(e).includes("superseded by a later open")) return;
       // Said, and the photo already open stays. Stepping onto one
@@ -185,7 +232,8 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
 
   closeDevelop: async () => {
     const open = get().develop?.photoId;
-    set({ develop: null, developError: null, developWanted: null });
+    set({ develop: null, developError: null, developWanted: null, developSet: null, showDevelopExport: false });
+    if (open != null) get().settleOn(open);
     coreOn = null;
     await api.closeDevelop();
     // Edits change how a photo looks in the grid once previews are
@@ -210,29 +258,17 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       ((next.masks?.length ?? 0) > 0 || (next.spots?.length ?? 0) > 0) &&
       JSON.stringify(next.masks) === JSON.stringify(current.stack.masks) &&
       JSON.stringify(next.spots) === JSON.stringify(current.stack.spots);
-    try {
-      const save = reframed ? api.reframeDevelop : api.setDevelopStack;
-      const saved = await save(current.photoId, label, next);
-      // Stepped on while it was saved: the answer is for the photo left behind.
-      if (get().develop?.photoId === current.photoId) set({ develop: saved });
-    } catch (e) {
-      set({ developError: String(e) });
-    }
+    const save = reframed ? api.reframeDevelop : api.setDevelopStack;
+    await change(() => save(current.photoId, label, next));
   },
 
-  undoDevelop: async () => {
-    if (!onScreen()) return;
-    set({ develop: await api.undoDevelop() });
-  },
+  undoDevelop: async () => void (await change(() => api.undoDevelop())),
 
-  redoDevelop: async () => {
-    if (!onScreen()) return;
-    set({ develop: await api.redoDevelop() });
-  },
+  redoDevelop: async () => void (await change(() => api.redoDevelop())),
 
   toggleAuto: async () => {
     const dev = get().develop;
-    if (!dev || !onScreen()) return;
+    if (!dev) return;
     const active = get().autoActive;
     // "On and untouched" → toggle off: restore just the auto-owned fields to
     // their pre-auto values, leaving any other edits made since in place.
@@ -243,47 +279,41 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       const dst = restored as Record<string, number>;
       const src = active.before as unknown as Record<string, number>;
       for (const f of AUTO_FIELDS) dst[f] = src[f]!;
-      set({ develop: await api.setDevelopStack(dev.photoId, "Auto off", restored), autoActive: null });
+      if (await change(() => api.setDevelopStack(dev.photoId, "Auto off", restored))) set({ autoActive: null });
       return;
     }
     // Otherwise apply (fresh, snapshotting whatever's current — so a manual
     // edit since the last Auto is never discarded, just re-based).
     const before = dev.stack;
-    const info = await api.autoAllDevelop();
-    set({ develop: info, autoActive: { before, after: info.stack } });
+    const info = await change(() => api.autoAllDevelop());
+    if (info) set({ autoActive: { before, after: info.stack } });
   },
 
   autoWb: async () => {
-    if (!onScreen()) return;
     // A plain apply; also clears any toggle state since warmth/tint changed.
-    set({ develop: await api.autoWbDevelop(), autoActive: null });
+    if (await change(() => api.autoWbDevelop())) set({ autoActive: null });
   },
 
   pickWb: async (x, y) => {
-    if (!onScreen()) return;
-    try {
-      set({ develop: await api.pickWbDevelop(x, y), autoActive: null });
-    } catch (e) {
-      // "Too dark to read": a hint, not a failure.
-      toast(String(e), "info");
-    }
+    // "Too dark to read": a hint, not a failure.
+    const picked = await change(
+      () => api.pickWbDevelop(x, y),
+      (e) => toast(String(e), "info"),
+    );
+    if (picked) set({ autoActive: null });
   },
 
   resetDevelop: async () => {
-    if (!onScreen()) return;
     // The backend's own default, so a new parameter is reset too, and the
     // erases, which a stack sent from here never changes. The version
     // too: reset means "as a new photo opens", and an old stack opens
     // where it was edited, not at the camera's own brightness.
-    try {
-      set({ develop: await api.resetDevelop() });
-    } catch (e) {
-      set({ developError: String(e) });
-    }
+    await change(() => api.resetDevelop());
   },
 
   saveDevelopAsCopy: async (name) => {
     if (!onScreen()) return;
+    const original = get().develop?.photoId;
     try {
       // The session now follows the copy, so the info that comes back is
       // the copy's — its id is what the filmstrip and grid should mark.
@@ -295,6 +325,16 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       // Reload so the copy is in the grid behind the overlay — the point of
       // making one is seeing it beside the original.
       await get().reload();
+      // In the set Develop is stepping through too, after its original.
+      const { developSet: into, searchResults } = get();
+      const list = into ?? searchResults;
+      if (list && !list.some((p) => p.id === copy.photoId)) {
+        const [made] = await api.getPhotosByIds([copy.photoId]);
+        const at = list.findIndex((p) => p.id === original);
+        if (made && get().develop?.photoId === copy.photoId) {
+          set({ developSet: [...list.slice(0, at + 1), made, ...list.slice(at + 1)] });
+        }
+      }
       toast(
         name ? t("store.develop.copySavedNamed", { name }) : t("store.develop.copySaved"),
         "success",

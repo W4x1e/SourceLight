@@ -214,7 +214,7 @@ function runGlobal(action: ActionId, openPalette: () => void) {
       s.setShowImport(true);
       break;
     case "export-selected":
-      if (s.selected.size > 0) void s.exportSelection();
+      void s.exportSelection();
       break;
     case "open-settings":
       s.setShowSettings(true);
@@ -288,7 +288,7 @@ function buildCommands(people: Person[], places: Place[]): Command[] {
     );
   }
   if (s.selected.size > 0) {
-    worded("export", t("shell.palette.exportSelected", { count: s.selected.size }), () => void s.exportSelection());
+    worded("export", t("shell.palette.exportSelected", { count: s.selected.size }), () => void s.exportSelection([...s.selected]));
     if (s.selected.size === 1) {
       const id = [...s.selected][0]!;
       const p = (s.searchResults ?? s.photos).find((x) => x.id === id);

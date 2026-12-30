@@ -1,7 +1,8 @@
+import { errorText } from "../lib/aiReady";
+import { changePhotos } from "./onScreen";
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
-import type { Photo } from "../types";
 import type { Slice } from "./types";
 
 /**
@@ -24,6 +25,10 @@ export interface SelectionSlice {
    *  handoff sets it to the picks, then switches to browse where the selection
    *  panel (export, collections, tags) takes over. */
   selectPhotos: (ids: number[]) => void;
+  /** Moves the grid to the photo just left in the Lightbox or Develop: the next
+   *  key acts on that one, not on the photo it was opened from. A selection of
+   *  several stays, with the focus moved inside it. */
+  settleOn: (id: number) => void;
   clearSelection: () => void;
 
   rateSelection: (rating: number) => Promise<void>;
@@ -71,6 +76,13 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
     set({ selected: new Set([id]), anchorId: id, focusId: id });
   },
 
+  settleOn: (id) => {
+    const { mode, selected, searchResults, photos } = get();
+    if (mode !== "browse" || !(searchResults ?? photos).some((p) => p.id === id)) return;
+    if (selected.size <= 1) set({ selected: new Set([id]), anchorId: id, focusId: id });
+    else if (selected.has(id)) set({ focusId: id });
+  },
+
   selectPhotos: (ids) => set({ selected: new Set(ids), anchorId: null, focusId: ids[0] ?? null }),
 
   clearSelection: () => set({ selected: new Set(), anchorId: null, focusId: null }),
@@ -80,7 +92,7 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
     try {
       undone = await api.undoVerdict();
     } catch (e) {
-      set({ error: String(e) });
+      toast(errorText(e), "error");
       return;
     }
     if (!undone) {
@@ -104,17 +116,12 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
     // not make the frame on screen jump — and every copy of each photo (the
     // grid, search results, a compare set) shows the restored values.
     const byId = new Map(undone.restored.map((v) => [v.id, v]));
-    const apply = (p: Photo): Photo => {
-      const v = byId.get(p.id);
-      return v ? { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel } : p;
-    };
-    const compare = get().compare;
-    set({
-      photos: get().photos.map(apply),
-      searchResults: get().searchResults?.map(apply) ?? null,
-      lightboxSet: get().lightboxSet?.map(apply) ?? null,
-      compare: compare ? { ...compare, sets: compare.sets.map((s) => s.map(apply)) } : null,
-    });
+    set((s) =>
+      changePhotos(s, (p) => {
+        const v = byId.get(p.id);
+        return v ? { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel } : p;
+      }),
+    );
     toast(t("store.undo.done", { label: undone.label }), "success");
   },
 

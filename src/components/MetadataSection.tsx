@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
 import { prompt, toast } from "../lib/dialogs";
@@ -78,11 +78,14 @@ export default function MetadataSection({ ids }: { ids: number[] }) {
   const [open, setOpen] = useState(false);
 
   const bump = useStore((s) => s.bumpIptc);
-  const load = () =>
-    api
-      .iptcSelection(ids)
-      .then(setSel)
-      .catch(() => setSel(null));
+  // Only the newest answer counts: after selecting everything and then one photo,
+  // the big selection's came last, and its caption was edited into the one.
+  const asked = useRef(0);
+  const load = async () => {
+    const mine = ++asked.current;
+    const found = await api.iptcSelection(ids).catch(() => null);
+    if (mine === asked.current) setSel(found);
+  };
   const changed = async () => {
     bump();
     await load();

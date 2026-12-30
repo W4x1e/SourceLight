@@ -215,6 +215,7 @@ export default {
   "shell.keymap.action.prevPhoto": "前の写真",
   "shell.keymap.action.nextPhoto": "次の写真",
   "shell.keymap.action.nextUndecided": "次の要確認フレーム",
+  "shell.keymap.action.deletePhoto": "写真を削除",
   "shell.keymap.action.openDevelop": "現像で開く",
   "shell.keymap.action.toggleZoom": "等倍 / 全体表示に切り替え",
   "shell.keymap.action.toggleFilters": "フィルターを表示 / 非表示",

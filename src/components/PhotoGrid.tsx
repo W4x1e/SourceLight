@@ -1,3 +1,4 @@
+import { orderGroupsBySharpness } from "../lib/survey";
 import { periodRange } from "../lib/timeline";
 import { sameFrames, useStable } from "../lib/useStable";
 import { tileName } from "../lib/tileName";
@@ -34,9 +35,13 @@ export default function PhotoGrid() {
   const selected = useStore((s) => s.selected);
   const focusId = useStore((s) => s.focusId);
   const filter = useStore((s) => s.committedFilter);
-  const scanning = useStore((s) => s.scanning);
+  // Only the empty states show it. Taken always, every tick of a scan drew
+  // the whole grid again.
+  const scanning = useStore((s) => ((s.searchResults ?? s.photos).length === 0 ? s.scanning : null));
   const runScan = useStore((s) => s.runScan);
   const addFolder = useStore((s) => s.addLibraryFolder);
+  const runSemanticSearch = useStore((s) => s.runSemanticSearch);
+  const clearFilter = useStore((s) => s.clearFilter);
   const cellSize = useStore((s) => s.cellSize);
   const onSelect = useStore((s) => s.select);
   const openPhotoMenu = useStore((s) => s.openPhotoMenu);
@@ -126,7 +131,8 @@ export default function PhotoGrid() {
   const cells: GridCell[] = useMemo(
     () =>
       stacking && stackGroups
-        ? buildStackCells(layout, stackGroups, expandedStacks)
+        ? // Sharpest first, so a collapsed stack's cover is its best frame.
+          buildStackCells(layout, orderGroupsBySharpness(stackGroups, layout), expandedStacks)
         : layout.map((p) => ({ photo: p })),
     [layout, stacking, stackGroups, expandedStacks],
   );
@@ -390,6 +396,7 @@ export default function PhotoGrid() {
   }
 
   if (photos.length === 0) {
+    const typed = filter.search?.trim() ?? "";
     // One message used to cover three different situations, and was wrong in
     // two of them: an empty library has no filter to clear, and a content query
     // lives in the top bar rather than the left rail.
@@ -399,6 +406,14 @@ export default function PhotoGrid() {
           title: t("library.grid.noMatchTitle"),
           body: t("library.grid.noMatchBody"),
         }
+      : typed
+        ? {
+            // A description typed and not yet searched for by Enter. It looks at
+            // names first, and said to clear a filter when there was none.
+            icon: "search" as const,
+            title: t("library.grid.noNameMatchTitle", { query: typed }),
+            body: t("library.grid.noNameMatchBody"),
+          }
       : !isFilterEmpty(filter)
         ? {
             icon: "search" as const,
@@ -429,6 +444,19 @@ export default function PhotoGrid() {
           <div className="mt-1 text-caption leading-relaxed text-faint">{state.body}</div>
           {/* The body offers both, so the buttons do: it said "Add a folder"
               and had only Scan. */}
+          {!isFilterEmpty(filter) && (
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {typed && !filter.semantic && (
+                <button onClick={() => void runSemanticSearch(typed)} className="btn-solid">
+                  <Icon name="search" size={14} />
+                  {t("library.grid.searchByContent")}
+                </button>
+              )}
+              <button onClick={clearFilter} className="btn-solid">
+                {t("library.grid.clearFilters")}
+              </button>
+            </div>
+          )}
           {isFilterEmpty(filter) && (
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               <button onClick={() => void addFolder()} className="btn-solid">

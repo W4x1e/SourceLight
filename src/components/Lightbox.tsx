@@ -1,3 +1,5 @@
+import { toast } from "../lib/dialogs";
+import { errorText } from "../lib/aiReady";
 import PhotoDescription from "./PhotoDescription";
 import { usePreload } from "../lib/usePreload";
 import { overlayOpen } from "../lib/useEscape";
@@ -59,7 +61,6 @@ export default function Lightbox() {
   const index = useStore((s) => s.lightboxIndex) ?? 0;
   const openLightbox = useStore((s) => s.openLightbox);
   const lightboxGoTo = useStore((s) => s.lightboxGoTo);
-  const reload = useStore((s) => s.reload);
   const openDevelop = useStore((s) => s.openDevelop);
   const findSimilar = useStore((s) => s.findSimilar);
   const compareApply = useStore((s) => s.compareApply);
@@ -80,18 +81,20 @@ export default function Lightbox() {
     // the Lightbox vanished and left every key dead. The grid reloads; the
     // Lightbox keeps its photo and its neighbours.
     const st = useStore.getState();
-    if (!st.lightboxSet) useStore.setState({ lightboxSet: st.searchResults ?? st.photos });
-    void reload();
-    const set = useStore.getState().lightboxSet;
-    if (!set) return;
-    void api.getPhotosByIds(set.map((p) => p.id)).then((fresh) => {
-      const byId = new Map(fresh.map((p) => [p.id, p]));
-      // Only if the Lightbox is still on this set.
-      if (useStore.getState().lightboxSet === set) {
-        useStore.setState({ lightboxSet: set.map((p) => byId.get(p.id) ?? p) });
-      }
-    });
-  }, [reload]);
+    const stepping = st.lightboxSet ?? st.searchResults ?? st.photos;
+    const shown = stepping[st.lightboxIndex ?? -1];
+    if (!shown) return;
+    if (!st.lightboxSet) useStore.setState({ lightboxSet: stepping });
+    // This photo's row alone: one tag used to ask for all 20,000 again, twice.
+    void st.refreshPhotos([shown.id]);
+    api
+      .getPhotosByIds([shown.id])
+      .then(([fresh]) => {
+        const set = useStore.getState().lightboxSet;
+        if (fresh && set) useStore.setState({ lightboxSet: set.map((p) => (p.id === fresh.id ? fresh : p)) });
+      })
+      .catch((e) => console.error("could not refresh the photo", e));
+  }, []);
 
   // Verdicts patch in place instead. Reloading here re-ran the active filter,
   // and `index` points into that list: rating a 1 while filtered to `minRating`
@@ -161,6 +164,7 @@ export default function Lightbox() {
       else if (action === "prev-photo") onIndexChange(Math.max(index - 1, 0));
       else if (action === "next-photo") onIndexChange(Math.min(index + 1, photos.length - 1));
       else if (action === "open-develop") void openDevelop(photo.id);
+      else if (action === "delete-photo") void useStore.getState().deletePhotos([photo]);
       else if (action === "copy-image") {
         if (textIsSelected()) return;
         void useStore.getState().copyImage(photo.id);
@@ -189,7 +193,12 @@ export default function Lightbox() {
   const addTag = async () => {
     const name = newTag.trim();
     if (!name) return;
-    await api.addTag([photo.id], name, "subject");
+    try {
+      await api.addTag([photo.id], name, "subject");
+    } catch (e) {
+      toast(errorText(e), "error");
+      return;
+    }
     setNewTag("");
     onMutated();
   };
@@ -523,7 +532,9 @@ export default function Lightbox() {
               <span key={s} className="chip">
                 {sentenceCase(tagName(s))}
                 <button
-                  onClick={() => api.removeTag([photo.id], s).then(onMutated)}
+                  onClick={() => {
+                    api.removeTag([photo.id], s).then(onMutated, (e) => toast(errorText(e), "error"));
+                  }}
                   className="chip-x"
                   aria-label={t("viewer.lightbox.removeTag", { tag: tagName(s) })}
                 >

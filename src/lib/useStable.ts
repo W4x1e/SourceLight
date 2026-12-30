@@ -9,7 +9,14 @@ import { useRef } from "react";
  */
 export function useStable<T>(value: T, same: (a: T, b: T) => boolean): T {
   const kept = useRef(value);
-  if (kept.current !== value && !same(kept.current, value)) kept.current = value;
+  // The last value looked at. After a reload that changed nothing that matters
+  // the kept one stays another object for good, and without this every later
+  // render compared 20,000 photos again.
+  const seen = useRef(value);
+  if (seen.current !== value) {
+    seen.current = value;
+    if (!same(kept.current, value)) kept.current = value;
+  }
   return kept.current;
 }
 

@@ -98,7 +98,11 @@ export const createViewerSlice: Slice<ViewerSlice> = (set, get) => ({
   slideshowOptions: DEFAULT_SLIDESHOW,
   setSlideshowOptions: (patch) => set((s) => ({ slideshowOptions: { ...s.slideshowOptions, ...patch } })),
 
-  openLightbox: (index, photos = null) =>
-    set({ lightboxIndex: index, lightboxSet: index === null ? null : photos }),
+  openLightbox: (index, photos = null) => {
+    const { lightboxIndex: at, lightboxSet, searchResults, photos: grid } = get();
+    const left = index === null && at !== null ? (lightboxSet ?? searchResults ?? grid)[at] : undefined;
+    set({ lightboxIndex: index, lightboxSet: index === null ? null : photos });
+    if (left) get().settleOn(left.id);
+  },
   lightboxGoTo: (index) => set({ lightboxIndex: index }),
 });

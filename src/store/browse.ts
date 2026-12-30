@@ -1,9 +1,8 @@
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
-import { orderGroupsBySharpness } from "../lib/survey";
 import { EXTRA_SECTIONS } from "./library";
-import { DUPLICATE_THRESHOLD, duplicateScope } from "./compare";
+import { DUPLICATE_THRESHOLD } from "./compare";
 import type { Slice } from "./types";
 
 /**
@@ -67,6 +66,9 @@ export interface BrowseSlice {
 
   /** Turn burst stacking on (fetching the grouping if needed) or off. */
   toggleStacking: () => Promise<void>;
+  /** Groups bursts again once photos were added or indexed, or forgets the
+   *  grouping while stacking is off. */
+  refreshStacks: () => Promise<void>;
   /** Expand or collapse one stack, by its representative id. */
   toggleStack: (id: number) => void;
 }
@@ -105,27 +107,39 @@ export const createBrowseSlice: Slice<BrowseSlice> = (set, get) => ({
   gridScrollTop: 0,
   setGridScrollTop: (n) => set({ gridScrollTop: n }),
 
+  refreshStacks: async () => {
+    if (!get().stacking) {
+      set({ stackGroups: null });
+      return;
+    }
+    try {
+      set({ stackGroups: await api.duplicateGroups(DUPLICATE_THRESHOLD, null) });
+    } catch (e) {
+      console.error("regrouping stacks failed", e);
+    }
+  },
+
   toggleStacking: async () => {
     if (get().stacking) {
       set({ stacking: false });
       return;
     }
     // Reuse the grouping if we already have it; otherwise fetch it once. It
-    // is the same near-duplicate grouping the duplicate review uses.
+    // is the same near-duplicate grouping the duplicate review uses, over the
+    // whole library: grouped within the filter of the moment, bursts outside it
+    // never stacked for the rest of the session.
     if (get().stackGroups) {
       set({ stacking: true });
       return;
     }
     set({ stackingBusy: true, error: null });
     try {
-      const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, duplicateScope(get()));
+      const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, null);
       if (groups.length === 0) {
         toast(t("store.stacking.none"), "info");
         return;
       }
-      // Sharpest first, so a collapsed stack's cover is its best frame.
-      const ordered = orderGroupsBySharpness(groups, get().searchResults ?? get().photos);
-      set({ stacking: true, stackGroups: ordered, expandedStacks: new Set() });
+      set({ stacking: true, stackGroups: groups, expandedStacks: new Set() });
     } catch (e) {
       console.error("stacking failed", e);
       set({ error: String(e) });

@@ -2,6 +2,9 @@ import { api } from "../lib/api";
 import type { BatchOutcome, MetadataChoices } from "../bindings";
 import { DEFAULT_EXPORT, withDefaults, type ExportPreset, type ExportSettings } from "../lib/exportSettings";
 import type { BatchRequest } from "../lib/batchExport";
+import { t } from "../i18n";
+import { toast } from "../lib/dialogs";
+import { developShown } from "./develop";
 import type { Slice } from "./types";
 
 /**
@@ -35,10 +38,15 @@ export interface ExportSlice {
    *  the selection panel's Export action. Picks a destination folder, exports
    *  each photo through its own saved edits, and drives the export queue. Deeper
    *  options (format, size, watermark) still live in Develop's export dialog. */
-  exportSelection: () => Promise<void>;
+  exportSelection: (ids?: number[]) => Promise<void>;
   /** The export dialog for the selection, outside Develop. */
   showExport: boolean;
   setShowExport: (v: boolean) => void;
+  /** What that dialog exports, when it isn't the selection. */
+  exportIds: number[] | null;
+  /** Develop's own export dialog, for the photo open in it. */
+  showDevelopExport: boolean;
+  setShowDevelopExport: (v: boolean) => void;
   /** What exports and sidecars say beyond the camera's record:
    *  remembered, with defaults right for a client delivery. */
   exportMetadata: Required<MetadataChoices>;
@@ -103,16 +111,36 @@ export const createExportSlice: Slice<ExportSlice> = (set, get) => ({
   },
 
   showExport: false,
-  setShowExport: (v) => set({ showExport: v }),
+  // What it is for is kept as it closes, since it is still drawn on its way out.
+  setShowExport: (v) => set(v ? { showExport: true, exportIds: null } : { showExport: false }),
+  exportIds: null,
+  showDevelopExport: false,
+  setShowDevelopExport: (v) => set({ showDevelopExport: v }),
 
   // The full dialog, as Develop has. This used to export at once
   // with its own fixed settings — JPEG 92, full size, Standard sharpening
   // — while the dialog defaulted sharpening to Off, so the same photos
   // came out differently depending on which button you pressed.
-  exportSelection: async () => {
+  //
+  // Of the photo on screen: in Develop, Cull and the Lightbox the same key
+  // exported whatever was last selected in Browse, behind them.
+  exportSelection: async (ids) => {
     const st = get();
-    if (st.selected.size === 0) return;
-    set({ showExport: true });
+    if (!ids && st.develop) {
+      set({ showDevelopExport: true });
+      return;
+    }
+    if (!ids && developShown(st)) return;
+    const shown =
+      st.lightboxIndex !== null
+        ? (st.lightboxSet ?? st.searchResults ?? st.photos)[st.lightboxIndex]?.id
+        : (st.compare?.focusId ?? undefined);
+    const target = ids ?? (shown !== undefined ? [shown] : st.mode === "cull" ? st.cullTarget : null);
+    if ((target ?? [...st.selected]).length === 0) {
+      toast(t("store.export.selectFirst"), "info");
+      return;
+    }
+    set({ showExport: true, exportIds: target });
   },
   exportMetadata: { location: true, names: false, aiCaption: false, aiKeywords: false },
   setExportMetadata: (patch) => set({ exportMetadata: { ...get().exportMetadata, ...patch } }),

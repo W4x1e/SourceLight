@@ -40,6 +40,8 @@ let analysisRun: Promise<void> | null = null;
 /** A trigger arrived mid-run: photos may have landed after a step had passed. */
 let analysisAgain = false;
 /** Set by Stop: ends the whole run, not just the step in progress. */
+/** Why automatic analysis last failed, so the same reason isn't repeated. */
+let lastAnalysisFailure: string | null = null;
 let analysisStopped = false;
 /** Photos described so far this run, across its batches. */
 let describedThisRun = 0;
@@ -209,7 +211,13 @@ async function runAnalysis(
       await run();
       return !analysisStopped;
     } catch (e) {
-      if (!isCancelled(e)) console.error(`automatic ${name} failed`, e);
+      if (isCancelled(e)) return false;
+      console.error(`automatic ${name} failed`, e);
+      // Said once, not on every launch and import: a model that no longer runs
+      // left photos unsearchable with nothing to say why.
+      const why = errorText(e);
+      if (why !== lastAnalysisFailure) toast(why, "error");
+      lastAnalysisFailure = why;
       return false;
     }
   };

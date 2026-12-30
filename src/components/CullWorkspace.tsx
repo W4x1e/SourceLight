@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePreload } from "../lib/usePreload";
 import { sameFrames, useStable } from "../lib/useStable";
 import { tileName } from "../lib/tileName";
@@ -118,7 +118,6 @@ export default function CullWorkspace() {
   const reviewDuplicates = useStore((s) => s.reviewDuplicates);
   const compareBusy = useStore((s) => s.compareBusy);
   const reload = useStore((s) => s.reload);
-  const selectPhotos = useStore((s) => s.selectPhotos);
   const autoAdvance = useStore((s) => s.cullAutoAdvance);
   const setAutoAdvance = useStore((s) => s.setCullAutoAdvance);
   const sort = useStore((s) => s.cullSort);
@@ -347,6 +346,30 @@ export default function CullWorkspace() {
     if (clamped !== cursor) setCursor(clamped);
   }, [clamped, cursor]);
   const current = set[clamped];
+  // The cursor is a place in the strip, and a scan or an analysis pass that
+  // finishes puts frames in ahead of it. Then it moves with its frame, or the
+  // next key judges another one. Only then: a verdict or an undo changes the
+  // strip too, and moves the cursor as it means to.
+  const onFrame = useRef<{ frames: Photo[]; id: number | undefined }>({ frames, id: undefined });
+  useLayoutEffect(() => {
+    const was = onFrame.current;
+    if (was.frames !== frames && was.id !== undefined && current?.id !== was.id) {
+      const to = set.findIndex((p) => p.id === was.id);
+      if (to >= 0) {
+        onFrame.current = { frames, id: was.id };
+        setCursor(to);
+        return;
+      }
+    }
+    onFrame.current = { frames, id: current?.id };
+  }, [frames, set, current?.id]);
+  // What Export and the mode rail's Develop act on from here.
+  const setCullTarget = useStore((s) => s.setCullTarget);
+  const target = current?.id;
+  useEffect(() => {
+    setCullTarget(chosen.size > 0 ? [...chosen] : target !== undefined ? [target] : []);
+  }, [chosen, target, setCullTarget]);
+  useEffect(() => () => setCullTarget([]), [setCullTarget]);
   // The frames either side, ready before a step reaches them.
   const near = (i: number) => set[i] && fileUrl(set[i]!.previewPath ?? set[i]!.thumbPath);
   usePreload([near(clamped + 1), near(clamped + 2), near(clamped - 1)]);
@@ -446,8 +469,7 @@ export default function CullWorkspace() {
   };
   const exportPicks = () => {
     if (pickIds.length === 0) return;
-    selectPhotos(pickIds);
-    void exportSelection();
+    void exportSelection(pickIds);
   };
 
   /** Whether a frame belongs in the current strip. */
@@ -612,7 +634,7 @@ export default function CullWorkspace() {
       else if (action === "accept-suggestion") {
         if (!suggestions.has(cur.id)) return;
         acceptSuggestion(cur);
-      } else if (action === "open-develop") void openDevelop(cur.id);
+      } else if (action === "open-develop") void openDevelop(cur.id, set);
       else if (action === "copy-image") {
         if (textIsSelected()) return;
         void useStore.getState().copyImage(cur.id);
@@ -1410,7 +1432,7 @@ export default function CullWorkspace() {
                 </div>
               </div>
               <div className="flex shrink-0 justify-end border-t border-line px-4 py-3.5">
-                <button onClick={() => void openDevelop(current.id)} className="btn-accent">
+                <button onClick={() => void openDevelop(current.id, set)} className="btn-accent">
                   <Icon name="adjust" size={15} />
                   {t("cull.panel.develop")}
                 </button>
@@ -1455,7 +1477,7 @@ export default function CullWorkspace() {
                   aria-current={i === clamped ? true : undefined}
                   data-cull-index={i}
                   onClick={() => moveTo(i)}
-                  onDoubleClick={() => void openDevelop(p.id)}
+                  onDoubleClick={() => void openDevelop(p.id, set)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     moveTo(i);

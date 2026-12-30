@@ -221,6 +221,7 @@ export default {
   "shell.keymap.action.prevPhoto": "Vorheriges Foto",
   "shell.keymap.action.nextPhoto": "Nächstes Foto",
   "shell.keymap.action.nextUndecided": "Nächstes zu prüfendes Bild",
+  "shell.keymap.action.deletePhoto": "Foto löschen",
   "shell.keymap.action.openDevelop": "In Entwickeln öffnen",
   "shell.keymap.action.toggleZoom": "Zoom 1:1 / einpassen",
   "shell.keymap.action.toggleFilters": "Filter ein-/ausblenden",

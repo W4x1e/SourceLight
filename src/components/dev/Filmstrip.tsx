@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { fileUrl } from "../../lib/api";
 import { useStore } from "../../store";
+import { developPhotos } from "../../store/onScreen";
 
 /** A thumb is 3:2 at 72px high, with 6px between them. */
 const THUMB_H = 72;
@@ -11,8 +12,8 @@ const GAP = 6;
 /**
  * The shoot, along the bottom of Develop, so the next frame is one click away.
  *
- * Reads the same filtered photo list the library grid shows and opens the
- * clicked one straight into develop — `openDevelop` swaps the resident photo
+ * Reads the photos Develop was opened from — what the library grid shows, or a
+ * set such as Cull's picks or a person's photos — and opens the clicked one straight into develop — `openDevelop` swaps the resident photo
  * without leaving the module. The current frame scrolls itself into view when
  * it changes, including when the change came from elsewhere (a keyboard step).
  *
@@ -20,7 +21,7 @@ const GAP = 6;
  * and every one used to be a button with an image in the DOM.
  */
 export default function Filmstrip() {
-  const photos = useStore((s) => s.photos);
+  const photos = useStore(developPhotos);
   // The photo asked for, not only the one on screen: a click on a frame
   // lights it at once, while its raw is still being opened (as
   // the arrows already step from it).

@@ -49,9 +49,17 @@ export default function PeopleSection() {
   const [working, setWorking] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Only the newest answer counts, or a photo shows who is in the last one.
+  const asked = useRef(0);
   const refresh = useCallback(async () => {
-    setPeople(await api.listPeople().catch(() => []));
-    setInPhoto(focus === null ? [] : await api.photoPeople(focus).catch(() => []));
+    const mine = ++asked.current;
+    const [everyone, here] = await Promise.all([
+      api.listPeople().catch(() => []),
+      focus === null ? [] : api.photoPeople(focus).catch(() => []),
+    ]);
+    if (mine !== asked.current) return;
+    setPeople(everyone);
+    setInPhoto(here);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `edits` is the refresh signal
   }, [focus, edits]);
   useEffect(() => void refresh(), [refresh]);

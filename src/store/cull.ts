@@ -1,3 +1,4 @@
+import { changePhotos } from "./onScreen";
 import { api } from "../lib/api";
 import { confirm, toast } from "../lib/dialogs";
 import { t } from "../i18n";
@@ -43,6 +44,11 @@ export interface CullSlice {
    *  restart. The verdicts are already in the catalogue; this is the
    *  place in the queue. */
   cullSession: CullSession | null;
+  /** What Cull is on now: the frames chosen in the survey, else the one in the
+   *  loupe. For what is shared with other places, such as Export and the mode
+   *  rail, which took Browse's selection instead. Empty outside Cull. */
+  cullTarget: number[];
+  setCullTarget: (ids: number[]) => void;
   setCullSession: (s: CullSession | null) => void;
   /** Whether Cull shows its suggested verdicts, persisted with the rest
    *  of the pass. The suggestions themselves are recomputed from the photos,
@@ -77,6 +83,8 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   setCullSort: (v) => set({ cullSort: v }),
   cullSession: null,
   setCullSession: (v) => set({ cullSession: v }),
+  cullTarget: [],
+  setCullTarget: (ids) => set({ cullTarget: ids }),
   cullSuggest: false,
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,
@@ -103,17 +111,12 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
     }
     // Patched in place, like `compareApply`, so the frame on screen stays put.
     const byId = new Map(flags.map((f) => [f.id, f.flag]));
-    const apply = (p: Photo): Photo => {
-      const flag = byId.get(p.id);
-      return flag === undefined ? p : { ...p, flag, flagSuggested: suggested && flag !== 0 };
-    };
-    const compare = get().compare;
-    set({
-      photos: get().photos.map(apply),
-      searchResults: get().searchResults?.map(apply) ?? null,
-      lightboxSet: get().lightboxSet?.map(apply) ?? null,
-      compare: compare ? { ...compare, sets: compare.sets.map((s) => s.map(apply)) } : null,
-    });
+    set((s) =>
+      changePhotos(s, (p) => {
+        const flag = byId.get(p.id);
+        return flag === undefined ? p : { ...p, flag, flagSuggested: suggested && flag !== 0 };
+      }),
+    );
     return true;
   },
 

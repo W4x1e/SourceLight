@@ -58,7 +58,8 @@ function activeFilterCount(f: PhotoFilter): number {
     gearCount(f) +
     kindCount(f) +
     statusCount(f) +
-    (f.folderIds?.length ?? 0)
+    (f.folderIds?.length ?? 0) +
+    (f.shootId != null ? 1 : 0)
   );
 }
 
@@ -369,7 +370,7 @@ export default function FilterRail() {
             aria-expanded={false}
           >
             <Icon name="filter" size={15} />
-            {!empty && (
+            {activeFilterCount(filter) > 0 && (
               <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label font-semibold leading-4 tabular-nums text-on-accent">
                 {activeFilterCount(filter)}
               </span>

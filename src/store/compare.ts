@@ -1,3 +1,5 @@
+import { errorText } from "../lib/aiReady";
+import { changePhotos } from "./onScreen";
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
@@ -196,7 +198,9 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       }
     } catch (e) {
       console.error("compare apply failed", e);
-      set({ error: String(e) });
+      // A toast, which shows over the Lightbox, Compare and Develop. The banner
+      // is the library's, and waited underneath them.
+      toast(errorText(e), "error");
       return;
     }
     // Patch rather than reload: a cull decision must not make the frame you
@@ -204,16 +208,7 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
     // (a compare set or a workspace's Lightbox set, and the grid behind
     // it), so every copy is updated.
     const touched = new Set(photoIds);
-    const apply = (p: Photo): Photo => (touched.has(p.id) ? { ...p, ...patch } : p);
-    const show = get().slideshow;
-    if (show) set({ slideshow: { photos: show.photos.map(apply) } });
-    const compare = get().compare;
-    set({
-      photos: get().photos.map(apply),
-      searchResults: get().searchResults?.map(apply) ?? null,
-      lightboxSet: get().lightboxSet?.map(apply) ?? null,
-      compare: compare ? { ...compare, sets: compare.sets.map((s) => s.map(apply)) } : null,
-    });
+    set((s) => changePhotos(s, (p) => (touched.has(p.id) ? { ...p, ...patch } : p)));
   },
 
   compareKeep: async (photoId) => {
