@@ -509,6 +509,48 @@ pub fn relink(conn: &Connection, id: i32, new_path: &str, new_filename: &str) ->
     Ok(())
 }
 
+/// Gives photos the names their files have now, when those names were other
+/// photos' until the files were moved about. `aside` first takes photos whose
+/// file is nowhere to be found off a name another photo needs, each to a path
+/// where there is nothing; then every one of `moves`, `(from, to)`, happens as
+/// if at once, so two photos can change places. Copies and shoots follow.
+pub fn rename_photos(
+    conn: &mut Connection,
+    aside: &[(String, String)],
+    moves: &[(String, String)],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    let shoots = "UPDATE OR REPLACE shoot_files SET path = ?2 WHERE path = ?1";
+    {
+        // Its file name stays: that is what the photo was called.
+        let mut photos = tx.prepare("UPDATE photos SET path = ?2 WHERE path = ?1")?;
+        let mut shoots = tx.prepare(shoots)?;
+        for (from, to) in aside {
+            photos.execute(params![from, to])?;
+            shoots.execute(params![from, to])?;
+        }
+        // No file is called this, so nothing is in the way while they swap.
+        let between = |i: usize| format!("\u{1}moving {i}");
+        for (i, (from, _)) in moves.iter().enumerate() {
+            photos.execute(params![from, between(i)])?;
+            shoots.execute(params![from, between(i)])?;
+        }
+        let mut arrive = tx.prepare(
+            "UPDATE photos SET path = ?2, filename = ?3, missing = 0 WHERE path = ?1",
+        )?;
+        for (i, (_, to)) in moves.iter().enumerate() {
+            let name = Path::new(to)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            arrive.execute(params![between(i), to, name])?;
+            shoots.execute(params![between(i), to])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Marks which photos under `root` the scan did and did not find, returning
 /// how many are missing now.
 ///
