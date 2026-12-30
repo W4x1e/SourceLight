@@ -166,10 +166,13 @@ fn refuse_photo_target(
             return refuse();
         }
     }
+    // By its path as the catalogue has it, and by any other name for the same
+    // file: a typed name in another case, a mapped drive for a share.
     if target.exists()
-        && !db::rows_for_path(conn, &target.to_string_lossy())
+        && (!db::rows_for_path(conn, &target.to_string_lossy())
             .map_err(err)?
             .is_empty()
+            || !db::same_file_rows(conn, target).map_err(err)?.is_empty())
     {
         return refuse();
     }
@@ -356,9 +359,9 @@ const EDITED_PREVIEW_EDGE: u32 = 1600;
 
 /// One photo as edited, as a JPEG the size of a preview, for the library's
 /// grid and loupe and a phone's loupe (docs/MOBILE.md): raws as developed,
-/// every edit applied. Kept in `thumbs/edited/`, named by the photo and its
-/// edits' `tag`, so asking again is a file read, and the copy of older edits
-/// goes when a newer one is made. One at a time, as each is an export run on
+/// every edit applied. Kept in `thumbs/edited/`, named by the photo, its
+/// file's content and its edits' `tag` ([`edited_name`]), so asking again is a
+/// file read, and the copy of older edits goes when a newer one is made. One at a time, as each is an export run on
 /// the GPU. Without AI noise reduction, which would run a full-size model for
 /// a preview.
 pub(crate) fn render_edited(
@@ -369,7 +372,10 @@ pub(crate) fn render_edited(
 ) -> Result<PathBuf, String> {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let dir = state.cache_dir.join("edited");
-    let file = dir.join(format!("{photo_id}_{tag}.jpg"));
+    let hash = db::photo_hash(&state.conn()?, photo_id)
+        .map_err(err)?
+        .ok_or("that photo is no longer in the library")?;
+    let file = dir.join(edited_name(photo_id, &hash, tag));
     if file.is_file() {
         return Ok(file);
     }
@@ -424,6 +430,15 @@ pub(crate) fn render_edited(
     std::fs::write(&part, &jpeg).map_err(err)?;
     std::fs::rename(&part, &file).map_err(err)?;
     Ok(file)
+}
+
+/// What [`render_edited`] calls its file: the photo, then what it was made
+/// from. The edits alone were not enough. A file changed in place kept its
+/// edits, and an id is given to a new photo after the old one is removed, so
+/// either showed a picture of something else.
+fn edited_name(photo_id: i32, file_hash: &str, tag: &str) -> String {
+    let made_from = crate::hashing::sha256_hex(format!("{file_hash} {tag}").as_bytes());
+    format!("{photo_id}_{}.jpg", &made_from[..16])
 }
 
 /// What exporting these photos needs from the catalogue, read up front: each
@@ -709,5 +724,43 @@ mod tests {
         assert!(refuse_photo_target(&conn, &dir.join("DSC1.JPG"), Some(2)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("other.tif"), Some(1)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("IMG_0412-edit.jpg"), Some(1)).is_ok());
+    }
+
+    /// Nor on a photo reached by another name than the catalogue's: a share
+    /// and its mapped drive, or a name typed in another case. A hard link in
+    /// another folder stands in for both.
+    #[test]
+    fn an_export_is_refused_over_a_photo_by_another_path() {
+        let dir = crate::test_support::Scratch::new("lib-export-alias");
+        let conn = db::open_memory().unwrap();
+        let (kept, alias) = (dir.join("library"), dir.join("mapped"));
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(&alias).unwrap();
+        std::fs::write(kept.join("IMG_0413.JPG"), "photo").unwrap();
+        std::fs::hard_link(kept.join("IMG_0413.JPG"), alias.join("img_0413.jpg")).unwrap();
+        conn.execute(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at)
+             VALUES (1, ?1, 'IMG_0413.JPG', 'h', 'x')",
+            [kept.join("IMG_0413.JPG").to_string_lossy()],
+        )
+        .unwrap();
+
+        assert!(refuse_photo_target(&conn, &alias.join("img_0413.jpg"), None).is_err());
+        std::fs::write(alias.join("IMG_0414.JPG"), "an earlier export").unwrap();
+        assert!(refuse_photo_target(&conn, &alias.join("IMG_0414.JPG"), None).is_ok());
+    }
+
+    /// A render as edited is found again only for the same photo, content
+    /// and edits.
+    #[test]
+    fn an_edited_render_is_named_by_what_it_was_made_from() {
+        let name = edited_name(7, "hash-a", "tag");
+        assert_eq!(name, edited_name(7, "hash-a", "tag"));
+        assert_ne!(name, edited_name(7, "hash-b", "tag"), "the file changed");
+        assert_ne!(name, edited_name(7, "hash-a", "other"), "the edits changed");
+        assert!(
+            name.starts_with("7_"),
+            "older renders of it are found by this"
+        );
     }
 }

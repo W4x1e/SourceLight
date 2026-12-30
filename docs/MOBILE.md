@@ -53,8 +53,8 @@ Built so far (2026-10-02), each part stacked on the one before:
 - Edited previews: the library loupe shows an edited photo as edited, raws
   as the computer develops them. The desktop renders it on request at
   preview size (`ImageSize::Edited`, one at a time, without AI noise
-  reduction), keeps it in `thumbs/edited/` by its edits' tag, and the phone
-  caches it the same way; the plain preview stands in when it can't be had.
+  reduction), keeps it in `thumbs/edited/` by the file's content and its
+  edits' tag, and the phone caches it by the tag; the plain preview stands in when it can't be had.
   Grid tiles stay as the desktop's thumbnails, unedited, as on the desktop.
 - Effects in the phone editor: texture, clarity and dehaze, the vignette,
   grain and its size, and halation, with the desktop's labels and ranges.

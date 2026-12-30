@@ -241,21 +241,34 @@ fn ifd_size(entries: &[(u16, Value)]) -> u32 {
     2 + 12 * entries.len() as u32 + 4 + data
 }
 
-/// "1/250" → 1/250, "0.5" → 1/2, "2" → 2/1. `None` for anything else.
+/// "1/250" → 1/250, "0.5" → 1/2, "2" → 20/10. `None` for anything else.
+///
+/// The catalogue keeps the text the file's reader gave, which is not always a
+/// whole reciprocal: 4/10 s is stored as "1/2.5" and a phone's 8333/1000000 as
+/// "1/120.0048", and photos scanned by an earlier version can end in a `"`.
+/// Those go out in millionths of a second.
 fn shutter_rational(text: &str) -> Option<(u32, u32)> {
-    let text = text.trim();
-    if let Some((n, d)) = text.split_once('/') {
-        let (n, d) = (n.trim().parse::<u32>().ok()?, d.trim().parse::<u32>().ok()?);
-        return (d > 0).then_some((n, d));
-    }
-    let secs: f64 = text.parse().ok()?;
+    let text = text.trim().trim_end_matches('"').trim();
+    let secs: f64 = match text.split_once('/') {
+        Some((n, d)) => {
+            let (n, d) = (n.trim(), d.trim());
+            if let (Ok(n), Ok(d)) = (n.parse::<u32>(), d.parse::<u32>()) {
+                return (d > 0).then_some((n, d));
+            }
+            n.parse::<f64>().ok()? / d.parse::<f64>().ok()?
+        }
+        None => text.parse().ok()?,
+    };
     if !(secs.is_finite() && secs > 0.0) {
         return None;
     }
+    let whole = (1.0 / secs).round();
     if secs >= 1.0 {
         Some(((secs * 10.0).round() as u32, 10))
+    } else if (whole * secs - 1.0).abs() < 1e-6 {
+        Some((1, whole as u32))
     } else {
-        Some((1, (1.0 / secs).round() as u32))
+        Some((((secs * 1e6).round() as u32).max(1), 1_000_000))
     }
 }
 
@@ -536,6 +549,19 @@ mod tests {
         assert_eq!(shutter_rational("2"), Some((20, 10)));
         assert_eq!(shutter_rational("1/0"), None);
         assert_eq!(shutter_rational("fast"), None);
+        // As the EXIF reader writes 4/10, 8/10, 10/1209 and a phone's
+        // 8333/1000000: these went out with no shutter speed.
+        assert_eq!(shutter_rational("1/2.5"), Some((400_000, 1_000_000)));
+        assert_eq!(shutter_rational("1/1.25"), Some((800_000, 1_000_000)));
+        assert_eq!(shutter_rational("1/120.9"), Some((8_271, 1_000_000)));
+        assert_eq!(
+            shutter_rational("1/120.00480019200768"),
+            Some((8_333, 1_000_000))
+        );
+        assert_eq!(shutter_rational("0.4"), Some((400_000, 1_000_000)));
+        // As the raw decoder's reader used to write a long exposure.
+        assert_eq!(shutter_rational("2.5\""), Some((25, 10)));
+        assert_eq!(shutter_rational("1/0.0"), None);
     }
 
     /// However long the lens, camera or credit a file or sidecar brought, the

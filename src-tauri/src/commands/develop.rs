@@ -301,8 +301,8 @@ pub(crate) fn paste_settings(
 ) -> Result<develop::DevelopInfo, String> {
     edit_open(&state, photo_id, |dev| {
         let current = dev.current_stack().map_err(err)?;
-        dev.apply("Paste settings", stack.take_groups(&current, &groups))
-            .map_err(err)
+        let pasted = dev.keep_on_content(stack.take_groups(&current, &groups), &groups);
+        dev.apply("Paste settings", pasted).map_err(err)
     })
 }
 
@@ -324,8 +324,8 @@ pub(crate) fn paste_settings_from(
     };
     edit_open(&state, photo_id, |dev| {
         let current = dev.current_stack().map_err(err)?;
-        dev.apply("Paste settings", source.take_groups(&current, &groups))
-            .map_err(err)
+        let pasted = dev.keep_on_content(source.take_groups(&current, &groups), &groups);
+        dev.apply("Paste settings", pasted).map_err(err)
     })
 }
 

@@ -281,6 +281,7 @@ pub(crate) fn apply_preset(
 
     edit_open(&state, photo_id, |dev| {
         let applied = preset.applied_to(&dev.current_stack().map_err(err)?);
+        let applied = dev.keep_on_content(applied, preset.groups.as_deref().unwrap_or_default());
         dev.apply(&preset.name, applied).map_err(err)
     })
 }
@@ -369,6 +370,8 @@ pub(crate) fn preset_previews(
         let mut out = Vec::with_capacity(presets.len());
         for preset in presets {
             let applied = preset.applied_to(&dev.current_stack().map_err(err)?);
+            let applied =
+                dev.keep_on_content(applied, preset.groups.as_deref().unwrap_or_default());
             let preview = dev.render_look_preview(&applied).map_err(err)?;
             out.push(develop::suggest::LookPreview {
                 id: preset.id.to_string(),

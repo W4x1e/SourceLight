@@ -455,10 +455,7 @@ fn render_one(
         let missing = crate::develop::erase::bake(&mut linear, (w, h), erases, |name| {
             item.fills.get(name).cloned()
         });
-        anyhow::ensure!(
-            missing.is_empty(),
-            "an erase on this photo can't be found, so the object would show"
-        );
+        anyhow::ensure!(missing.is_empty(), crate::develop::erase::MISSING_FILL);
         pipeline.write_linear(gpu, &session, &linear)?;
     }
     let (width, height) = session.framed_size(&item.stack);

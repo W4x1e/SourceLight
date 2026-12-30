@@ -27,12 +27,15 @@ pub struct Gpu {
     /// what the window actually supports.
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
+    /// Set once the device is gone; see [`Self::is_lost`].
+    lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The app's device, once one is made: see [`shared`].
 static SHARED: std::sync::Mutex<Option<Gpu>> = std::sync::Mutex::new(None);
 
-/// The app's one GPU device, made the first time it's asked for.
+/// The app's one GPU device, made the first time it's asked for, and again
+/// once that one is lost.
 ///
 /// Develop and every export each made their own. A device took about 0.4 s
 /// to make, on every Copy image and every batch, and an export's sat beside
@@ -43,7 +46,7 @@ static SHARED: std::sync::Mutex<Option<Gpu>> = std::sync::Mutex::new(None);
 pub fn shared() -> Result<Gpu> {
     // Held while the device is made, so two first callers make one.
     let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(gpu) = slot.as_ref() {
+    if let Some(gpu) = slot.as_ref().filter(|gpu| !gpu.is_lost()) {
         return Ok(gpu.clone());
     }
     let gpu = Gpu::new()?;
@@ -132,13 +135,29 @@ impl Gpu {
             eprintln!("GPU error nothing was waiting for: {e}");
         }));
 
+        let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&lost);
+        device.set_device_lost_callback(move |why, message| {
+            eprintln!("GPU device lost ({why:?}): {message}");
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        });
+
         Ok(Self {
             device,
             queue,
             info,
             instance,
             adapter,
+            lost,
         })
+    }
+
+    /// Whether the device has gone: the driver was updated or reset, or the
+    /// card unplugged. Nothing made on it works again, and wgpu says so only
+    /// through the device-lost callback, not to an error scope or the
+    /// uncaptured-error handler, so whoever keeps a `Gpu` has to ask.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The longest side a texture can have on this device: 16,384 px on
@@ -465,6 +484,30 @@ pub mod test_support {
 mod tests {
     use super::*;
 
+    /// Held by the tests that use [`shared`]'s one slot.
+    static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A lost device is replaced for the next caller, rather than handed out
+    /// until the app restarts. A software adapter will do.
+    #[test]
+    fn a_lost_device_is_replaced() {
+        let _slot = SLOT.lock().unwrap_or_else(|p| p.into_inner());
+        let Ok(gpu) = shared() else {
+            crate::test_support::skip(crate::test_support::Needs::Gpu, "no adapter at all");
+            return;
+        };
+        assert!(!gpu.is_lost());
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        assert!(gpu.is_lost());
+
+        let next = shared().unwrap();
+        assert!(!next.is_lost());
+        let target = next.create_render_target(4, 4);
+        assert_eq!(next.read_rgba8(&target, 4, 4).unwrap().len(), 64);
+        forget_shared();
+    }
+
     /// One device for the app: asked for twice, the same one; once
     /// forgotten, a new one.
     #[test]
@@ -472,6 +515,7 @@ mod tests {
         if test_support::hardware_gpu().is_none() {
             return;
         }
+        let _slot = SLOT.lock().unwrap_or_else(|p| p.into_inner());
         let made = || MADE.load(std::sync::atomic::Ordering::SeqCst);
         shared().unwrap();
         let before = made();

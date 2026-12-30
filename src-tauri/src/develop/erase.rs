@@ -49,6 +49,8 @@ pub use sl_develop::develop::erase::{dirty_regions, fill_names, Erase, Piece, Re
 pub const MODEL_EDGE: u32 = 512;
 /// The model file, under the models folder.
 pub const MODEL_FILE: &str = "erase/lama_fp32.onnx";
+/// Why a photo is not exported when one of its fills cannot be read.
+pub const MISSING_FILL: &str = "an erase on this photo can't be found, so the object would show";
 /// The most sensor pixels a window may squeeze into one model pixel before
 /// a long object is tiled instead.
 const MAX_SQUEEZE: f32 = 2.0;

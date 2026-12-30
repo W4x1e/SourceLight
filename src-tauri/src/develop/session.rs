@@ -683,26 +683,62 @@ impl DevelopState {
     /// once it is committed or abandoned. Returns the number the preview URL
     /// asks for it by, new for every draft so no cached frame is reused.
     pub fn set_draft(&mut self, draft: Option<EditStack>) -> u32 {
-        // A crop or straighten mid-drag draws its masks and spots on the
-        // content too, as the commit will place them — not left in the
-        // frame until release and then snapping across.
-        let draft = draft.map(|mut d| {
-            if let Some(open) = self.open.as_ref() {
-                let now = open.history.current();
-                if d.geometry != now.geometry && d.masks == now.masks && d.spots == now.spots {
-                    crate::develop::reframe::reframe(
-                        &mut d,
-                        &now.geometry,
-                        open.session.width,
-                        open.session.height,
-                    );
-                }
-            }
-            d
-        });
-        self.draft = draft;
+        self.draft = draft.map(|d| self.placed(d));
         self.draft_seq = self.draft_seq.wrapping_add(1);
         self.draft_seq
+    }
+
+    /// `draft` as the page sends it mid-drag, with its masks and spots on the
+    /// content: a crop or straighten draws them as the commit will place
+    /// them, not left in the frame until release and then snapping across.
+    pub fn placed(&self, mut draft: EditStack) -> EditStack {
+        if let Some(open) = self.open.as_ref() {
+            let now = open.history.current();
+            if draft.geometry != now.geometry
+                && draft.masks == now.masks
+                && draft.spots == now.spots
+            {
+                crate::develop::reframe::reframe(
+                    &mut draft,
+                    &now.geometry,
+                    open.session.width,
+                    open.session.height,
+                );
+            }
+        }
+        draft
+    }
+
+    /// `stack` for the crop tool: its crop released, its masks and spots
+    /// still on the content.
+    pub fn uncropped(&self, mut stack: EditStack) -> EditStack {
+        if let Some(open) = self.open.as_ref() {
+            crate::develop::reframe::release_crop(
+                &mut stack,
+                open.session.width,
+                open.session.height,
+            );
+        }
+        stack
+    }
+
+    /// `stack`, the current edit after it took `groups` from another, with
+    /// the masks and spots it kept still on the content if the crop changed.
+    pub fn keep_on_content(
+        &self,
+        mut stack: EditStack,
+        groups: &[crate::develop::stack::Group],
+    ) -> EditStack {
+        if let Some(open) = self.open.as_ref() {
+            crate::develop::reframe::reframe_kept(
+                &mut stack,
+                &open.history.current().geometry,
+                groups,
+                open.session.width,
+                open.session.height,
+            );
+        }
+        stack
     }
 
     /// The edit being dragged, if one is held.
@@ -1371,6 +1407,14 @@ impl DevelopState {
     ) -> Result<Vec<u8>> {
         let open = self.photo()?;
         let stack = open.history.current();
+        // Refused, as a batch refuses it: the preview shows the object back,
+        // but a file handed over with it back should not pass for done.
+        anyhow::ensure!(
+            erase::fill_names(&stack.erases)
+                .iter()
+                .all(|name| self.fill_cache.contains_key(*name)),
+            erase::MISSING_FILL
+        );
         let (width, height) = open.session.framed_size(stack);
         let pixels = self.pipeline.render_for_export(
             &self.gpu,

@@ -218,25 +218,58 @@ pub fn apply_groups_to(
     stack: &EditStack,
     groups: &[crate::develop::stack::Group],
 ) -> Result<usize> {
-    let targets: Vec<(i32, EditStack)> = photo_ids
+    let targets: Vec<(i32, EditStack, (u32, u32))> = photo_ids
         .iter()
-        .map(|&id| Ok((id, get_develop_settings(conn, id)?.unwrap_or_default())))
+        .map(|&id| {
+            let own = get_develop_settings(conn, id)?.unwrap_or_default();
+            Ok((id, own, displayed_size(conn, id)?))
+        })
         .collect::<Result<_>>()?;
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare("UPDATE photos SET develop_settings = ?2 WHERE id = ?1")?;
-        for (id, own) in &targets {
-            let merged = stack.take_groups(own, groups);
+        let mut palette = tx.prepare("DELETE FROM photo_palette WHERE photo_id = ?1")?;
+        for (id, own, (width, height)) in &targets {
+            let mut merged = stack.take_groups(own, groups);
+            // A crop alone moves the frame under the photo's own masks and
+            // spots, which stay on what they were put on.
+            crate::develop::reframe::reframe_kept(
+                &mut merged,
+                &own.geometry,
+                groups,
+                *width,
+                *height,
+            );
             let json = if merged.is_default() {
                 None
             } else {
                 Some(merged.to_json()?)
             };
             stmt.execute(params![id, json])?;
+            // Its colours are read again, as edited.
+            palette.execute(params![id])?;
         }
     }
     tx.commit()?;
     Ok(targets.len())
+}
+
+/// A photo's size as displayed, after the camera's orientation. 3:2 where the
+/// catalogue has none: only the shape matters to its caller.
+fn displayed_size(conn: &Connection, photo_id: i32) -> Result<(u32, u32)> {
+    let row: Option<(u32, u32, i32)> = conn
+        .query_row(
+            "SELECT COALESCE(width, 0), COALESCE(height, 0), COALESCE(orientation, 1)
+               FROM photos WHERE id = ?1",
+            params![photo_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(match row {
+        Some((w, h, 5..=8)) if w > 0 && h > 0 => (h, w),
+        Some((w, h, _)) if w > 0 && h > 0 => (w, h),
+        _ => (3, 2),
+    })
 }
 
 pub fn apply_stack_to(
@@ -253,8 +286,10 @@ pub fn apply_stack_to(
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare("UPDATE photos SET develop_settings = ?2 WHERE id = ?1")?;
+        let mut palette = tx.prepare("DELETE FROM photo_palette WHERE photo_id = ?1")?;
         for id in photo_ids {
             stmt.execute(params![id, json])?;
+            palette.execute(params![id])?;
         }
     }
     tx.commit()?;
@@ -554,6 +589,73 @@ mod tests {
             (0.5, 2.0),
             "its own crop kept"
         );
+    }
+
+    /// A crop copied alone moves the frame, not what the photo's own spots
+    /// are on, and the photo's colours are read again.
+    #[test]
+    fn copying_a_crop_keeps_spots_on_the_content() {
+        use crate::develop::stack::Group;
+        let mut conn = open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at,
+                                 width, height, orientation)
+             VALUES (1, 'a.arw', 'a.arw', 'h1', 'now', 6000, 4000, 6);
+             INSERT INTO photo_palette (photo_id, swatches, signature) VALUES (1, 1, x'00');",
+        )
+        .unwrap();
+        let own = EditStack {
+            spots: vec![crate::develop::spot::Spot {
+                target_x: 0.3,
+                target_y: 0.3,
+                source_x: 0.4,
+                source_y: 0.3,
+                radius: 0.01,
+                feather: 0.5,
+                heal: true,
+            }],
+            ..Default::default()
+        };
+        // As it was before its colours were read.
+        conn.execute(
+            "UPDATE photos SET develop_settings = ?1 WHERE id = 1",
+            [own.to_json().unwrap()],
+        )
+        .unwrap();
+        let mut source = EditStack::default();
+        source.geometry.crop = crate::develop::geometry::CropRect {
+            x: 0.2,
+            y: 0.2,
+            width: 0.5,
+            height: 0.5,
+        };
+        source.geometry.straighten = 5.0;
+        apply_groups_to(&mut conn, &[1], &source, &[Group::Crop]).unwrap();
+
+        // Upright, the photo is 4000 x 6000.
+        let got = get_develop_settings(&conn, 1).unwrap().unwrap();
+        let mut want = own;
+        want.geometry = source.geometry;
+        crate::develop::reframe::reframe(&mut want, &Default::default(), 4000, 6000);
+        let (g, w) = (&got.spots[0], &want.spots[0]);
+        assert!(
+            (g.target_x - w.target_x).abs() < 1e-4 && (g.target_y - w.target_y).abs() < 1e-4,
+            "{g:?} {w:?}"
+        );
+        assert!((g.target_x - 0.3).abs() > 0.05, "moved with the crop");
+
+        let palettes = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM photo_palette", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(palettes(&conn), 0, "a copied edit forgets the old colours");
+        conn.execute(
+            "INSERT INTO photo_palette (photo_id, swatches, signature) VALUES (1, 1, x'00')",
+            [],
+        )
+        .unwrap();
+        apply_stack_to(&mut conn, &[1], &source).unwrap();
+        assert_eq!(palettes(&conn), 0);
     }
 
     #[test]

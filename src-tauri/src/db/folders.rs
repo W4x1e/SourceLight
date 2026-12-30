@@ -193,20 +193,21 @@ fn forget_photos_where(
     Ok(files as usize)
 }
 
-/// The thumbnails and previews of the photos `condition` selects, to delete
-/// once they are gone.
+/// The thumbnails, previews and renders as edited of the photos `condition`
+/// selects, to delete once they are gone.
 pub(super) fn derivatives_where(
     tx: &Connection,
     condition: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<Vec<String>> {
     let mut stmt = tx.prepare(&format!(
-        "SELECT thumb_path, preview_path FROM photos WHERE {condition}"
+        "SELECT thumb_path, preview_path, edited_path FROM photos WHERE {condition}"
     ))?;
     let rows = stmt.query_map(params, |r| {
         Ok([
             r.get::<_, Option<String>>(0)?,
             r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
         ])
     })?;
     let mut out = Vec::new();

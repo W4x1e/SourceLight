@@ -466,8 +466,10 @@ mod tests {
                 std::fs::write(dir.join(format!("{stem}.xmp")), bytes).unwrap();
             }
         }
-        let (read, _) =
-            read_sidecars(&mut conn, &db_path, &[], |_| Ok(SidecarRun::quiet())).unwrap();
+        let (read, _) = read_sidecars(&mut conn, &db_path, &[], &Default::default(), |_| {
+            Ok(SidecarRun::quiet())
+        })
+        .unwrap();
         assert_eq!((read.read, read.unreadable), (1, 2));
         let first = read.first_unreadable.unwrap();
         assert!(first.starts_with("a.xmp: "), "{first}");
