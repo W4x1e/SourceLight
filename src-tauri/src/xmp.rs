@@ -36,7 +36,11 @@
 //! [`crate::export::location`]); reading them back is the scanner's job, from
 //! the file itself. Only the location fields a photo *has* are written, and
 //! only those are replaced — a position someone set in another editor for a photo
-//! we know nothing about is left exactly as it was.
+//! we know nothing about is left exactly as it was. One this app wrote is taken
+//! back out while it is still what was written: when location is left out of
+//! sidecars, or a photo's new place has no town where its old one had. One that
+//! already said the same, as a camera's own GPS does in every editor's sidecar,
+//! is not ours and stays.
 //!
 //! The parser tolerates the two forms Adobe actually emits — properties as
 //! **attributes** on `rdf:Description` and as **child elements** — because
@@ -120,10 +124,11 @@ const SYNCED_RIGHTS: &str = "SyncedRights";
 const SYNCED_CREDIT: &str = "SyncedCredit";
 const SYNCED_USAGE: &str = "SyncedUsageTerms";
 const SYNCED_CAPTURED: &str = "SyncedCaptured";
+const SYNCED_LOCATION: &str = "SyncedLocation";
 /// Every field this app writes in its namespace, each rewritten on every
 /// export. A field some later version adds is not among them, so an older
 /// build leaves it alone.
-const APP_FIELDS: [&str; 14] = [
+const APP_FIELDS: [&str; 15] = [
     FLAG,
     SYNCED_RATING,
     SYNCED_LABEL,
@@ -138,6 +143,7 @@ const APP_FIELDS: [&str; 14] = [
     SYNCED_CREDIT,
     SYNCED_USAGE,
     SYNCED_CAPTURED,
+    SYNCED_LOCATION,
 ];
 
 /// How a capture time is written: ISO 8601 with no zone, as the camera recorded
@@ -153,6 +159,39 @@ fn parse_date(value: &str) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDateTime::parse_from_str(head, DATE_FORMAT)
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(head, "%Y:%m:%d %H:%M:%S"))
         .ok()
+}
+
+/// Which of the location's properties `n` is, by the name it is written with.
+fn location_property(n: &Name) -> Option<&'static str> {
+    use crate::export::location::{XMP_NAMESPACES, XMP_PROPERTIES};
+    XMP_PROPERTIES.into_iter().find(|property| {
+        property.split_once(':').is_some_and(|(prefix, local)| {
+            XMP_NAMESPACES
+                .iter()
+                .any(|(p, uri)| *p == prefix && n.is(uri, local))
+        })
+    })
+}
+
+/// Whether two values of a location property say the same: coordinates to
+/// about a metre, however many places an editor writes, anything else exactly.
+fn same_location(property: &str, a: &str, b: &str) -> bool {
+    let degrees = |s: &str| -> Option<f64> {
+        let s = s.trim();
+        let sign = match s.chars().last()? {
+            'N' | 'E' => 1.0,
+            'S' | 'W' => -1.0,
+            _ => return None,
+        };
+        let mut value = 0.0;
+        for (part, unit) in s[..s.len() - 1].split(',').zip([1.0, 60.0, 3600.0]) {
+            value += part.trim().parse::<f64>().ok()? / unit;
+        }
+        Some(sign * value)
+    };
+    a == b
+        || (matches!(property, "exif:GPSLatitude" | "exif:GPSLongitude")
+            && matches!((degrees(a), degrees(b)), (Some(a), Some(b)) if (a - b).abs() < 1e-5))
 }
 
 fn app(local: &str) -> String {
@@ -562,6 +601,8 @@ struct Synced {
     text: std::collections::BTreeMap<&'static str, String>,
     /// The capture time written, when it was a correction.
     captured: Option<chrono::NaiveDateTime>,
+    /// Fingerprints of the location properties written, by property.
+    location: std::collections::BTreeMap<&'static str, String>,
 }
 
 impl Synced {
@@ -592,6 +633,18 @@ impl Synced {
                 "{sep}{}=\"{}\"",
                 app(SYNCED_CAPTURED),
                 t.format(DATE_FORMAT)
+            ));
+        }
+        if !self.location.is_empty() {
+            let fields: Vec<String> = self
+                .location
+                .iter()
+                .map(|(property, f)| format!("{property}={f}"))
+                .collect();
+            out.push_str(&format!(
+                "{sep}{}=\"{}\"",
+                app(SYNCED_LOCATION),
+                fields.join(" ")
             ));
         }
         out
@@ -721,6 +774,8 @@ struct Scan {
     /// Every capture-date field's value, `None` for one that isn't a whole
     /// time: a merge replaces them only if each is one it may.
     dates: Vec<Option<chrono::NaiveDateTime>>,
+    /// The location properties the packet has, as it spells their values.
+    location: std::collections::BTreeMap<&'static str, String>,
 }
 
 /// A list property: which one an `rdf:li` belongs to.
@@ -754,7 +809,7 @@ const LISTS: [(List, &str, &str); 11] = [
 ];
 
 /// Simple properties read wherever they appear.
-const SIMPLE: [(&str, &str); 17] = [
+const SIMPLE: [(&str, &str); 18] = [
     (XMP_NS, "Rating"),
     (XMP_NS, "Label"),
     (APP_NS, FLAG),
@@ -770,6 +825,7 @@ const SIMPLE: [(&str, &str); 17] = [
     (APP_NS, SYNCED_CREDIT),
     (APP_NS, SYNCED_USAGE),
     (APP_NS, SYNCED_CAPTURED),
+    (APP_NS, SYNCED_LOCATION),
     (EXIF_NS, "DateTimeOriginal"),
     (PHOTOSHOP_NS, "DateCreated"),
 ];
@@ -878,6 +934,24 @@ impl Scanner {
             }
         } else if n.is(APP_NS, SYNCED_CAPTURED) {
             synced.captured = parse_date(v);
+        } else if n.is(APP_NS, SYNCED_LOCATION) {
+            synced.location = v
+                .split_whitespace()
+                .filter_map(|field| field.split_once('='))
+                .filter_map(|(property, f)| {
+                    crate::export::location::XMP_PROPERTIES
+                        .into_iter()
+                        .find(|p| *p == property)
+                        .map(|p| (p, f.to_string()))
+                })
+                .collect();
+        } else if let Some(property) = location_property(n) {
+            if !v.is_empty() {
+                self.out
+                    .location
+                    .entry(property)
+                    .or_insert_with(|| v.to_string());
+            }
         } else if n.is(EXIF_NS, "DateTimeOriginal") {
             self.date_original = parse_date(v);
             self.out.dates.push(self.date_original);
@@ -909,6 +983,7 @@ impl Scanner {
     /// Whether an element's text is a simple property to read.
     fn wants_text(&self, n: &Name) -> bool {
         SIMPLE.iter().any(|(ns, l)| n.is(ns, l))
+            || location_property(n).is_some()
             || (self.region.is_some() && REGION_FIELDS.iter().any(|(ns, l)| n.is(ns, l)))
             || (self.in_regions && (n.is(ST_DIM_NS, "w") || n.is(ST_DIM_NS, "h")))
     }
@@ -1168,6 +1243,8 @@ pub fn write(meta: &XmpMeta) -> String {
 ///   and one is taken out only when this app wrote it and the catalogue no
 ///   longer has it;
 /// - a caption or regions the sidecar has from elsewhere are kept as they are;
+/// - each part of the location we have replaces the sidecar's, and one we
+///   don't is taken out only while it is still what this app wrote;
 /// - the flag is this app's alone, and always matches the catalogue.
 ///
 /// Falls back to a fresh packet when the existing one has no `rdf:Description`
@@ -1224,6 +1301,9 @@ struct Plan<'a> {
     /// Both date fields together, `exif:DateTimeOriginal` and
     /// `photoshop:DateCreated`.
     captured: Change<Option<chrono::NaiveDateTime>>,
+    /// The location properties to replace, each with what goes in its place, or
+    /// nothing. One not here is left as it is.
+    location: Vec<(&'static str, Option<String>)>,
     /// The record of what this write leaves in the sidecar from us.
     synced: Synced,
 }
@@ -1283,6 +1363,21 @@ impl<'a> Plan<'a> {
             &found.dates,
             found.synced.captured,
         );
+        let ours: std::collections::HashMap<&str, String> =
+            meta.location_fields().into_iter().collect();
+        let mut location = Vec::new();
+        for property in crate::export::location::XMP_PROPERTIES {
+            let theirs = found.location.get(property);
+            let wrote = found.synced.location.get(property);
+            let still_ours =
+                theirs.is_some_and(|t| wrote == Some(&fingerprint(std::slice::from_ref(t))));
+            match (ours.get(property), theirs) {
+                (Some(v), Some(t)) if !still_ours && same_location(property, v, t) => {}
+                (Some(v), _) => location.push((property, Some(v.clone()))),
+                (None, Some(_)) if still_ours => location.push((property, None)),
+                (None, _) => {}
+            }
+        }
         let lower = |list: &[String]| {
             let mut out = Vec::new();
             for item in list {
@@ -1317,6 +1412,13 @@ impl<'a> Plan<'a> {
                 Change::Replace(t) => t,
                 Change::Keep => None,
             },
+            location: location
+                .iter()
+                .filter_map(|(property, value)| {
+                    let value = value.as_ref()?;
+                    Some((*property, fingerprint(std::slice::from_ref(value))))
+                })
+                .collect(),
         };
         Plan {
             meta,
@@ -1333,6 +1435,7 @@ impl<'a> Plan<'a> {
             regions,
             text,
             captured,
+            location,
             synced,
         }
     }
@@ -1371,6 +1474,8 @@ impl<'a> Plan<'a> {
             || (n.is(XMP_RIGHTS_NS, "UsageTerms") && self.replaces_text(SYNCED_USAGE))
             || ((n.is(EXIF_NS, "DateTimeOriginal") || n.is(PHOTOSHOP_NS, "DateCreated"))
                 && self.captured.replaces())
+            || location_property(n)
+                .is_some_and(|property| self.location.iter().any(|(p, _)| *p == property))
             || APP_FIELDS.iter().any(|f| n.is(APP_NS, f))
     }
 
@@ -1534,9 +1639,6 @@ fn rewrite(existing: &str, plan: &Plan) -> Result<Option<String>> {
     let mut applied = false;
     // >0 while inside an element we are dropping.
     let mut skip: usize = 0;
-    // Location properties being written, matched by qualified name: `City` alone
-    // would also catch the one nested inside an IPTC Extension location struct.
-    let located = plan.meta.location_fields();
     // Whitespace waiting to see whether the element after it is dropped: it
     // goes with the element, or every rewrite would leave another blank line.
     let mut indent: Option<Event> = None;
@@ -1564,11 +1666,7 @@ fn rewrite(existing: &str, plan: &Plan) -> Result<Option<String>> {
         if let Event::Start(e) | Event::Empty(e) = &ev {
             let name = Name::of(reader.resolver().resolve_element(e.name()));
             // Drop the old value's subtree; the field is re-emitted centrally.
-            if plan.drops(&name)
-                || located
-                    .iter()
-                    .any(|(n, _)| n.as_bytes() == e.name().as_ref())
-            {
+            if plan.drops(&name) {
                 indent = None;
                 if !empty {
                     skip = 1;
@@ -1638,15 +1736,15 @@ fn rewrite_description(
 ) -> BytesStart<'static> {
     let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
     let mut content = name.clone();
-    let located = plan.meta.location_fields();
+    let located: Vec<(&str, &String)> = plan
+        .location
+        .iter()
+        .filter_map(|(property, value)| Some((*property, value.as_ref()?)))
+        .collect();
     let mut declared: Vec<Vec<u8>> = Vec::new();
     for attr in e.attributes().flatten() {
         let key = attr.key.as_ref();
         if plan.drops(&Name::of(resolver.resolve_attribute(attr.key))) {
-            continue;
-        }
-        // Replaced by ours below — but only on the Description ours go on.
-        if add && located.iter().any(|(n, _)| n.as_bytes() == key) {
             continue;
         }
         if key.starts_with(b"xmlns:") {
@@ -2098,7 +2196,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let merged = merge(existing, &meta).unwrap();
-        assert_eq!(merged.matches("GPSLatitude").count(), 1, "{merged}");
+        assert_eq!(merged.matches("GPSLatitude=\"").count(), 1, "{merged}");
         assert!(
             merged.contains(r#"exif:GPSLatitude="32,18.000000S""#),
             "{merged}"
@@ -2143,6 +2241,97 @@ pub(crate) mod tests {
             "{merged}"
         );
         assert!(merged.contains(r#"exif:GPSLongitude="0,7.0W""#), "{merged}");
+    }
+
+    /// A sidecar already up to date but for where the photo was taken is not up
+    /// to date: placing photos and writing sidecars again wrote nothing, and
+    /// said they already matched.
+    #[test]
+    fn a_new_location_is_a_change() {
+        let placed = XmpMeta {
+            rating: Some(3),
+            location: Some(karoo()),
+            ..Default::default()
+        };
+        let before = XmpMeta {
+            location: None,
+            ..placed.clone()
+        };
+        let once = write(&before);
+        let merged = merge(&once, &placed).unwrap();
+        assert!(!same_content(&once, &merged));
+        assert!(same_content(&merged, &merge(&merged, &placed).unwrap()));
+    }
+
+    /// Location this app wrote goes when it is left out of sidecars, and a part
+    /// of it the photo's new place lacks goes with the old one.
+    #[test]
+    fn a_location_we_wrote_is_ours_to_take_out() {
+        let at = |location| XmpMeta {
+            rating: Some(3),
+            location,
+            ..Default::default()
+        };
+        let edinburgh = crate::export::location::PhotoLocation {
+            position: Some((55.95, -3.19)),
+            name: Some("Edinburgh, United Kingdom".into()),
+            city: Some("Edinburgh".into()),
+            country: Some("United Kingdom".into()),
+            ..Default::default()
+        };
+        let first = write(&at(Some(edinburgh.clone())));
+        let moved = merge(&first, &at(Some(karoo()))).unwrap();
+        assert!(!moved.contains("photoshop:City"), "{moved}");
+        assert!(moved.contains(r#"photoshop:Country="South Africa""#), "{moved}");
+        assert!(moved.contains("GPSHPositioningError"), "{moved}");
+        let exact = merge(&moved, &at(Some(edinburgh))).unwrap();
+        assert!(!exact.contains("GPSHPositioningError"), "{exact}");
+
+        let gone = merge(&exact, &at(None)).unwrap();
+        for left in [
+            "GPSLatitude",
+            "GPSVersionID",
+            "photoshop:City",
+            "photoshop:Country",
+            "Iptc4xmpCore:Location",
+            "SyncedLocation",
+        ] {
+            assert!(!gone.contains(left), "{left}: {gone}");
+        }
+        assert_eq!(parse(&gone).unwrap().rating, Some(3));
+
+        // Changed elsewhere since: theirs now.
+        let theirs = first.replace(r#"photoshop:City="Edinburgh""#, r#"photoshop:City="Leith""#);
+        let kept = merge(&theirs, &at(None)).unwrap();
+        assert!(kept.contains(r#"photoshop:City="Leith""#), "{kept}");
+        assert!(!kept.contains("GPSLatitude"), "{kept}");
+    }
+
+    /// Another editor's own copy of the camera's position, which says what ours
+    /// would, stays as it is and stays theirs.
+    #[test]
+    fn a_position_already_there_stays_when_ours_goes() {
+        let theirs = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    exif:GPSLatitude="51,30.5N" exif:GPSLongitude="0,7,30W"/>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        let placed = XmpMeta {
+            location: Some(crate::export::location::PhotoLocation {
+                position: Some((51.0 + 30.5 / 60.0, -0.125)),
+                country: Some("United Kingdom".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let merged = merge(theirs, &placed).unwrap();
+        assert!(merged.contains(r#"exif:GPSLatitude="51,30.5N""#), "{merged}");
+        assert!(merged.contains(r#"photoshop:Country="United Kingdom""#));
+        let without = merge(&merged, &XmpMeta::default()).unwrap();
+        assert!(without.contains(r#"exif:GPSLatitude="51,30.5N""#), "{without}");
+        assert!(without.contains(r#"exif:GPSLongitude="0,7,30W""#), "{without}");
+        assert!(!without.contains("photoshop:Country"), "{without}");
     }
 
     /// An element-form Rating is replaced, not left as a stale duplicate; a
@@ -2346,15 +2535,21 @@ pub(crate) mod tests {
                 rating: Some(3),
                 label: Some(4),
                 keywords: vec!["fern".into(), "moss".into()],
+                location: found
+                    .location
+                    .iter()
+                    .map(|(p, v)| (*p, fingerprint(std::slice::from_ref(v))))
+                    .collect(),
                 ..Default::default()
             }
         );
+        assert!(found.location.contains_key("exif:GPSLatitude"));
         for once_only in [
             "xmp:Rating".to_string(),
             app(SYNCED_RATING),
             app(SYNCED_KEYWORDS),
             "<dc:subject>".to_string(),
-            "GPSLatitude".to_string(),
+            "exif:GPSLatitude=\"".to_string(),
         ] {
             let expected = if once_only == app(SYNCED_KEYWORDS) {
                 2
