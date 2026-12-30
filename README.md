@@ -24,7 +24,6 @@ time.
   grouped by trip.
 - **Export:** JPEG, PNG, TIFF or WebP in sRGB, Display P3 or Adobe RGB, with metadata kept
   or stripped. XMP sidecars carry ratings, labels and keywords.
-- **Phone app:** browse, cull and edit away from the desk ([docs/MOBILE.md](docs/MOBILE.md)).
 
 Raw files are decoded with [LibRaw](https://www.libraw.org/). ARW, CR3, NEF, RAF, ORF, RW2
 and DNG are tested against real files. Other formats LibRaw reads should work but aren't
@@ -33,11 +32,13 @@ tested yet. JPEG, PNG, TIFF, WebP and HEIC are supported too.
 ## Status
 
 In active development. Windows is the main platform. macOS on Apple silicon (14 or later)
-works but builds aren't signed yet ([docs/MACOS.md](docs/MACOS.md)).
+works but builds aren't signed yet ([docs/MACOS.md](docs/MACOS.md)). A phone app to browse,
+cull and edit away from the desk is being built, and isn't in releases yet
+([docs/MOBILE.md](docs/MOBILE.md)).
 
 ## Building
 
-You need Node.js 20+, Rust 1.91+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+You need Node.js 22.12+, Rust 1.91+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 On Windows you also need LLVM (for `libclang`) and Git for Windows.
 
 ```bash

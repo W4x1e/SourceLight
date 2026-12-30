@@ -65,7 +65,7 @@ that opens badly is one of the most useful reports there is. Open a bug report
 
 Requirements:
 
-- Node 20+ and Rust 1.91 or newer
+- Node 22.12+ and Rust 1.91 or newer
 - Windows (x64), or a Mac with Apple silicon (below)
 - **On Windows:**
   - The Visual Studio C++ build tools (the "Desktop development with C++"

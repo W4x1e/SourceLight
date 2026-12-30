@@ -62,5 +62,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: If the app crashed or showed an error, Settings → About → Diagnostics → Open log folder finds the logs. Paste anything relevant.
+      description: If the app crashed or showed an error, Settings → About → Diagnostics → Open log folder finds the logs. Paste anything relevant. This page is public and logs name your folders and files, so take out what you would rather keep private.
       render: text

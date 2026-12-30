@@ -54,7 +54,7 @@ export default {
   "settings.phone.removeTitle": "Remove “{name}”?",
   "settings.phone.removeMessage": "It won't be able to connect until you pair it again.",
   "settings.phone.allowTitle": "Allow “{name}” to connect?",
-  "settings.phone.allowMessage": "It will be able to browse this library and change ratings, flags and keywords.",
+  "settings.phone.allowMessage": "It will be able to see this library, its people and places included, change ratings, flags and edits, and add photos and GPS tracks.",
   "settings.phone.allow": "Allow",
   "settings.phone.decline": "Decline",
   "settings.version": "Version {version}",

@@ -122,7 +122,7 @@ Three things a neighbouring product could not truthfully copy as stated:
 - Point curve, per-band colour mixer (hue/saturation/luminance), colour grading wheels,
   detail, lens correction, look profiles, crop and geometry.
 - Five mask types: radial, linear, brush, luminance range, colour range — each with its
-  own local adjustments.
+  own local adjustments. With AI, a subject or whatever is clicked on makes a mask too.
 - Undo/redo history as whole-stack snapshots; the edit stack is a few hundred bytes of
   JSON in `photos.develop_settings`, versioned, with `#[serde(default)]` on every field so
   older stacks keep loading as the module grows.
@@ -166,16 +166,15 @@ not product truth, and lives with the incumbent implementation.
 
 ## Evidence on Hand
 
-- `README.md` — user-facing feature description, keyboard reference, architecture sketch,
-  and the reasoning behind the tag schema order and the preview-over-demosaic decision.
+- `README.md` — user-facing feature description and how to build it.
 - `CONTRIBUTING.md` — build requirements per platform, the check gate, licence policy.
 - `docs/ARCHITECTURE.md` and `docs/CODEBASE-GUIDE.md` — how the system is built.
 - The running application itself is the strongest evidence: a mature, heavily
   commented implementation with a coherent existing visual system.
 - **No user evidence exists.** There are no users, testimonials, case studies, reviews,
-  press, benchmarks, download counts or performance claims beyond the two figures
-  measured in `CONTRIBUTING.md` (~250ms debug vs ~50ms release per preview frame) and the
-  ~1s-per-photo tagging figure in `README.md`. Future work must not invent any of these.
+  press, download counts or performance claims beyond what `docs/BENCHMARKS.md` measured
+  and the two figures in `CONTRIBUTING.md` (~250ms debug vs ~50ms release per preview
+  frame). Future work must not invent any of these.
 - There is no launch date and no availability claim yet.
 
 ## Product Principles

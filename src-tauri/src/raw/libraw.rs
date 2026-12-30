@@ -8,7 +8,7 @@
 //! That boundary is not just architectural tidiness. LibRaw's better demosaic
 //! algorithms (AMaZE, DCB and friends) ship as separately **GPL**-licensed
 //! packs; never entering the processing path keeps them out of the build
-//! entirely, which is what allows this application to stay MIT and sellable.
+//! entirely, which is what lets this application be MPL-2.0 and combined with other code.
 //! See `build.rs` for the matching dynamic-linking requirement.
 
 use anyhow::{anyhow, bail, Context, Result};

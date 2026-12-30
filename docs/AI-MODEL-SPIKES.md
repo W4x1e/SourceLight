@@ -429,7 +429,8 @@ megapixel (`src/lib/denoiseTime.ts`).
 hardware, so the question was whether a convolution-only model, which
 DirectML runs far more efficiently than attention, could do the same job for
 less. The candidate: NAFNet-SIDD-width64 (Chen et al. 2022; MIT, from
-megvii-research/NAFNet), as Qualcomm AI Hub's ONNX export
+megvii-research/NAFNet; the SIDD photos it was trained on are MIT too, says the
+dataset's page, abdokamel.github.io/sidd, read 2026-12-30), as Qualcomm AI Hub's ONNX export
 (`qualcomm/NAFNet-DeNoise` on Hugging Face, MIT; the float ONNX is
 `nafnet_denoise-onnx-float.zip` from their v0.63.0 release, 431 MB zipped,
 sha256 `ddf14ff6…2fd22e1214`). Static 1×3×256×256, input `image`, output

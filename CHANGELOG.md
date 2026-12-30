@@ -15,6 +15,20 @@ and refuses to draft a release without one.
 ## [Unreleased]
 
 ### Changed
+- **Photos are sharper at full size.** Every full-size export, and the view at
+  1:1, was very slightly blurred by the step that keeps the reduced view clean.
+  Fine detail now comes out as it went in. An edit you sharpened to make up for
+  it will look a little sharper than before.
+- **Sliders stay quick on photos with a lot of brushwork.** Masks are drawn when
+  they change, not again for every movement of any slider.
+- **The edges of Select subject and Click to select masks are finer** in the
+  picture and in exports.
+- **Closing the Lightbox or Develop leaves you on the photo you were on**, not
+  the one you opened it from, so the next key acts on what you just saw.
+- **Develop steps through what you opened it from**: search results, Cull's
+  picks in Cull's order, a person's or a place's photos.
+- **Tagging and descriptions wait while Develop is open**, as the rest of
+  automatic analysis does.
 - **SourceLight is now open source**, under the Mozilla Public License 2.0.
   Anyone may use it, read its code, change it and pass it on; changes to
   SourceLight's own files that you distribute are shared under the same
@@ -82,6 +96,11 @@ and refuses to draft a release without one.
   settings turns it off.
 
 ### Added
+- **Delete deletes the selected photos**, in the grid and the Lightbox, after
+  asking and to the Recycle Bin (Command and Backspace on a Mac). It can be
+  changed under Keyboard shortcuts.
+- **A typed description that matches no name offers the search by content**,
+  with a button for it, instead of telling you to clear a filter.
 - **Activity says how long analysis has left.** Indexing, faces, tagging and
   scans show "About 12 min left" once they have a pace, measured on your
   computer: the same library takes minutes on one PC and hours on another.
@@ -104,6 +123,54 @@ and refuses to draft a release without one.
   the hue and ↑/↓ add or take away colour (Shift for bigger steps).
 
 ### Fixed
+- **Import only says a card is safe to format when the photos are really in the
+  library.** It went by the catalogue, so photos deleted since the last scan,
+  or on a drive that wasn't connected, were skipped as already there. A TIFF or
+  PNG kept beside a raw of the same name was left behind without a word; it is
+  imported now.
+- **An edit can no longer land on another photo.** Stepping quickly through
+  photos in Develop and moving a slider could save one photo's edit onto the
+  next.
+- **Quick dabs with a mask brush are all kept.** On a slower PC, a dab made while
+  the last was being saved could vanish.
+- **Rescanning tries again what couldn't be read before.** Photos that failed for
+  want of the HEIC apps, a full disk or a drive that dropped out stayed out of
+  the library even once that was put right.
+- **Renaming a folder from "italy" to "Italy" keeps the work on its photos.** They
+  came back as new, without their ratings and edits.
+- **Restoring a backup that was cut short can't harm the library.** It is checked
+  before anything is replaced.
+- **Export exports the photo in front of you** in Develop, Cull and the Lightbox.
+  Ctrl+Shift+E took whatever was selected in Browse.
+- **Exporting can't replace a camera's JPEG** that sits beside a raw of the same
+  name, in any folder.
+- **Searching by content inside a filter finds everything it should.** With one
+  person or month chosen, it could show one match in six, or none.
+- **Ratings made while the library refreshes stay on screen**, and a refresh no
+  longer moves the Lightbox or Cull to another photo.
+- Sidecars written again include a place or position added since the first time.
+- Sharpening, texture and noise reduction work properly with lens corrections:
+  no ghost outlines where distortion is corrected, and no corners brightened
+  twice. Sharpening no longer brings back what a spot covered.
+- AI noise reduction keeps the colour of small bright lights at night, and on a
+  Mac shows its progress on the photo again.
+- The previews of edited photos follow the photo: one changed in another program,
+  or a new photo after another was deleted, could show an old picture.
+- The cross on a keyword takes it off all the selected photos, not just one.
+- A rating, flag or label that couldn't be saved says so in the Lightbox, Compare
+  and Develop.
+- Burst stacks cover the whole library, not only what was filtered when they were
+  first turned on, and take in new photos.
+- Model downloads wait out a connection that is gone for a minute or two, and
+  don't fetch again a file that had finished.
+- Indexing and face analysis stop and say so when a model stops working, rather
+  than reporting that they had finished.
+- People: a face in profile on a tilted head no longer helps decide who is who.
+- A shoot keeps its photos when its folder is renamed or moved.
+- The selection panel no longer shows the last photo's caption or people for a
+  moment after a big selection.
+- A panel that runs into an error, such as Settings or Export, closes by itself
+  instead of taking the window with it.
 - Develop's before and after can be compared zoomed in: press and hold the
   photo still to see the before, and Split zooms and pans like the other views.
 - Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) take back and restore the last click
