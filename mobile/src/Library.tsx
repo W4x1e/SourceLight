@@ -17,7 +17,7 @@ import { catalogueDate, monthKey, monthLabel, takenText } from "./dates";
 import { backPast, gonePast, pushStep } from "./back";
 import Editor from "./Editor";
 import Grid from "./Grid";
-import { SyncButton, syncedText, useLink, type Conn } from "./link";
+import { refusalText, SyncButton, syncedText, useLink, type Conn } from "./link";
 import Loupe, { type Verdict } from "./Loupe";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, StatusDot, useScreen } from "./ui";
 
@@ -439,7 +439,7 @@ export default function Library({
       {real && conn.state === "down" && (
         <div className="flex min-h-12 items-center gap-2 border-b border-line bg-panel pr-1 pl-4">
           <p className="min-w-0 flex-1 truncate text-caption text-muted">
-            {t("mobile.link.offline", { name: desktop })}
+            {refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}
             {lastSynced !== null && <span className="text-faint"> · {syncedText(lastSynced)}</span>}
           </p>
           <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={conn.error} onClick={() => void syncNow()}>

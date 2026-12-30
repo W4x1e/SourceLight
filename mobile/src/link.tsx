@@ -199,6 +199,22 @@ export function SyncButton() {
   );
 }
 
+/** When the computer answered and said no, the state and what to do about it,
+ *  from the code `link_error` gives (mobile/src-tauri/src/link.rs); null when
+ *  it just can't be reached. */
+export function refusalText(error: string): { state: string; hint: string } | null {
+  switch (error) {
+    case "notPaired":
+      return { state: t("mobile.sync.removed"), hint: t("mobile.sync.removedHint") };
+    case "updatePhone":
+      return { state: t("mobile.sync.versions"), hint: t("mobile.sync.updatePhone") };
+    case "updateComputer":
+      return { state: t("mobile.sync.versions"), hint: t("mobile.sync.updateComputer") };
+    default:
+      return null;
+  }
+}
+
 /** "Synced just now", "Synced 4 minutes ago", "Last synced at 14:32" or
  *  with the date when it wasn't today. */
 export function syncedText(ms: number, now = Date.now()): string {
@@ -274,6 +290,7 @@ function SyncSheet({
   }, []);
 
   const syncing = conn?.state === "syncing" || conn?.state === "connecting";
+  const refused = conn?.state === "down" ? refusalText(conn.error) : null;
   const [tone, state] = !conn
     ? (["warning", t("mobile.link.notPaired")] as const)
     : conn.state === "up"
@@ -282,7 +299,7 @@ function SyncSheet({
           conn.relayed ? t("mobile.sync.connectedRelay") : t("mobile.sync.connected", { millis: conn.millis }),
         ] as const)
       : conn.state === "down"
-        ? (["danger", t("mobile.sync.unreachable")] as const)
+        ? (["danger", refused?.state ?? t("mobile.sync.unreachable")] as const)
         : (["warning", conn.state === "syncing" ? t("mobile.sync.syncing") : t("mobile.link.connecting")] as const);
   const pending = waiting ? waitingText(waiting) : null;
 
@@ -314,7 +331,7 @@ function SyncSheet({
                 <dd className="text-right text-ink">{pending ?? t("mobile.sync.nothingWaiting")}</dd>
               </div>
             </dl>
-            {conn.state === "down" && <p className="mt-3 text-caption leading-relaxed text-muted">{t("mobile.link.offlineHint")}</p>}
+            {conn.state === "down" && <p className="mt-3 text-caption leading-relaxed text-muted">{refused?.hint ?? t("mobile.link.offlineHint")}</p>}
             <button
               className="btn-accent mt-5 min-h-12 w-full gap-2 text-body"
               disabled={syncing}

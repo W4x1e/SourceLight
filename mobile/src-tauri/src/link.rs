@@ -14,7 +14,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sl_develop::develop::EditStack;
 use sl_link::protocol::{ImageSize, PairingOffer, Platform, Refusal, Request, Response};
-use sl_link::{new_secret_key, PairedDesktop, Phone, Relay, Session};
+use sl_link::{new_secret_key, LinkError, PairedDesktop, Phone, Relay, Session};
 use tauri::{Emitter, Manager, State};
 
 use crate::cache::{Cache, Kind};
@@ -663,6 +663,18 @@ impl Link {
     }
 }
 
+/// Why the computer can't be used, for the page: a code it words
+/// (`mobile.sync.*`) when the computer itself said no and there is something
+/// to do about it, else what went wrong.
+fn link_error(e: &LinkError) -> String {
+    match e {
+        LinkError::Refused(Refusal::NotPaired) => "notPaired".into(),
+        LinkError::Refused(Refusal::UpdatePhone) => "updatePhone".into(),
+        LinkError::Refused(Refusal::UpdateDesktop) => "updateComputer".into(),
+        other => other.to_string(),
+    }
+}
+
 /// Why library photo editing isn't offered here, as the code the page words.
 fn not_here(edit_on: u8) -> String {
     match edit_on {
@@ -818,7 +830,7 @@ pub async fn connect(link: State<'_, Link>) -> Result<Connected, String> {
     let now = session
         .hello(env!("CARGO_PKG_VERSION"), "phone")
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| link_error(&e))?;
     // Where to find it next time: its address may have changed, and Away
     // from home may have been turned on since pairing.
     let moved = {
@@ -859,7 +871,7 @@ pub async fn ping(link: State<'_, Link>) -> Result<Pinged, String> {
         }),
         Err(e) => {
             link.drop_session();
-            Err(e.to_string())
+            Err(link_error(&e))
         }
     }
 }
@@ -1129,7 +1141,19 @@ pub async fn forget(link: State<'_, Link>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::*;
+
+    /// What the person can do something about reaches the page as a code; a
+    /// computer that is only out of reach doesn't.
+    #[test]
+    fn a_refusal_says_what_to_do() {
+        let refused = |r| link_error(&LinkError::Refused(r));
+        assert_eq!(refused(Refusal::NotPaired), "notPaired");
+        assert_eq!(refused(Refusal::UpdatePhone), "updatePhone");
+        assert_eq!(refused(Refusal::UpdateDesktop), "updateComputer");
+        let away = link_error(&LinkError::Network("timed out".into()));
+        assert_eq!(away, "network: timed out");
+    }
 
     /// What the desktop sends is a name, and only ever used as one.
     #[test]
