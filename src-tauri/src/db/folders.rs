@@ -233,11 +233,15 @@ pub fn remove_library_folder(conn: &mut Connection, id: i32) -> Result<usize> {
     Ok(n)
 }
 
-/// Forgets photos that belong to no library folder.
+/// Forgets photos that belong to no library folder. A virtual copy goes by its
+/// original's folder: copies made by older builds had none of their own until
+/// the next scan.
 pub fn forget_unfiled_photos(conn: &mut Connection) -> Result<usize> {
+    const UNFILED: &str = "folder_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM photos m WHERE m.id = photos.variant_of AND m.folder_id IS NOT NULL)";
     let tx = conn.transaction()?;
-    let derived = derivatives_where(&tx, "folder_id IS NULL", &[])?;
-    let n = forget_photos_where(&tx, "folder_id IS NULL", &[])?;
+    let derived = derivatives_where(&tx, UNFILED, &[])?;
+    let n = forget_photos_where(&tx, UNFILED, &[])?;
     tx.commit()?;
     for path in &derived {
         drop_unused_derivative(conn, path)?;
@@ -322,8 +326,13 @@ pub fn relocate_library_folder(conn: &mut Connection, id: i32, new_path: &str) -
 /// Rewrites folder `id` and its photos from `old` to `new`, unchecked.
 fn move_folder(conn: &mut Connection, id: i32, old: &str, new_path: &str) -> Result<()> {
     let tx = conn.transaction()?;
+    // Virtual copies by their original too: one made by an older build has no
+    // folder of its own until the next scan, and was left at the old path.
     let paths: Vec<(i32, String)> = tx
-        .prepare("SELECT id, path FROM photos WHERE folder_id = ?1")?
+        .prepare(
+            "SELECT id, path FROM photos WHERE folder_id = ?1
+                OR variant_of IN (SELECT id FROM photos WHERE folder_id = ?1)",
+        )?
         .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     {
@@ -667,6 +676,41 @@ mod tests {
         // Onto a folder already in the library: refused.
         add_library_folder(&mut conn, &native(r"G:\Other")).unwrap();
         assert!(relocate_library_folder(&mut conn, id, &native(r"G:\Other\Inside")).is_err());
+    }
+
+    /// A virtual copy is in its original's folder from the start: shown
+    /// under it, moved with it, and not forgotten as unfiled. So is one an
+    /// older build made, which has no folder until the next scan.
+    #[test]
+    fn a_virtual_copy_belongs_to_its_originals_folder() {
+        let mut conn = open_memory().unwrap();
+        photo_at(&conn, 1, &native(r"C:\Photos\a.arw"));
+        photo_at(&conn, 2, &native(r"D:\Loose\b.arw"));
+        let id = add_library_folder(&mut conn, &native(r"C:\Photos")).unwrap();
+        let copy = create_variant(&mut conn, 1, Some("Mono")).unwrap();
+        assert_eq!(folder_of(&conn, copy), Some(id));
+        let old_copy = create_variant(&mut conn, 1, None).unwrap();
+        conn.execute(
+            "UPDATE photos SET folder_id = NULL WHERE id = ?1",
+            params![old_copy],
+        )
+        .unwrap();
+
+        let (old, new) = (native(r"C:\Photos"), native(r"E:\Moved"));
+        move_folder(&mut conn, id, &old, &new).unwrap();
+        for photo in [1, copy, old_copy] {
+            assert_eq!(
+                get_photo(&conn, photo).unwrap().unwrap().path,
+                native(r"E:\Moved\a.arw"),
+                "photo {photo}"
+            );
+        }
+
+        assert_eq!(forget_unfiled_photos(&mut conn).unwrap(), 1);
+        assert!(get_photo(&conn, 2).unwrap().is_none());
+        for photo in [copy, old_copy] {
+            assert!(get_photo(&conn, photo).unwrap().is_some(), "photo {photo}");
+        }
     }
 
     /// Locate onto or from a drive root: the folder keeps the root's

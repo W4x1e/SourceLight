@@ -402,8 +402,8 @@ pub fn all_photo_ids(conn: &Connection) -> Result<Vec<i32>> {
 /// Makes a virtual copy of `photo_id`: a second row on the same raw file,
 /// carrying the edits it has now and nothing else.
 ///
-/// Everything the file itself determines — path, hash, EXIF, thumbnails — is
-/// copied, because it is the same photo. Everything the *user* determined about
+/// Everything the file itself determines — path, library folder, hash, EXIF,
+/// thumbnails — is copied, because it is the same photo. Everything the *user* determined about
 /// the original is not: a copy starts unrated, unflagged, unlabelled and
 /// untagged, because the whole reason to make one is to take the photo
 /// somewhere the original is not going.
@@ -448,11 +448,12 @@ fn create_variant_in(tx: &Connection, photo_id: i32, name: Option<&str>) -> Resu
              path, filename, file_hash, capture_date, camera, lens, iso, aperture,
              shutter, focal_length, width, height, orientation, thumb_path, preview_path,
              develop_settings, indexed_at, variant, variant_of, variant_name,
-             capture_edited, original_capture_date
+             capture_edited, original_capture_date, folder_id
          )
          SELECT path, filename, file_hash, capture_date, camera, lens, iso, aperture,
                 shutter, focal_length, width, height, orientation, thumb_path, preview_path,
-                develop_settings, ?2, ?3, ?4, ?5, capture_edited, original_capture_date
+                develop_settings, ?2, ?3, ?4, ?5, capture_edited, original_capture_date,
+                folder_id
          FROM photos WHERE id = ?1",
         params![
             photo_id,
