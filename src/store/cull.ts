@@ -48,7 +48,9 @@ export interface CullSlice {
    *  loupe. For what is shared with other places, such as Export and the mode
    *  rail, which took Browse's selection instead. Empty outside Cull. */
   cullTarget: number[];
-  setCullTarget: (ids: number[]) => void;
+  /** The strip it is in, in its order, for Develop to step through. */
+  cullSet: Photo[] | null;
+  setCullTarget: (ids: number[], set: Photo[] | null) => void;
   setCullSession: (s: CullSession | null) => void;
   /** Whether Cull shows its suggested verdicts, persisted with the rest
    *  of the pass. The suggestions themselves are recomputed from the photos,
@@ -84,7 +86,8 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   cullSession: null,
   setCullSession: (v) => set({ cullSession: v }),
   cullTarget: [],
-  setCullTarget: (ids) => set({ cullTarget: ids }),
+  cullSet: null,
+  setCullTarget: (ids, strip) => set({ cullTarget: ids, cullSet: strip }),
   cullSuggest: false,
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,

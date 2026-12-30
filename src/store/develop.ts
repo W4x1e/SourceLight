@@ -56,6 +56,9 @@ export interface DevelopSlice {
   previousDevelopId: number | null;
   setPreviousDevelopId: (id: number | null) => void;
 
+  /** The answer `develop` came from, when it was to `adjust`, and the edit that
+   *  was sent. An edit made on screen since then is newer than the answer. */
+  developSaved: { info: DevelopInfo; sent: object } | null;
   /** Non-null while the develop view is open. */
   develop: DevelopInfo | null;
   developError: string | null;
@@ -111,13 +114,14 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   const change = async (
     work: () => Promise<DevelopInfo>,
     failed: (e: unknown) => void = (e) => set({ developError: errorText(e) }),
+    sent: object | null = null,
   ): Promise<DevelopInfo | null> => {
     const from = get().develop?.photoId;
     if (from === undefined || !onScreen()) return null;
     try {
       const info = await work();
       if (get().develop?.photoId !== from) return null;
-      set({ develop: info });
+      set({ develop: info, developSaved: sent && { info, sent } });
       return info;
     } catch (e) {
       if (get().develop?.photoId === from) failed(e);
@@ -166,6 +170,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   setPreviousDevelopId: (id) => set({ previousDevelopId: id }),
 
   develop: null,
+  developSaved: null,
   developError: null,
   autoActive: null,
 
@@ -259,7 +264,9 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       JSON.stringify(next.masks) === JSON.stringify(current.stack.masks) &&
       JSON.stringify(next.spots) === JSON.stringify(current.stack.spots);
     const save = reframed ? api.reframeDevelop : api.setDevelopStack;
-    await change(() => save(current.photoId, label, next));
+    // A reframed edit comes back with its masks moved, so it replaces whatever
+    // the page has.
+    await change(() => save(current.photoId, label, next), undefined, reframed ? null : patch);
   },
 
   undoDevelop: async () => void (await change(() => api.undoDevelop())),

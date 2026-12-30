@@ -136,7 +136,9 @@ export default function ModeRail() {
         tour="rail-develop"
         active={developing}
         disabled={!canDevelop}
-        onClick={() => developTarget !== null && void openDevelop(developTarget)}
+        onClick={() => {
+          if (developTarget !== null) void openDevelop(developTarget, mode === "cull" ? useStore.getState().cullSet : null);
+        }}
       />
 
       <div className="flex-1" />

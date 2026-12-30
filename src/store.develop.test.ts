@@ -167,3 +167,23 @@ describe("a photo passed over, then one that won't open", () => {
     expect(undoDevelop).toHaveBeenCalledOnce();
   });
 });
+
+/** What an answer says is older than an edit made since it was asked for. The
+ *  page tells by the edit that was sent. */
+describe("the answer to an edit", () => {
+  it("says which edit it answers, and an undo's doesn't", async () => {
+    useStore.setState({ develop: { photoId: 40, frame: 1, stack: {} } as never, developWanted: 40 });
+    const opened = useStore.getState().openDevelop(40);
+    pending.get(40)!.resolve({ photoId: 40, frame: 1, stack: {} });
+    await opened;
+    const edit = { exposure: 1 } as never;
+    await useStore.getState().adjust("Exposure", edit);
+    const { develop, developSaved } = useStore.getState();
+    expect(developSaved?.info).toBe(develop);
+    expect(developSaved?.sent).toBe(edit);
+
+    undoDevelop.mockResolvedValueOnce({ photoId: 40, frame: 3, stack: {} });
+    await useStore.getState().undoDevelop();
+    expect(useStore.getState().developSaved).toBeNull();
+  });
+});

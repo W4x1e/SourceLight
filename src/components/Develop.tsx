@@ -982,6 +982,11 @@ export default function Develop() {
     if (!develop) return;
     const committed = withStackDefaults(develop.stack);
     committedDraft.current = committed;
+    // The answer to a save, and the edit has moved on since it was sent: a
+    // second dab of the brush while the first was being saved. The answer says
+    // nothing the page doesn't have, and putting it on screen lost the dab.
+    const saved = useStore.getState().developSaved;
+    if (saved?.info === develop && saved.sent !== draftRef.current) return;
     writeDraft(committed);
   }, [develop]);
 

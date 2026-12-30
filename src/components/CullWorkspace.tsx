@@ -367,9 +367,9 @@ export default function CullWorkspace() {
   const setCullTarget = useStore((s) => s.setCullTarget);
   const target = current?.id;
   useEffect(() => {
-    setCullTarget(chosen.size > 0 ? [...chosen] : target !== undefined ? [target] : []);
-  }, [chosen, target, setCullTarget]);
-  useEffect(() => () => setCullTarget([]), [setCullTarget]);
+    setCullTarget(chosen.size > 0 ? [...chosen] : target !== undefined ? [target] : [], set);
+  }, [chosen, target, set, setCullTarget]);
+  useEffect(() => () => setCullTarget([], null), [setCullTarget]);
   // The frames either side, ready before a step reaches them.
   const near = (i: number) => set[i] && fileUrl(set[i]!.previewPath ?? set[i]!.thumbPath);
   usePreload([near(clamped + 1), near(clamped + 2), near(clamped - 1)]);

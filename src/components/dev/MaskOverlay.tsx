@@ -55,7 +55,9 @@ export default function MaskOverlay({
 
   const held = useRef<Handle | null>(null);
   const latest = useRef(component);
-  if (!held.current) latest.current = component;
+  // Mid-stroke too, what was painted is newer than what is handed in.
+  const painting = useRef(false);
+  if (!held.current && !painting.current) latest.current = component;
 
   const uvAt = (e: React.PointerEvent) => {
     const r = boxEl.current!.getBoundingClientRect();
@@ -133,7 +135,6 @@ export default function MaskOverlay({
   };
 
   // ---- Brush painting ----
-  const painting = useRef(false);
   // Where the brush is, to draw its size and hardness before the first dab:
   // only the dab told you how big it was.
   const [ring, setRing] = useState<{ x: number; y: number } | null>(null);
