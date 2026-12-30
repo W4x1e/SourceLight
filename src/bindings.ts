@@ -1229,7 +1229,8 @@ export const commands = {
 	 *  `start_tagging`; only the per-photo call and the store differ. A photo not
 	 *  yet tagged is tagged in the same request, as tagging describes a photo not
 	 *  yet described, so neither pass sends a photo the other will send again.
-	 *  `limit` caps the batch (the rest stays queued); `None` is every photo.
+	 *  `limit` ends the batch once that many are described (the rest stays queued),
+	 *  and passes over photos that failed earlier; `None` is every photo.
 	 */
 	startCaptioning: (limit: number | null, language: string | null) => typedError<number, string>(__TAURI_INVOKE("start_captioning", { limit, language })),
 	cancelCaptioning: () => __TAURI_INVOKE<void>("cancel_captioning"),

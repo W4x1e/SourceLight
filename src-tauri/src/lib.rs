@@ -129,6 +129,10 @@ pub struct AppState {
     /// while magic erase is readying one waits for it rather than encoding too.
     #[cfg(feature = "ai")]
     sam2_encoding: std::sync::Mutex<()>,
+    /// Photos the vision model could not describe this session, though it was
+    /// working: automatic descriptions pass over them, or the same few at the
+    /// head of the queue would stop every batch.
+    undescribed: std::sync::Mutex<std::collections::HashSet<i32>>,
     /// Held for the whole of a face pass or a regroup, so they queue rather
     /// than overlap. People, the Settings row and automatic analysis can each
     /// start one. Overlapping, a second pass re-did the first one's queue, and
@@ -783,6 +787,7 @@ pub fn run() {
             eraser: std::sync::Mutex::new(None),
             #[cfg(feature = "ai")]
             sam2_encoding: std::sync::Mutex::new(()),
+            undescribed: std::sync::Mutex::new(std::collections::HashSet::new()),
             people_work: std::sync::Mutex::new(()),
             people_edit: std::sync::Mutex::new(()),
             last_merge: std::sync::Mutex::new(None),
