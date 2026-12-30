@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
 import { formatDate, intlLocale, t } from "../i18n";
 import { monthGrid, parseISO, shiftMonth, toISO, weekStart } from "../lib/calendar";
+import { describeISODay } from "../lib/captureTime";
 import { useEscape } from "../lib/useEscape";
 
 /**
@@ -107,7 +108,7 @@ export default function DatePicker({ value, onChange, placeholder }: Props) {
         }
         className="input flex items-center justify-between gap-2"
       >
-        <span className={value ? "text-ink" : "text-faint"}>{value ?? placeholder ?? t("filters.datePicker.anyDate")}</span>
+        <span className={value ? "text-ink" : "text-faint"}>{value ? describeISODay(value) : (placeholder ?? t("filters.datePicker.anyDate"))}</span>
         <Icon name="calendar" size={13} className="shrink-0 text-faint" />
       </button>
 

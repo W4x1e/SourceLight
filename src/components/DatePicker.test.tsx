@@ -11,7 +11,7 @@ describe("DatePicker", () => {
     await setLocale("de");
     // 1 August 2026 is a Saturday.
     render(<DatePicker value="2026-08-01" onChange={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "2026-08-01" }));
+    fireEvent.click(screen.getByRole("button", { name: /1\. Aug/ }));
     const [head, days] = [...document.querySelectorAll(".grid-cols-7")];
     expect([...head!.children].map((d) => d.textContent).join("")).toBe("MDMDFSS");
     expect([...days!.children].findIndex((d) => d.textContent === "1")).toBe(5);

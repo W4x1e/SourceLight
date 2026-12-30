@@ -23,6 +23,7 @@ import ZoomableImage, {
 import { COLOR_LABELS } from "../types";
 import { formatNumber, t } from "../i18n";
 import { tagName } from "../i18n/tags";
+import { describePhotoTime } from "../lib/captureTime";
 import { sentenceCase } from "../lib/format";
 import { localPlaceName } from "../lib/countries";
 import { comboToLabel, resolveAction, type ActionId } from "../lib/keymap";
@@ -427,7 +428,7 @@ export default function Lightbox() {
           </div>
 
           <div className="section-label px-0">{t("viewer.lightbox.capture")}</div>
-          <Row label={t("viewer.lightbox.date")} value={photo.captureDate?.replace(" ", " · ")} />
+          <Row label={t("viewer.lightbox.date")} value={describePhotoTime(photo.captureDate)} />
           <Row label={t("viewer.lightbox.camera")} value={photo.camera} />
           <Row label={t("viewer.lightbox.lens")} value={photo.lens} />
           <Row label={t("viewer.lightbox.iso")} value={photo.iso} />
