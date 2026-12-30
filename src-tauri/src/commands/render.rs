@@ -490,6 +490,33 @@ mod crop_tool_tests {
         );
         assert!((s.radius - 0.01).abs() < 1e-4, "{s:?}");
     }
+
+    /// An export from Develop is refused, as a batch's is, when an erase's
+    /// fill is not there: the file would have the object back.
+    #[test]
+    fn an_export_without_an_erases_fill_is_refused() {
+        let options = crate::export::ExportOptions::default();
+        let Some(whole) = open(develop::EditStack::default()) else {
+            return;
+        };
+        whole.export(&options, None).unwrap();
+
+        let erased = develop::EditStack {
+            erases: vec![develop::erase::Erase {
+                label: "Post".into(),
+                pieces: vec![develop::erase::Piece {
+                    fill: "a".repeat(64),
+                    x: 0,
+                    y: 0,
+                    size: 512,
+                }],
+            }],
+            ..Default::default()
+        };
+        let dev = open(erased).unwrap();
+        let refused = dev.export(&options, None).unwrap_err();
+        assert_eq!(refused.to_string(), develop::erase::MISSING_FILL);
+    }
 }
 
 #[cfg(all(test, feature = "libraw"))]

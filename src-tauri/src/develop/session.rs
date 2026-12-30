@@ -1407,6 +1407,14 @@ impl DevelopState {
     ) -> Result<Vec<u8>> {
         let open = self.photo()?;
         let stack = open.history.current();
+        // Refused, as a batch refuses it: the preview shows the object back,
+        // but a file handed over with it back should not pass for done.
+        anyhow::ensure!(
+            erase::fill_names(&stack.erases)
+                .iter()
+                .all(|name| self.fill_cache.contains_key(*name)),
+            erase::MISSING_FILL
+        );
         let (width, height) = open.session.framed_size(stack);
         let pixels = self.pipeline.render_for_export(
             &self.gpu,
