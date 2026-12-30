@@ -842,9 +842,13 @@ fn out_of_gamut(rgb: vec3<f32>) -> bool {
 /// biased one level sharper than the hardware would choose. Four taps at half
 /// the linear extent cover the same area as one tap at full extent, which is
 /// what puts the sampling density back where it belongs. `dpdx`/`dpdy` give
-/// the footprint directly, so this stays correct at any output size — the
-/// export path renders full-size, where the derivatives collapse and the taps
-/// converge on the same texel.
+/// the footprint directly, so this stays correct at any output size.
+///
+/// At full size, an export or a 1:1 view, one output pixel is one texel and
+/// there is nothing to cover. The taps don't converge there by themselves: a
+/// texel apart, they sit up to three eighths off its centre, which blurred
+/// every export and halved the contrast of the finest detail. So the spread
+/// closes as the footprint does, to one exact read at 1:1.
 fn sample_linear(uv: vec2<f32>) -> vec3<f32> {
     let dx = dpdx(uv);
     let dy = dpdy(uv);
@@ -852,8 +856,10 @@ fn sample_linear(uv: vec2<f32>) -> vec3<f32> {
     // Rotated-grid offsets. A regular 2x2 grid aligns its samples with
     // horizontal and vertical edges, which is where aliasing is most visible
     // and most common in a photograph.
-    let a = 0.125 * dx + 0.375 * dy;
-    let b = 0.375 * dx - 0.125 * dy;
+    let size = vec2<f32>(textureDimensions(linear_rgb, 0));
+    let spread = clamp(max(length(dx * size), length(dy * size)) - 1.0, 0.0, 1.0);
+    let a = (0.125 * dx + 0.375 * dy) * spread;
+    let b = (0.375 * dx - 0.125 * dy) * spread;
 
     var acc = textureSampleBias(linear_rgb, linear_sampler, uv + a, -2.0).rgb;
     acc += textureSampleBias(linear_rgb, linear_sampler, uv + b, -2.0).rgb;
@@ -1224,10 +1230,26 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     let source = orient(crop(in.uv));
     let r2 = radius2(source);
     var rgb = sample_corrected(source, r2);
+    // Where this pixel was really read from. Everything below that compares it
+    // with its surroundings has to look around there: around `source`, with
+    // distortion corrected, was another part of the picture, and sharpening
+    // drew a ghost of it.
+    let base = lens_distort(source, r2);
+
+    // How many source pixels this output pixel spans, as a mip level. Computed
+    // once at top level, where derivatives are valid, and handed to the
+    // per-pixel filters so their taps match the base sample's scale.
+    let size = vec2<f32>(textureDimensions(linear_rgb, 0));
+    let footprint = max(length(dpdx(source) * size), length(dpdy(source) * size));
+    let lod = max(log2(max(footprint, 1e-6)), 0.0);
+
+    rgb = apply_pixel_detail(rgb, base, lod);
 
     // Spot removal: for a pixel under a spot, replace it with a patch sampled
-    // from the spot's source location. Done first, on the sampled mosaic value,
-    // so the rest of develop processes the repaired pixel like any other.
+    // from the spot's source location. Done first, so the rest of develop
+    // processes the repaired pixel like any other. The patch has its own
+    // noise reduction and sharpening, against its own surroundings: against
+    // the spot's, sharpening put the blemish back.
     let scount = u32(spots.header.x);
     if scount > 0u {
         let framed = spots.view.zw + (in.uv - vec2<f32>(0.5)) * spots.view.xy;
@@ -1252,45 +1274,40 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
             // sensor space through the same crop/orient the base sample used.
             let src_in_uv = in.uv + off / max(spots.view.xy, vec2<f32>(1e-4));
             let src_sensor = orient(crop(src_in_uv));
-            var fill = sample_corrected(src_sensor, radius2(src_sensor));
+            let src_r2 = radius2(src_sensor);
+            let src_base = lens_distort(src_sensor, src_r2);
+            var fill = apply_pixel_detail(sample_corrected(src_sensor, src_r2), src_base, lod);
             if heal > 0.5 {
                 // Heal: keep the source's detail but the target's local tone.
                 // Swap low frequencies via the mosaic mip chain — a cheap
                 // gradient-domain approximation.
-                let src_low = textureSampleLevel(linear_rgb, linear_sampler, src_sensor, 5.0).rgb;
-                let tgt_low = textureSampleLevel(linear_rgb, linear_sampler, source, 5.0).rgb;
+                let src_low = textureSampleLevel(linear_rgb, linear_sampler, src_base, 5.0).rgb;
+                let tgt_low = textureSampleLevel(linear_rgb, linear_sampler, base, 5.0).rgb;
                 fill = max(fill - src_low + tgt_low, vec3<f32>(0.0));
             }
             rgb = mix(rgb, fill, best);
         }
     }
 
-    // Vignetting, before anything else touches the values: it is a statement
-    // about how much light the lens delivered, so it belongs with the exposure
-    // rather than after the tone curve has already reshaped it.
-    let vignette = params.lens.y;
-    if abs(vignette) > 1e-6 {
-        rgb = rgb * (1.0 + vignette * r2);
-    }
-
-    // How many source pixels this output pixel spans, as a mip level. Computed
-    // once at top level, where derivatives are valid, and handed to the
-    // per-pixel filters so their taps match the base sample's scale.
-    let size = vec2<f32>(textureDimensions(linear_rgb, 0));
-    let footprint = max(length(dpdx(source) * size), length(dpdy(source) * size));
-    let lod = max(log2(max(footprint, 1e-6)), 0.0);
-
-    rgb = apply_pixel_detail(rgb, source, lod);
-
     // 0. Dehaze, before clarity: it is the broadest veil-removal, and estimating
     //    the atmospheric light from the un-sharpened scene keeps the estimate
     //    stable. Scene-referred, where the additive-haze model holds.
-    rgb = apply_dehaze(rgb, source);
+    rgb = apply_dehaze(rgb, base);
 
     // 0b. Local contrast, before anything else touches the values: it is a
     //    statement about the scene's structure, and running it after the tone
     //    curve would make its strength depend on the exposure slider.
-    rgb = apply_detail(rgb, source);
+    rgb = apply_detail(rgb, base);
+
+    //    Vignetting, once the filters that compare a pixel with its uncorrected
+    //    surroundings are done: brightened first, a corner looked like detail
+    //    to all of them, so sharpening brightened it again and noise
+    //    reduction let its noise be. Still scene light, before the tone curve:
+    //    it is a statement about how much of it the lens delivered.
+    let vignette = params.lens.y;
+    if abs(vignette) > 1e-6 {
+        rgb = rgb * (1.0 + vignette * r2);
+    }
 
     // 0c. Halation, while the frame is still scene-referred and additive.
     //
@@ -1303,7 +1320,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     //
     //    The wide blur is one mip fetch. The chain already exists for clarity
     //    and noise reduction, so the whole effect costs a single extra sample.
-    rgb = apply_halation(rgb, source);
+    rgb = apply_halation(rgb, base);
 
     // 1. User white balance, in camera space while the channels still
     //    correspond to the sensor's own primaries.
@@ -1387,7 +1404,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
         for (var m = 0u; m < mask_count; m = m + 1u) {
             let a2 = masks.adjs[m * 3u + 2u];
             if a2.z != 0.0 || a2.w != 0.0 {
-                bands = detail_bands(source);
+                bands = detail_bands(base);
                 break;
             }
         }

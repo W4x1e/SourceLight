@@ -152,9 +152,23 @@ impl ViewPort {
             (self.width as f32 / zoom / framed.0.max(1) as f32).min(1.0),
             (self.height as f32 / zoom / framed.1.max(1) as f32).min(1.0),
         ];
+        // At a whole-number zoom the view starts on a whole pixel of the photo.
+        // Between two, a 1:1 view is every pixel averaged with its neighbour, so
+        // the photo went soft and sharp by turns as it was panned.
+        let whole = zoom >= 1.0 && (zoom - zoom.round()).abs() < 1e-4;
+        let along = |centre: f32, extent: f32, framed: u32| {
+            let centre = centre.clamp(extent / 2.0, 1.0 - extent / 2.0);
+            if !whole || extent >= 1.0 {
+                return centre;
+            }
+            let framed = framed.max(1) as f32;
+            let last = ((1.0 - extent) * framed + 1e-3).floor();
+            let start = ((centre - extent / 2.0) * framed).round().min(last);
+            start / framed + extent / 2.0
+        };
         let centre = [
-            self.centre[0].clamp(extent[0] / 2.0, 1.0 - extent[0] / 2.0),
-            self.centre[1].clamp(extent[1] / 2.0, 1.0 - extent[1] / 2.0),
+            along(self.centre[0], extent[0], framed.0),
+            along(self.centre[1], extent[1], framed.1),
         ];
         (extent, centre)
     }
