@@ -120,8 +120,9 @@ pub fn store_eye_readings(
 }
 
 /// A face row as [`store_faces`] finds it before replacing it: id, box,
-/// person, detached flag, and the width/height of the image it was measured on.
-type OldFace = (i64, [f32; 4], Option<i64>, i64, f64, f64);
+/// person, detached flag, the width/height of the image it was measured on,
+/// and whether it is the chosen cover and whether it was said not to be a face.
+type OldFace = (i64, [f32; 4], Option<i64>, i64, f64, f64, i64, i64);
 
 /// Photos already analysed whose faces have no identity embedding: analysed
 /// while the People recogniser was not installed. As (id, preview).
@@ -171,7 +172,8 @@ pub fn store_faces(
     // re-detect) must not throw away who the user said anyone was.
     let old: Vec<OldFace> = {
         let mut stmt = tx.prepare(
-            "SELECT id, x, y, w, h, person_id, detached, COALESCE(img_w, 0), COALESCE(img_h, 0)
+            "SELECT id, x, y, w, h, person_id, detached, COALESCE(img_w, 0), COALESCE(img_h, 0),
+                    cover_pick, dismissed
                FROM faces WHERE photo_id = ?1 AND manual = 0",
         )?;
         let rows = stmt.query_map(params![photo_id], |r| {
@@ -197,6 +199,8 @@ pub fn store_faces(
     // every merge it was part of.
     let old_links: Vec<(i64, i64)> = {
         let mut stmt = tx.prepare(
+                r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
             "SELECT a, b FROM face_links
               WHERE a IN (SELECT id FROM faces WHERE photo_id = ?1 AND manual = 0)
                  OR b IN (SELECT id FROM faces WHERE photo_id = ?1 AND manual = 0)",
@@ -218,8 +222,8 @@ pub fn store_faces(
         let mut ins = tx.prepare(
             "INSERT INTO faces
                  (photo_id, x, y, w, h, score, sharpness, eye_open, img_w, img_h,
-                  pose, person_id, detached, eyes_model)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                  pose, person_id, detached, eyes_model, cover_pick, dismissed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )?;
         let mut ins_embedding =
             tx.prepare("INSERT INTO face_embeddings (face_id, embedding) VALUES (?1, ?2)")?;
@@ -252,7 +256,9 @@ pub fn store_faces(
             if let Some(k) = matched {
                 taken[k] = true;
             }
-            let (person, detached) = matched.map_or((None, 0), |k| (old[k].2, old[k].3));
+            let (person, detached, cover_pick, dismissed) = matched.map_or((None, 0, 0, 0), |k| {
+                (old[k].2, old[k].3, old[k].6, old[k].7)
+            });
             // Parallel to `faces`; an empty vec (embedder absent) stores NULL.
             let blob = embeddings
                 .get(i)
@@ -286,6 +292,8 @@ pub fn store_faces(
             }
             let (iw, ih) = (image_size.0.max(1) as f32, image_size.1.max(1) as f32);
             let pose = crate::people::pose_offset(&f.landmarks);
+                cover_pick,
+                dismissed,
             let free = person.is_none()
                 && blob.is_some()
                 && crate::people::votes(Some(f.score), f.w, f.h, Some(pose));
@@ -488,6 +496,7 @@ pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>
             portrait_path: None,
             ungrouped: !manual
                 && (detached != 0
+        // Pulled out and not since merged into anyone.
                     || !crate::people::is_groupable(score.map(|s| s as f32), w as f32, h as f32)),
             manual,
         })
@@ -496,7 +505,6 @@ pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>
 }
 
 /// Detected faces no person holds: too small, too turned away or too
-        // Pulled out and not since merged into anyone.
 /// faint for grouping to place, so until now nothing showed them. Largest and
 /// sharpest first, the ones worth naming; what the user has said is not a
 /// face stays out.
