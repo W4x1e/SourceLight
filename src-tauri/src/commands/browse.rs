@@ -175,10 +175,10 @@ fn claim_view(newest: &AtomicU64, request: models::ViewRequest) -> u64 {
 /// the answers it no longer wanted, but the catalogue still worked each of
 /// them out, beside the one that counted.
 fn view_conn(state: &AppState, request: Option<models::ViewRequest>) -> Result<Connection, String> {
-    let conn = state.conn()?;
+    let mut conn = state.conn()?;
     if let Some(request) = request {
         let mine = claim_view(&NEWEST_VIEW, request);
-        stop_when_superseded(&conn, &NEWEST_VIEW, mine).map_err(err)?;
+        stop_when_superseded(&mut conn, &NEWEST_VIEW, mine).map_err(err)?;
     }
     Ok(conn)
 }
@@ -186,7 +186,7 @@ fn view_conn(state: &AppState, request: Option<models::ViewRequest>) -> Result<C
 /// Stops `conn`'s statements, with an "interrupted" error, once `newest` is
 /// no longer `mine`. SQLite asks every few thousand steps.
 fn stop_when_superseded(
-    conn: &Connection,
+    conn: &mut Connection,
     newest: &'static AtomicU64,
     mine: u64,
 ) -> rusqlite::Result<()> {
@@ -611,11 +611,11 @@ mod tests {
     #[test]
     fn a_superseded_load_stops_its_query() {
         static NEWEST: AtomicU64 = AtomicU64::new(1);
-        let conn = Connection::open_in_memory().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
         // Long enough for SQLite to ask many times.
         let long = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
                     WHERE i < 2000000) SELECT count(*) FROM n";
-        stop_when_superseded(&conn, &NEWEST, 1).unwrap();
+        stop_when_superseded(&mut conn, &NEWEST, 1).unwrap();
         let counted: i64 = conn.query_row(long, [], |r| r.get(0)).unwrap();
         assert_eq!(counted, 2_000_000);
         NEWEST.store(2, Ordering::SeqCst);
