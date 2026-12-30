@@ -225,11 +225,15 @@ export default function ZoomableImage({
   // A new photo starts fitted — unless asked to keep the view, for stepping
   // through a burst at the same spot. Frames of a burst share their
   // framing, so the same scale and pan land on the same place in each.
+  const requested = useRef<string | number | null>(null);
   const keepRef = useRef(keepView);
   keepRef.current = keepView;
   useEffect(() => {
     if (!keepRef.current || viewRef.current.scale <= 1) reset();
     setFull("idle");
+    // Asked for again on the way back to a photo: left set, it said the pixels
+    // `full` had just let go of were on their way.
+    requested.current = null;
   }, [resetKey, reset]);
 
   const zoomed = scale > 1;
@@ -241,7 +245,6 @@ export default function ZoomableImage({
   // it sets would re-run on "loading" and its cleanup would cancel the very
   // load it had just started. A load that lands after the photo has changed is
   // ignored — the backend has cached it, which is all it is still good for.
-  const requested = useRef<string | number | null>(null);
   useEffect(() => {
     if (!zoomed || !fullSrc || requested.current === resetKey) return;
     const key = resetKey;
