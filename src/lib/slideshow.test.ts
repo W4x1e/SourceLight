@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setLocale } from "../i18n";
 import { captionFor, playOrder, stepFrom, wantsFull } from "./slideshow";
 
 describe("slideshow", () => {
@@ -31,6 +32,15 @@ describe("slideshow", () => {
     expect(captionFor(p, "place")).toBe("Cape Point");
     expect(captionFor(p, "none")).toBeNull();
     expect(captionFor({ ...p, captureDate: null }, "date")).toBeNull();
+  });
+
+  it("writes the date in the interface's language", async () => {
+    await setLocale("de");
+    try {
+      expect(captionFor({ filename: "", captureDate: "2025-05-03 10:00:00", place: null }, "date")).toBe("3. Mai 2025");
+    } finally {
+      await setLocale("en");
+    }
   });
 
   it("fetches full resolution only where the screen shows it", () => {
