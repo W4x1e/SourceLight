@@ -119,7 +119,7 @@ export default {
   "store.bin.skipped": { other: "{count} übersprungen – die Datei fehlt." },
   "store.bin.nothing": "Es wurde nichts verschoben.",
   "store.delete.title": { one: "Dieses Foto löschen?", other: "{count} Fotos löschen?" },
-  "store.delete.message": "Die Dateien kommen samt XMP-Sidecars und zugehörigen JPEGs in den {trash}, wo du sie wiederherstellen kannst. Sie werden auch mit allen Kopien aus dem Katalog entfernt. Der Katalog wird vorher gesichert.",
+  "store.delete.message": "Die Dateien kommen samt XMP-Sidecars und zugehörigen JPEGs in den {trash}, wo Sie sie wiederherstellen können. Außerdem werden sie mit allen Kopien aus dem Katalog entfernt. Der Katalog wird vorher gesichert.",
   "store.delete.copiesTitle": { one: "Diese Kopie löschen?", other: "{count} Kopien löschen?" },
   "store.delete.copiesMessage": "Nur die Kopie und ihre Bearbeitungen werden gelöscht. Das Original und seine Datei bleiben. Der Katalog wird vorher gesichert.",
   "store.delete.confirm": "Löschen",

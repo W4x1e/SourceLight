@@ -98,7 +98,7 @@ export default {
   "library.captureTime.note": "Tus archivos no cambian y puedes volver a sus horas originales. Las fotos ubicadas con un track GPX se pueden volver a ubicar según las nuevas horas.",
   "library.captureTime.revertTitle": "Deshacer todas las correcciones de la hora de captura de estas fotos",
   "library.captureTime.revert": "Volver a las horas de los archivos",
-  "library.captureTime.apply": { one: "Cambiar la hora", other: "Cambiar {count} horas" },
+  "library.captureTime.apply": { one: "Cambiar la hora", other: "Cambiar la hora de {count} fotos" },
   // BrowseWorkspace
   "library.description.title": "Descripción",
   "library.description.ai": "Descripción de la IA",

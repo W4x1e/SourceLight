@@ -2,7 +2,7 @@ import type { Catalogue } from "..";
 
 export default {
   "transfer.summary.sidecarsWroteSomeSame": "{written} fichiers annexes écrits ; {unchanged} déjà à jour",
-  "transfer.import.layoutYearJob": "Année / travail",
+  "transfer.import.layoutYearJob": "Année / projet",
   "transfer.import.dayFolders": { one: "Elles vont dans {count} dossier, un par jour.", other: "Elles vont dans {count} dossiers, un par jour." },
   "transfer.import.backupMissing": "Le disque de sauvegarde n’est pas connecté. Branchez-le, ou retirez la sauvegarde pour importer sans.",
   "transfer.import.importNoBackup": { one: "Importer {count} — disque de sauvegarde non connecté", other: "Importer {count} — disque de sauvegarde non connecté" },
