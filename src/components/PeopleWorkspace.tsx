@@ -4,7 +4,7 @@ import { ensureAi } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
 import { describePeopleRun, findPeople, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
-import { scrimOpen, useEscape } from "../lib/useEscape";
+import { scrimOpen, useEscape, useModal } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { Icon } from "../lib/icons";
 import { confirm, toast } from "../lib/dialogs";
@@ -249,7 +249,8 @@ function MatchReview({
     };
   }, [a.id, b.id]);
 
-  useEscape(!closing, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(!closing, card, onClose);
   useEffect(() => {
     if (closing) return;
     const onKey = (e: KeyboardEvent) => {
@@ -274,7 +275,9 @@ function MatchReview({
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="match-review-title"
         className="anim-card flex max-h-[calc(100vh-4rem)] w-full max-w-[640px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >
@@ -407,7 +410,8 @@ function FaceReview({
   // A page at a time: thousands of faces mounted at once froze the
   // sheet for someone in most of the library.
   const [shownCount, setShownCount] = useState(FACE_PAGE);
-  useEscape(true, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, onClose);
   const single = faces.length <= 1;
   const q = query.trim().toLocaleLowerCase();
   // Same name first — the likeliest answer — then named people, then by size.
@@ -422,7 +426,9 @@ function FaceReview({
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="face-review-title"
         className="anim-card flex max-h-[min(720px,calc(100vh-4rem))] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >

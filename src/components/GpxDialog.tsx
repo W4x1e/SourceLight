@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import type { GpxPreview } from "../bindings";
 import { formatNumber, t, tx, type Key } from "../i18n";
 
@@ -48,7 +48,8 @@ export default function GpxDialog({
   const close = useCallback(() => {
     if (!running) onClose();
   }, [running, onClose]);
-  useEscape(true, close);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, close);
 
   // First load guesses the offset; changing it asks again with that offset.
   useEffect(() => {
@@ -101,7 +102,9 @@ export default function GpxDialog({
       onClick={(e) => e.target === e.currentTarget && close()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-label={t("places.gpx.dialogLabel")}
         className="anim-card flex max-h-[min(640px,calc(100vh-4rem))] w-full max-w-md flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >

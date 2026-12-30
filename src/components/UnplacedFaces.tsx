@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fileUrl } from "../lib/api";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import { Icon } from "../lib/icons";
 import { toast } from "../lib/dialogs";
 import FaceCrop from "./FaceCrop";
@@ -30,7 +30,8 @@ export default function UnplacedFaces({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  useEscape(true, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, onClose);
 
   useEffect(() => {
     void api
@@ -106,7 +107,9 @@ export default function UnplacedFaces({
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="unplaced-title"
         className="anim-card flex max-h-[min(760px,calc(100vh-4rem))] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >
