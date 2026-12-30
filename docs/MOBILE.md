@@ -445,10 +445,9 @@ Measured on a real library of 1,117 photos: thumbnails (512 px) are about
   person on both devices, so conflicts are rare, and a later decision on
   either side wins. Tags are added and removed individually, never replaced as
   a list.
-- **Catalogue identity.** The desktop gets a catalogue id (new) and an epoch
-  that changes when a backup is restored. A different id or epoch makes the
-  phone start a full resync rather than trust sequence numbers that went
-  backwards.
+- **Catalogue identity.** The desktop gets a catalogue id (new), and another
+  when a backup is restored. A different id makes the phone start a full
+  resync rather than trust sequence numbers that went backwards.
 
 ### Licensing on the phone
 
@@ -462,7 +461,7 @@ Measured on a real library of 1,117 photos: thumbnails (512 px) are about
 
 ### Desktop changes needed
 
-1. A catalogue id and a restore epoch in `settings`.
+1. A catalogue id in `settings`, dropped by a restore so another is made.
 2. A migration for the change feed: a sequence column on photos, triggers on
    photos and `photo_tags`, a tombstone table, and per-field change times for
    last-writer-wins.

@@ -29,7 +29,8 @@ pub const AWAY_FROM_HOME: &str = "phone.awayFromHome";
 const SECRET_KEY: &str = "phone.secretKey";
 /// Where photos added from a phone go; unset for the default.
 const IMPORT_FOLDER: &str = "phone.importFolder";
-const CATALOGUE_ID: &str = "catalogue.id";
+/// Dropped by every restore (`backup.rs`), so a phone starts afresh.
+pub(crate) const CATALOGUE_ID: &str = "catalogue.id";
 /// The name of the virtual copy a phone's edits go on when the photo was
 /// edited on the computer meanwhile.
 const FROM_PHONE: &str = "From phone";
