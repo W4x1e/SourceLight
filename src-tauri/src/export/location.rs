@@ -69,14 +69,18 @@ impl PhotoLocation {
         (out != Self::default()).then_some(out)
     }
 
-    /// Reads the photo's own position and its place from the catalogue.
+    /// Reads the photo's own position and its place from the catalogue. A
+    /// virtual copy is the same photo, taken in the same place: what it does
+    /// not have itself is its original's.
     pub fn load(conn: &Connection, photo_id: i32) -> Result<Option<Self>> {
         let row = conn
             .query_row(
-                "SELECT p.lat, p.lon, pl.name, pl.lat, pl.lon
+                "SELECT COALESCE(p.lat, m.lat), COALESCE(p.lon, m.lon), pl.name, pl.lat, pl.lon
                    FROM photos p
+                   LEFT JOIN photos m ON m.id = p.variant_of
                    LEFT JOIN photo_places pp ON pp.photo_id = p.id
-                   LEFT JOIN places pl ON pl.id = pp.place_id
+                   LEFT JOIN photo_places mp ON mp.photo_id = m.id
+                   LEFT JOIN places pl ON pl.id = COALESCE(pp.place_id, mp.place_id)
                   WHERE p.id = ?1",
                 params![photo_id],
                 |r| {
@@ -208,6 +212,29 @@ mod tests {
         assert_eq!(named.position, None);
         assert_eq!(named.name.as_deref(), Some("Skye"));
         assert_eq!(PhotoLocation::resolve(None, None), None);
+    }
+
+    /// A virtual copy of a photo with a position went out with none.
+    #[test]
+    fn a_virtual_copy_was_taken_where_its_original_was() {
+        let mut conn = crate::db::open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, lat, lon)
+             VALUES (1, '/a.arw', 'a.arw', 'h', 'x', 55.95, -3.19);",
+        )
+        .unwrap();
+        let place = crate::db::upsert_place(&conn, "Leith", None, None).unwrap();
+        crate::db::assign_place(&mut conn, &[1], place).unwrap();
+        let copy = crate::db::create_variant(&mut conn, 1, None).unwrap();
+        let original = PhotoLocation::load(&conn, 1).unwrap();
+        assert_eq!(original.as_ref().unwrap().position, Some((55.95, -3.19)));
+        assert_eq!(PhotoLocation::load(&conn, copy).unwrap(), original);
+
+        // A place given to the copy alone is the copy's.
+        let own = crate::db::upsert_place(&conn, "Portobello", None, None).unwrap();
+        crate::db::assign_place(&mut conn, &[copy], own).unwrap();
+        let loc = PhotoLocation::load(&conn, copy).unwrap().unwrap();
+        assert_eq!(loc.name.as_deref(), Some("Portobello"));
     }
 
     #[test]
