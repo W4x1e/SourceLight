@@ -2,7 +2,7 @@
 
 use tauri::State;
 
-use super::common::{beyond_undo, count, err};
+use super::common::{beyond_undo, beyond_undo_by, beyond_undo_named, count, err};
 use crate::{db, models, AppState};
 
 #[tauri::command]
@@ -167,7 +167,8 @@ pub(crate) fn use_sidecar_times(
     times: Vec<models::SidecarTime>,
 ) -> Result<models::CaptureTimeOutcome, String> {
     let mut conn = state.conn()?;
-    db::use_sidecar_times(&mut conn, &times).map_err(err)
+    let done = db::use_sidecar_times(&mut conn, &times).map_err(err);
+    beyond_undo_by(&state, "Capture time", done, |o| o.changed as usize)
 }
 
 /// Puts capture times back to the files' own; how many photos changed.
@@ -178,9 +179,10 @@ pub(crate) fn revert_capture_time(
     photo_ids: Vec<i32>,
 ) -> Result<u32, String> {
     let conn = state.conn()?;
-    db::revert_capture_time(&conn, &photo_ids)
+    let done = db::revert_capture_time(&conn, &photo_ids)
         .map(|n| n as u32)
-        .map_err(err)
+        .map_err(err);
+    beyond_undo_by(&state, "Capture time", done, |n| *n as usize)
 }
 
 /// Turns folder names into keywords for one library folder's photos,
@@ -193,7 +195,10 @@ pub(crate) fn add_folder_keywords(
     shoot_id: Option<i32>,
 ) -> Result<models::FolderKeywords, String> {
     let mut conn = state.conn()?;
-    db::add_folder_keywords(&mut conn, folder_id, shoot_id).map_err(err)
+    let done = db::add_folder_keywords(&mut conn, folder_id, shoot_id).map_err(err);
+    beyond_undo_by(&state, "Keywords from folder names", done, |k| {
+        k.photos as usize
+    })
 }
 
 /// Takes keywords made from folder names back off; how many photos
@@ -205,9 +210,12 @@ pub(crate) fn remove_folder_keywords(
     folder_id: Option<i32>,
 ) -> Result<u32, String> {
     let mut conn = state.conn()?;
-    db::remove_folder_keywords(&mut conn, folder_id)
+    let done = db::remove_folder_keywords(&mut conn, folder_id)
         .map(|n| n as u32)
-        .map_err(err)
+        .map_err(err);
+    beyond_undo_by(&state, "Keywords from folder names removed", done, |n| {
+        *n as usize
+    })
 }
 
 /// The tagger's unconfirmed keywords on these photos.
@@ -231,9 +239,14 @@ pub(crate) fn confirm_keywords(
     names: Vec<String>,
 ) -> Result<u32, String> {
     let conn = state.conn()?;
-    db::confirm_keywords(&conn, &photo_ids, &names)
+    let done = db::confirm_keywords(&conn, &photo_ids, &names)
         .map(|n| n as u32)
-        .map_err(err)
+        .map_err(err);
+    // What comes back counts keywords, not photos.
+    if matches!(done, Ok(0)) {
+        return done;
+    }
+    beyond_undo(&state, "Keywords confirmed", photo_ids.len(), done)
 }
 
 /// The keyword tree's shape: every keyword it shows, and what each is
@@ -279,7 +292,8 @@ pub(crate) fn rename_keyword(
     new_name: String,
 ) -> Result<String, String> {
     let mut conn = state.conn()?;
-    db::rename_keyword(&mut conn, &name, &new_name).map_err(err)
+    let done = db::rename_keyword(&mut conn, &name, &new_name).map_err(err);
+    beyond_undo_named(&state, "Keyword renamed", done)
 }
 
 /// Deletes a keyword from every photo; its branch moves up a level. Returns
@@ -288,7 +302,8 @@ pub(crate) fn rename_keyword(
 #[specta::specta]
 pub(crate) fn delete_keyword(state: State<'_, AppState>, name: String) -> Result<u32, String> {
     let mut conn = state.conn()?;
-    db::delete_keyword(&mut conn, &name)
+    let done = db::delete_keyword(&mut conn, &name)
         .map(|n| n as u32)
-        .map_err(err)
+        .map_err(err);
+    beyond_undo_named(&state, "Keyword deleted", done)
 }

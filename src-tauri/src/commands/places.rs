@@ -5,7 +5,7 @@
 use std::path::Path;
 use tauri::{AppHandle, Emitter, State};
 
-use super::common::{beyond_undo, count, err};
+use super::common::{beyond_undo, beyond_undo_by, beyond_undo_named, count, err};
 use crate::models::{Place, ScanProgress, TripCluster, TripNamed};
 #[cfg(feature = "libraw")]
 use crate::raw;
@@ -373,7 +373,8 @@ pub(crate) fn name_trip(
         return Err("a place needs a name".into());
     }
     let mut conn = state.conn()?;
-    db::name_trip(&mut conn, &photo_ids, &name).map_err(err)
+    let done = db::name_trip(&mut conn, &photo_ids, &name).map_err(err);
+    beyond_undo_by(&state, "Place", done, |t| t.placed as usize)
 }
 
 /// Renames a place, or — when another place already has the name — renames
@@ -398,7 +399,8 @@ pub(crate) fn merge_places(
     into_id: i32,
 ) -> Result<(), String> {
     let mut conn = state.conn()?;
-    db::merge_places(&mut conn, &from_ids, into_id).map_err(err)
+    let done = db::merge_places(&mut conn, &from_ids, into_id).map_err(err);
+    beyond_undo_named(&state, "Places merged", done)
 }
 
 /// A few thumbnails from a place, for the map's hover card.
@@ -417,7 +419,8 @@ pub(crate) fn place_thumbs(
 #[specta::specta]
 pub(crate) fn delete_place(state: State<'_, AppState>, place_id: i32) -> Result<(), String> {
     let conn = state.conn()?;
-    db::delete_place(&conn, place_id).map_err(err)
+    let done = db::delete_place(&conn, place_id).map_err(err);
+    beyond_undo_named(&state, "Place deleted", done)
 }
 
 /// Pins a place to the map where the user clicked, or moves its pin.

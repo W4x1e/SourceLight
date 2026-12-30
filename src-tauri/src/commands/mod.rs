@@ -30,6 +30,41 @@ pub(crate) mod tagging;
 mod tests {
     use std::path::Path;
 
+    /// Every change to photos' keywords, places and times that Undo can't take
+    /// back leaves a marker for it to stop at. One that leaves none lets Undo
+    /// reach past it, and take back an older rating nobody asked about.
+    #[test]
+    fn changes_undo_cannot_take_back_stop_it() {
+        let src = [include_str!("metadata.rs"), include_str!("places.rs")].join("\n");
+        for name in [
+            "add_tag",
+            "remove_tag",
+            "paste_location",
+            "paste_keywords",
+            "set_capture_time",
+            "use_sidecar_times",
+            "revert_capture_time",
+            "set_iptc_field",
+            "apply_iptc_template",
+            "add_folder_keywords",
+            "remove_folder_keywords",
+            "confirm_keywords",
+            "rename_keyword",
+            "delete_keyword",
+            "clear_place",
+            "assign_place",
+            "name_trip",
+            "merge_places",
+            "delete_place",
+        ] {
+            let body = src
+                .split_once(&format!("fn {name}("))
+                .and_then(|(_, after)| after.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("no command {name}"));
+            assert!(body.contains("beyond_undo"), "{name} leaves Undo no marker");
+        }
+    }
+
     /// A plain `#[tauri::command]` on a sync fn runs on the main thread, and
     /// the window waits for it. This lists every such command that
     /// takes the develop lock, decodes a file or backs the catalogue up, and
