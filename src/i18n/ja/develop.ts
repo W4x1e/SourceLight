@@ -147,11 +147,11 @@ export default {
   "develop.copy.pasteTitle": "コピーした設定をこの写真にペーストします",
   "develop.copy.previous": "前の設定",
   "develop.copy.previousTitle": "直前の写真の設定を、切り抜き、マスク、スポットを除いてペーストします",
-  "develop.copy.toSelected": "選択中の{count}枚へ…",
+  "develop.copy.toSelected": { other: "選択中の{count}枚へ…" },
   "develop.copy.toSelectedTitle": {
     other: "ライブラリで選択中のほかの{count}枚にこの編集をコピーします",
   },
-  "develop.copy.toSelectedAsk": "選択中の{count}枚にコピー",
+  "develop.copy.toSelectedAsk": { other: "選択中の{count}枚にコピー" },
   "develop.copy.toSelectedAskMessage": "チェックした設定だけがコピーされます。各写真のそれ以外の設定はそのままです。",
   "develop.copy.toSelectedDone": { other: "{count}枚にコピーしました。" },
   "develop.copy.ask": "設定をコピー",

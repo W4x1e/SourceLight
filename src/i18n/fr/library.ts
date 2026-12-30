@@ -290,7 +290,7 @@ export default {
 
   // LibraryMenu
   "library.libraryMenu.notFound": "Introuvable. Le disque est peut-être déconnecté, ou le dossier a été déplacé",
-  "library.libraryMenu.missing": "{count} manquantes",
+  "library.libraryMenu.missing": { one: "{count} manquante", other: "{count} manquantes" },
   "library.libraryMenu.rescan": "Réanalyser",
   "library.libraryMenu.locate": "Localiser…",
   "library.libraryMenu.removeFolder": "Retirer…",
@@ -319,8 +319,8 @@ export default {
   "library.shoots.exportPicks": "Exporter les retenues",
   "library.shoots.judged": "{percent} % jugées",
   "library.shoots.picks": { one: "{count} retenue", other: "{count} retenues" },
-  "library.shoots.edited": "{count} retouchées",
-  "library.shoots.exported": "{count} exportées",
+  "library.shoots.edited": { one: "{count} retouchée", other: "{count} retouchées" },
+  "library.shoots.exported": { one: "{count} exportée", other: "{count} exportées" },
 
   // format
   "library.bytes.b": "{value} o",

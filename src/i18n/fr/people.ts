@@ -157,7 +157,7 @@ export default {
     other: "Fusionner avec {name} · {count} photos",
   },
   "people.workspace.title": "Personnes",
-  "people.workspace.subtitleSelected": "Sélection : {count}. Fusionnez-les s’il s’agit de la même personne, ou masquez-les",
+  "people.workspace.subtitleSelected": { other: "Sélection : {count}. Fusionnez-les s’il s’agit de la même personne, ou masquez-les" },
   "people.workspace.subtitle": "Visages regroupés par personne. Nommez quelqu’un pour retrouver toutes ses photos.",
   "people.workspace.merge": "Fusionner {count}",
   "people.workspace.hideCount": "Masquer {count}",

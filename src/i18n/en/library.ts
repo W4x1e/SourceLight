@@ -300,7 +300,7 @@ export default {
 
   // LibraryMenu
   "library.libraryMenu.notFound": "Not found. The drive may be disconnected, or the folder was moved",
-  "library.libraryMenu.missing": "{count} missing",
+  "library.libraryMenu.missing": { other: "{count} missing" },
   "library.libraryMenu.rescan": "Rescan",
   "library.libraryMenu.locate": "Locate…",
   "library.libraryMenu.removeFolder": "Remove…",
@@ -334,8 +334,8 @@ export default {
   "library.shoots.exportPicks": "Export picks",
   "library.shoots.judged": "{percent}% judged",
   "library.shoots.picks": { one: "{count} pick", other: "{count} picks" },
-  "library.shoots.edited": "{count} edited",
-  "library.shoots.exported": "{count} exported",
+  "library.shoots.edited": { other: "{count} edited" },
+  "library.shoots.exported": { other: "{count} exported" },
 
   // format
   "library.bytes.b": "{value} B",

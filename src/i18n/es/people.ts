@@ -157,7 +157,7 @@ export default {
     other: "Fusionar con {name} · {count} fotos",
   },
   "people.workspace.title": "Personas",
-  "people.workspace.subtitleSelected": "{count} seleccionadas. Fusiónalas si son la misma persona, u ocúltalas",
+  "people.workspace.subtitleSelected": { one: "{count} seleccionada. Fusiónalas si son la misma persona, u ocúltalas", other: "{count} seleccionadas. Fusiónalas si son la misma persona, u ocúltalas" },
   "people.workspace.subtitle": "Rostros agrupados por persona. Pon nombre a alguien para encontrar todas sus fotos.",
   "people.workspace.merge": "Fusionar {count}",
   "people.workspace.hideCount": "Ocultar {count}",

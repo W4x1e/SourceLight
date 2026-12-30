@@ -65,7 +65,7 @@ export default {
   "cull.tally.bin": { one: "Bin {count} reject…", other: "Bin {count} rejects…" },
   // {trash} is the system's name for the bin ("Recycle Bin" or "Trash").
   "cull.tally.binTip": "Move the rejected files to the {trash} and remove them from the catalogue",
-  "cull.tally.chosen": "{count} chosen",
+  "cull.tally.chosen": { other: "{count} chosen" },
   // {modifier} is the Ctrl (or ⌘) key.
   "cull.tally.chosenTip": "Rating and flag keys apply to every chosen frame. {modifier}-click to add one, Shift-click for a range, Esc to clear.",
   "cull.tally.saveCollectionTitle": "Save picks as a collection",
@@ -80,7 +80,7 @@ export default {
   "cull.suggestBar.findingBursts": "Finding bursts…",
   "cull.suggestBar.nothing": "Nothing to suggest. Every frame here is either decided or not scored yet.",
   "cull.suggestBar.footnote": "for undecided frames. Nothing changes until you accept.",
-  "cull.suggestBar.unindexed": "{count} not indexed yet",
+  "cull.suggestBar.unindexed": { other: "{count} not indexed yet" },
   "cull.suggestBar.unindexedTip": "Bursts are detected using the search index. Until these photos are indexed, each one is judged on its own, so several frames of the same burst may be suggested as picks. Analyse them from Activity.",
   "cull.suggestBar.checkRejects": "Check the rejects",
   "cull.suggestBar.checkRejectsTip": "Review the suggested rejects before accepting them",

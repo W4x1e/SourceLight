@@ -885,7 +885,7 @@ export default function CullWorkspace() {
             className="text-caption text-accent"
             title={t("cull.tally.chosenTip", { modifier: IS_MAC ? "⌘" : "Ctrl" })}
           >
-            {tx("cull.tally.chosen", { count: <span className="tabular-nums">{formatNumber(chosen.size)}</span> })}
+            {tx("cull.tally.chosen", { count: <span className="tabular-nums">{formatNumber(chosen.size)}</span> }, chosen.size)}
           </span>
         )}
         {tally.picks > 0 && strip === "picks" && (

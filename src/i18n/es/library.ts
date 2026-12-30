@@ -290,7 +290,7 @@ export default {
 
   // LibraryMenu
   "library.libraryMenu.notFound": "No encontrada. Puede que la unidad esté desconectada o que la carpeta se haya movido",
-  "library.libraryMenu.missing": "{count} no encontradas",
+  "library.libraryMenu.missing": { one: "{count} no encontrada", other: "{count} no encontradas" },
   "library.libraryMenu.rescan": "Volver a analizar",
   "library.libraryMenu.locate": "Localizar…",
   "library.libraryMenu.removeFolder": "Quitar…",
@@ -319,8 +319,8 @@ export default {
   "library.shoots.exportPicks": "Exportar elegidas",
   "library.shoots.judged": "{percent}% evaluado",
   "library.shoots.picks": { one: "{count} elegida", other: "{count} elegidas" },
-  "library.shoots.edited": "{count} editadas",
-  "library.shoots.exported": "{count} exportadas",
+  "library.shoots.edited": { one: "{count} editada", other: "{count} editadas" },
+  "library.shoots.exported": { one: "{count} exportada", other: "{count} exportadas" },
 
   // format
   "library.bytes.b": "{value} B",

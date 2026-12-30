@@ -162,12 +162,12 @@ export default {
   // Paste the settings of the photo that was open before this one.
   "develop.copy.previous": "Previous",
   "develop.copy.previousTitle": "Paste the previous photo's settings, except its crop, masks and spots",
-  "develop.copy.toSelected": "To {count} selected…",
+  "develop.copy.toSelected": { other: "To {count} selected…" },
   "develop.copy.toSelectedTitle": {
     one: "Copy this edit to the {count} other photo selected in the library",
     other: "Copy this edit to the {count} other photos selected in the library",
   },
-  "develop.copy.toSelectedAsk": "Copy to {count} selected",
+  "develop.copy.toSelectedAsk": { other: "Copy to {count} selected" },
   "develop.copy.toSelectedAskMessage": "Only the ticked settings are copied. Everything else on each photo stays as it is.",
   "develop.copy.toSelectedDone": { one: "Copied to {count} photo.", other: "Copied to {count} photos." },
   "develop.copy.ask": "Copy settings",

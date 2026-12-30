@@ -48,6 +48,22 @@ describe("t", () => {
   });
 });
 
+/** Strings English says one way whatever the number, and other languages do not. */
+describe("a count of one", () => {
+  it("agrees where the language declines the word", async () => {
+    await setLocale("es");
+    expect(t("common.selected", { count: 1 })).toBe("1 seleccionada");
+    expect(t("common.selected", { count: 2 })).toBe("2 seleccionadas");
+    expect(t("transfer.import.dayNewOf", { count: 1, total: 5 })).toBe("1 nueva de 5");
+    await setLocale("fr");
+    expect(t("library.libraryMenu.missing", { count: 1 })).toBe("1 manquante");
+    expect(t("library.libraryMenu.missing", { count: 2 })).toBe("2 manquantes");
+    await setLocale("de");
+    expect(t("library.libraryMenu.missing", { count: 1 })).toBe("1 fehlt");
+    expect(t("common.selected", { count: 1 })).toBe("1 ausgewählt");
+  });
+});
+
 describe("tx", () => {
   it("keeps elements in the sentence, in order", () => {
     const out = tx("common.selected", { count: <b>7</b> }) as unknown[];
