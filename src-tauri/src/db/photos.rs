@@ -324,7 +324,8 @@ fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()
     // A virtual copy is the same file, so its own analysis goes too.
     conn.execute(
         "UPDATE photos SET faces_at = NULL, face_count = NULL, face_sharpness = NULL,
-                           eyes_open = NULL, caption = NULL, tagged_at = NULL
+                           eyes_open = NULL, caption = NULL, tagged_at = NULL,
+                           edited_path = NULL
           WHERE id = ?1 OR variant_of = ?1",
         params![id],
     )?;
@@ -941,6 +942,30 @@ mod tests {
         assert_eq!(count("SELECT COUNT(*) FROM photo_palette"), 0);
         assert_eq!(count("SELECT COUNT(*) FROM photo_places"), 0);
         assert_eq!(count("SELECT place_auto FROM photos"), 0);
+    }
+
+    /// A copy's render as edited is of the old content too.
+    #[test]
+    fn a_file_saved_over_forgets_its_copies_edited_renders() {
+        let mut conn = open_memory().unwrap();
+        photo_at(&conn, 1, "a.jpg");
+        let copy = create_variant(&mut conn, 1, None).unwrap();
+        conn.execute("UPDATE photos SET edited_path = 'old.jpg'", [])
+            .unwrap();
+        let old = OldContent {
+            hash: Some("h1".into()),
+            gps: None,
+            derivatives: [None, None],
+        };
+        forget_old_content(&conn, 1, &old).unwrap();
+        let kept: Option<String> = conn
+            .query_row(
+                "SELECT edited_path FROM photos WHERE id = ?1",
+                params![copy],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, None);
     }
 
     /// A row for the same file under another path is found by the file's
