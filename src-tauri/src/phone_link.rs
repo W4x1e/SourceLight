@@ -137,7 +137,9 @@ pub fn photo_edits(conn: &Connection, id: i64) -> Result<Option<(Option<String>,
 /// Where a phone's edits to a library photo go.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PhoneEdit {
-    /// On the photo: nobody changed it since the phone fetched its edits.
+    /// On the photo: nobody changed it since the phone fetched its edits, or
+    /// it has this very edit already (a phone that never heard it was kept
+    /// sends it again).
     Photo(EditStack),
     /// On a new virtual copy: the photo was edited on the computer since,
     /// and those edits stay on it.
@@ -159,11 +161,14 @@ pub fn phone_edit(
     };
     anyhow::ensure!(on != EditOn::Raw, "a raw file is edited on the computer");
     let stack = laid_over(base, edits)?;
-    Ok(Some(if same_edit(current.as_deref(), base) {
-        PhoneEdit::Photo(stack)
-    } else {
-        PhoneEdit::Copy(stack)
-    }))
+    let kept_already = stored_edit(current.as_deref()).is_ok_and(|now| now == stack);
+    Ok(Some(
+        if kept_already || same_edit(current.as_deref(), base) {
+            PhoneEdit::Photo(stack)
+        } else {
+            PhoneEdit::Copy(stack)
+        },
+    ))
 }
 
 /// Keeps a phone's edits as [`phone_edit`] decided, when the photo isn't
@@ -175,6 +180,11 @@ pub fn keep_phone_edit(conn: &mut Connection, id: i64, edit: &PhoneEdit) -> Resu
             Ok(None)
         }
         PhoneEdit::Copy(stack) => {
+            // The copy this edit made last time, if the phone never heard of
+            // it and sent the edit again.
+            if let Some(copy) = phone_copy(conn, id, stack)? {
+                return Ok(Some(copy));
+            }
             let copy = db::create_variant(conn, id as i32, Some(FROM_PHONE))?;
             db::set_develop_settings(conn, copy, stack)?;
             Ok(Some(i64::from(copy)))
@@ -182,14 +192,35 @@ pub fn keep_phone_edit(conn: &mut Connection, id: i64, edit: &PhoneEdit) -> Resu
     }
 }
 
+/// The copy of photo `id` a phone's edit made, still holding just `stack`.
+fn phone_copy(conn: &Connection, id: i64, stack: &EditStack) -> Result<Option<i64>> {
+    let mut copies = conn.prepare(
+        "SELECT id, develop_settings FROM photos
+          WHERE variant_of = (SELECT COALESCE(variant_of, id) FROM photos WHERE id = ?1)
+            AND variant_name = ?2 AND id <> ?1
+          ORDER BY id DESC",
+    )?;
+    let mut rows = copies.query(rusqlite::params![id, FROM_PHONE])?;
+    while let Some(r) = rows.next()? {
+        let settings: Option<String> = r.get(1)?;
+        if stored_edit(settings.as_deref()).is_ok_and(|kept| kept == *stack) {
+            return Ok(Some(r.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
+/// Edits as stored; none is no edit.
+fn stored_edit(settings: Option<&str>) -> Result<EditStack> {
+    settings
+        .map(EditStack::from_json)
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 /// Whether two stored edits are the same edit; none is no edit.
 fn same_edit(a: Option<&str>, b: Option<&str>) -> bool {
-    let read = |s: Option<&str>| -> Result<EditStack> {
-        s.map(EditStack::from_json)
-            .transpose()
-            .map(Option::unwrap_or_default)
-    };
-    match (read(a), read(b)) {
+    match (stored_edit(a), stored_edit(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     }
@@ -858,6 +889,7 @@ mod live {
             let desktop = Desktop::start(DesktopConfig {
                 secret_key,
                 relay,
+                port,
                 name: super::computer_name(),
                 peers,
                 approver: Arc::new(AskInWindow {
@@ -914,7 +946,6 @@ mod live {
         pub async fn cancel_pairing(&self) {
             if let Some(running) = self.desktop.lock().await.as_ref() {
                 running.desktop.cancel_offer();
-                port,
             }
             // Dropping the senders answers "no" to anyone still waiting.
             lock_recover(&self.pending).clear();
@@ -1046,6 +1077,7 @@ mod live {
                         flag: r.flag,
                         edit_tag: r.edit_tag,
                         edit_on: protocol_edit_on(r.edit_on),
+                        image_tag: r.image_tag,
                     })
                     .collect();
                 let response = Response::Changes {
@@ -1077,7 +1109,6 @@ mod live {
                 }
                 // Not edited: the preview is the photo as it is.
                 Ok(Some((None, _))) => match db::photo_image_path(&conn, id, true) {
-                        image_tag: r.image_tag,
                     Ok(Some(path)) => match std::fs::read(&path) {
                         Ok(jpeg) => (Response::Image, jpeg),
                         Err(_) => refuse(Refusal::NotFound),
@@ -1571,6 +1602,67 @@ mod tests {
         assert_eq!(db::get_develop_settings(&conn, 1).unwrap(), None);
     }
 
+    /// The phone never heard its edit was kept and sends it again: it is
+    /// already there, on the photo or on the copy it made, and no copy more.
+    #[test]
+    fn a_phone_edit_sent_twice_is_kept_once() {
+        let mut conn = catalogue();
+        photo(&conn, 1, "a.jpg");
+        let copies = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM photos WHERE variant > 0", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        let send = |conn: &mut Connection, edits: &str| {
+            let edit = phone_edit(conn, 1, Some(edits), None).unwrap().unwrap();
+            keep_phone_edit(conn, 1, &edit).unwrap()
+        };
+        assert_eq!(send(&mut conn, r#"{"warmth":0.3}"#), None);
+        assert_eq!(send(&mut conn, r#"{"warmth":0.3}"#), None);
+        assert_eq!(copies(&conn), 0);
+
+        // The same when the computer's own edit sent the phone's to a copy.
+        set_edits(&conn, 1, Some(r#"{"contrast":0.4}"#));
+        let first = send(&mut conn, r#"{"tint":0.2}"#);
+        assert!(first.is_some());
+        assert_eq!(send(&mut conn, r#"{"tint":0.2}"#), first);
+        assert_eq!(copies(&conn), 1);
+        // Another edit is another copy.
+        assert_ne!(send(&mut conn, r#"{"tint":0.5}"#), first);
+        assert_eq!(copies(&conn), 2);
+    }
+
+    /// A file replaced on disk, and a deleted photo's id used again, each
+    /// reach the phone as different images; a rating doesn't.
+    #[test]
+    fn the_feed_says_when_a_photos_images_are_others() {
+        let conn = catalogue();
+        photo(&conn, 1, "a.jpg");
+        let images = |hash: &str| {
+            conn.execute(
+                "UPDATE photos SET thumb_path = ?1, preview_path = ?2 WHERE id = 1",
+                [format!("C:\\t\\{hash}.jpg"), format!("C:\\t\\{hash}-p.jpg")],
+            )
+            .unwrap();
+        };
+        let tag = || {
+            let page = db::changes_since(&conn, -1, 100).unwrap();
+            page.rows[0].image_tag.clone()
+        };
+        assert_eq!(tag(), None, "no images yet");
+        images("aaaa");
+        let first = tag();
+        assert!(first.is_some());
+        db::set_flag(&conn, 1, 1).unwrap();
+        assert_eq!(tag(), first);
+        images("bbbb");
+        assert_ne!(tag(), first);
+        // The data folder moving is not a new image.
+        let moved = image_tag(Some("D:/n/bbbb.jpg"), Some("D:/n/bbbb-p.jpg"));
+        assert_eq!(tag(), moved);
+    }
+
     /// A setting the phone's app doesn't know survives its edit.
     #[test]
     fn a_phone_keeps_what_it_does_not_know() {
@@ -1602,36 +1694,6 @@ mod tests {
 
     #[test]
     fn missing_photos_and_copies_are_removals() {
-    /// A file replaced on disk, and a deleted photo's id used again, each
-    /// reach the phone as different images; a rating doesn't.
-    #[test]
-    fn the_feed_says_when_a_photos_images_are_others() {
-        let conn = catalogue();
-        photo(&conn, 1, "a.jpg");
-        let images = |hash: &str| {
-            conn.execute(
-                "UPDATE photos SET thumb_path = ?1, preview_path = ?2 WHERE id = 1",
-                [format!("C:\\t\\{hash}.jpg"), format!("C:\\t\\{hash}-p.jpg")],
-            )
-            .unwrap();
-        };
-        let tag = || {
-            let page = db::changes_since(&conn, -1, 100).unwrap();
-            page.rows[0].image_tag.clone()
-        };
-        assert_eq!(tag(), None, "no images yet");
-        images("aaaa");
-        let first = tag();
-        assert!(first.is_some());
-        db::set_flag(&conn, 1, 1).unwrap();
-        assert_eq!(tag(), first);
-        images("bbbb");
-        assert_ne!(tag(), first);
-        // The data folder moving is not a new image.
-        let moved = image_tag(Some("D:/n/bbbb.jpg"), Some("D:/n/bbbb-p.jpg"));
-        assert_eq!(tag(), moved);
-    }
-
         let conn = catalogue();
         photo(&conn, 1, "a.ARW");
         photo(&conn, 2, "b.ARW");
