@@ -49,9 +49,15 @@ export default function PeopleSection() {
   const [working, setWorking] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // A change to one photo can finish after the next is chosen: its people
+  // must not show there, where × would act on the photo now in focus.
+  const focusNow = useRef(focus);
+  focusNow.current = focus;
   const refresh = useCallback(async () => {
     setPeople(await api.listPeople().catch(() => []));
-    setInPhoto(focus === null ? [] : await api.photoPeople(focus).catch(() => []));
+    if (focusNow.current !== focus) return;
+    const found = focus === null ? [] : await api.photoPeople(focus).catch(() => []);
+    if (focusNow.current === focus) setInPhoto(found);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `edits` is the refresh signal
   }, [focus, edits]);
   useEffect(() => void refresh(), [refresh]);
