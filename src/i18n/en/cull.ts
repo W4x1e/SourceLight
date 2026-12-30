@@ -85,6 +85,8 @@ export default {
   "cull.suggestBar.checkRejects": "Check the rejects",
   "cull.suggestBar.checkRejectsTip": "Review the suggested rejects before accepting them",
   "cull.loupe.empty": "Nothing left here. Choose another filter below.",
+  // Cull has no photos at all: the view in Browse is empty.
+  "cull.loupe.nothingInScope": "No photos to cull. Choose some in Browse.",
   // Verdict states shown on the photo (nouns), not buttons.
   "cull.loupe.flagPick": "Pick",
   "cull.loupe.flagReject": "Reject",

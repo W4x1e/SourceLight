@@ -73,6 +73,7 @@ export default {
   "cull.suggestBar.checkRejects": "Vérifier les rejets",
   "cull.suggestBar.checkRejectsTip": "Vérifier les rejets suggérés avant de les accepter",
   "cull.loupe.empty": "Plus rien ici. Choisissez un autre filtre ci-dessous.",
+  "cull.loupe.nothingInScope": "Aucune photo à trier. Choisissez-en dans Parcourir.",
   "cull.loupe.flagPick": "Retenue",
   "cull.loupe.flagReject": "Rejetée",
   "cull.loupe.sharperThan": "Plus nette que {percentile} % de ce groupe",

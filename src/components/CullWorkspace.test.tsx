@@ -62,3 +62,28 @@ describe("Cull's suggestions", () => {
     expect(vi.mocked(toast).mock.calls).toEqual([["the catalogue is busy", "error"]]);
   });
 });
+
+/** What Cull says when there is no frame to show. */
+describe("Cull with nothing to show", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("points to Browse when no photos are in scope, and to the filters when they hide them all", async () => {
+    useStore.setState({ photos: [], searchResults: null, cullSuggest: false, cullSession: null });
+    await act(async () => void render(<CullWorkspace />));
+    expect(screen.getByText("No photos to cull. Choose some in Browse.")).toBeTruthy();
+
+    await act(async () => useStore.setState({ photos: [photo(1)] }));
+    fireEvent.click(screen.getByRole("button", { name: "Rejects" }));
+    expect(screen.getByText("Nothing left here. Choose another filter below.")).toBeTruthy();
+  });
+});

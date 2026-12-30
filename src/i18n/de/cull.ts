@@ -73,6 +73,7 @@ export default {
   "cull.suggestBar.checkRejects": "Ablehnungen prüfen",
   "cull.suggestBar.checkRejectsTip": "Die vorgeschlagenen Ablehnungen prüfen, bevor Sie zustimmen",
   "cull.loupe.empty": "Hier ist nichts mehr übrig. Wählen Sie unten einen anderen Filter.",
+  "cull.loupe.nothingInScope": "Keine Fotos zum Sichten. Wählen Sie welche unter Durchsuchen aus.",
   "cull.loupe.flagPick": "Gewählt",
   "cull.loupe.flagReject": "Abgelehnt",
   "cull.loupe.sharperThan": "Schärfer als {percentile} % dieser Serie",

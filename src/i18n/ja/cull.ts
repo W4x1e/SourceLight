@@ -73,6 +73,7 @@ export default {
   "cull.suggestBar.checkRejects": "除外を確認",
   "cull.suggestBar.checkRejectsTip": "承認する前に、除外の提案を確認します",
   "cull.loupe.empty": "ここには何も残っていません。下で別のフィルターを選んでください。",
+  "cull.loupe.nothingInScope": "選別する写真がありません。ブラウズで選んでください。",
   "cull.loupe.flagPick": "採用",
   "cull.loupe.flagReject": "除外",
   "cull.loupe.sharperThan": "このセットの{percentile}%より鮮明",
