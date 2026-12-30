@@ -205,6 +205,20 @@ export function sharpnessScores(photos: Photo[]): number[] {
     .sort((a, b) => a - b);
 }
 
+/** How many of an ascending list are below `s`. By halving: Survey asks for
+ *  every tile on screen at every step, and counting through 20,000 scores each
+ *  time was most of what a press of → waited for. */
+function countBelow(sorted: number[], s: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]! < s) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /**
  * A frame's focus as a relative band (0 softest … 4 sharpest) plus the
  * percentage of the set it out-sharpens — because the raw variance-of-Laplacian
@@ -219,7 +233,7 @@ export function focusBand(
 ): { level: number; label: string; percentile: number; soft: boolean } | null {
   if (photo.sharpness == null || sorted.length === 0) return null;
   const s = photo.sharpness;
-  const below = sorted.filter((v) => v < s).length;
+  const below = countBelow(sorted, s);
   const percentile = Math.round((100 * below) / sorted.length);
   const level = Math.min(4, Math.floor((5 * below) / sorted.length));
   // "Soft" only when the suggestions would say so too: ranked by

@@ -293,6 +293,27 @@ describe("focusBand", () => {
     });
   });
 
+  it("counts only the frames below it, among equals and past either end", () => {
+    const ties = sharpnessScores([0.2, 0.2, 0.2, 0.4, 0.4].map((s, i) => photo(i + 1, s)));
+    const at = (s: number) => focusBand(photo(9, s), ties)!.percentile;
+    expect([0.1, 0.2, 0.3, 0.4, 0.5].map(at)).toEqual([0, 0, 60, 60, 100]);
+  });
+
+  it("does not read through a big set for one frame", () => {
+    let reads = 0;
+    const big = new Proxy(
+      Array.from({ length: 20_000 }, (_, i) => i / 20_000),
+      {
+        get: (target, key, self) => {
+          if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+          return Reflect.get(target, key, self) as unknown;
+        },
+      },
+    );
+    expect(focusBand(photo(9, 0.25), big)?.percentile).toBe(25);
+    expect(reads).toBeLessThan(100);
+  });
+
   it("returns null with no score or no set to compare against", () => {
     expect(focusBand(photo(9), sorted)).toBeNull();
     expect(focusBand(photo(9, 0.5), [])).toBeNull();
