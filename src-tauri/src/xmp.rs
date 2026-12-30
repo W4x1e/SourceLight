@@ -71,7 +71,9 @@
 //!
 //! **A title, the rights, and a caption the user wrote are theirs**, so
 //! like a rating the catalogue's replaces the sidecar's, and one this app wrote
-//! is taken back out only while it still says what was written.
+//! is taken back out only while it still says what was written. XMP can hold
+//! each in several languages, and the catalogue has one: only the default is
+//! replaced, and the others are written back as they were.
 //!
 //! **A caption or face regions someone else wrote win outright.** Ours is a
 //! vision model's description; theirs is a person's words. So ours is written
@@ -776,7 +778,12 @@ struct Scan {
     dates: Vec<Option<chrono::NaiveDateTime>>,
     /// The location properties the packet has, as it spells their values.
     location: std::collections::BTreeMap<&'static str, String>,
+    /// The caption, title, rights and terms in languages besides the default
+    /// one, (language, text), by their record's name.
+    translations: Translations,
 }
+
+type Translations = std::collections::BTreeMap<&'static str, Vec<(String, String)>>;
 
 /// A list property: which one an `rdf:li` belongs to.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1051,6 +1058,21 @@ impl Scanner {
                 .or(d.first())
                 .map(|(_, text)| text.clone())
         };
+        for (record, all) in [
+            (SYNCED_DESCRIPTION, &self.descriptions),
+            (SYNCED_TITLE, &self.titles),
+            (SYNCED_RIGHTS, &self.rights),
+            (SYNCED_USAGE, &self.usage),
+        ] {
+            let others: Vec<(String, String)> = all
+                .iter()
+                .filter(|(lang, _)| !lang.is_empty() && !lang.eq_ignore_ascii_case("x-default"))
+                .cloned()
+                .collect();
+            if !others.is_empty() {
+                self.out.translations.insert(record, others);
+            }
+        }
         self.out.meta.description = default(&self.descriptions);
         self.out.meta.text.title = default(&self.titles);
         self.out.meta.text.rights = default(&self.rights);
@@ -1304,6 +1326,8 @@ struct Plan<'a> {
     /// The location properties to replace, each with what goes in its place, or
     /// nothing. One not here is left as it is.
     location: Vec<(&'static str, Option<String>)>,
+    /// What goes back beside each text replaced: see [`Scan::translations`].
+    translations: Translations,
     /// The record of what this write leaves in the sidecar from us.
     synced: Synced,
 }
@@ -1344,6 +1368,30 @@ impl<'a> Plan<'a> {
                     found.synced.text.get(record).map(String::as_str),
                 ),
             );
+        }
+        // The default text is often there again under its own language: that one
+        // says the new text too.
+        let mut translations = found.translations.clone();
+        for (record, items) in &mut translations {
+            let (was, now) = if *record == SYNCED_DESCRIPTION {
+                (found.meta.description.as_ref(), Some(&description))
+            } else {
+                (
+                    found
+                        .meta
+                        .text
+                        .fields()
+                        .into_iter()
+                        .find(|(r, _)| r == record)
+                        .and_then(|(_, v)| v),
+                    text.get(record),
+                )
+            };
+            if let Some(Change::Replace(Some(now))) = now {
+                for (_, value) in items.iter_mut().filter(|(_, v)| Some(&*v) == was) {
+                    value.clone_from(now);
+                }
+            }
         }
         let ours = our_regions(&meta.regions);
         let regions = match &found.regions {
@@ -1436,6 +1484,7 @@ impl<'a> Plan<'a> {
             text,
             captured,
             location,
+            translations,
             synced,
         }
     }
@@ -1825,14 +1874,22 @@ fn fields_xml(plan: &Plan) -> String {
     if let Change::Replace(h) = &plan.hierarchy {
         bag(&mut out, "lr:hierarchicalSubject", h);
     }
-    let alt = |out: &mut String, element: &str, text: &str| {
-        out.push_str(&format!(
-            "\n   <{element}>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n    </rdf:Alt>\n   </{element}>",
-            escape(text)
-        ));
+    let alt = |out: &mut String, element: &str, record: &str, text: &str| {
+        out.push_str(&format!("\n   <{element}>\n    <rdf:Alt>"));
+        let others = plan.translations.get(record).into_iter().flatten();
+        for (lang, text) in std::iter::once(("x-default", text))
+            .chain(others.map(|(lang, text)| (lang.as_str(), text.as_str())))
+        {
+            out.push_str(&format!(
+                "\n     <rdf:li xml:lang=\"{}\">{}</rdf:li>",
+                escape(lang),
+                escape(text)
+            ));
+        }
+        out.push_str(&format!("\n    </rdf:Alt>\n   </{element}>"));
     };
     if let Some(t) = plan.text_value(SYNCED_TITLE) {
-        alt(&mut out, "dc:title", t);
+        alt(&mut out, "dc:title", SYNCED_TITLE, t);
     }
     if let Some(c) = plan.text_value(SYNCED_CREATOR) {
         let names: Vec<String> = c
@@ -1847,16 +1904,13 @@ fn fields_xml(plan: &Plan) -> String {
         out.push_str("\n    </rdf:Seq>\n   </dc:creator>");
     }
     if let Some(r) = plan.text_value(SYNCED_RIGHTS) {
-        alt(&mut out, "dc:rights", r);
+        alt(&mut out, "dc:rights", SYNCED_RIGHTS, r);
     }
     if let Some(u) = plan.text_value(SYNCED_USAGE) {
-        alt(&mut out, "xmpRights:UsageTerms", u);
+        alt(&mut out, "xmpRights:UsageTerms", SYNCED_USAGE, u);
     }
     if let Change::Replace(Some(d)) = &plan.description {
-        out.push_str(&format!(
-            "\n   <dc:description>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n    </rdf:Alt>\n   </dc:description>",
-            escape(d)
-        ));
+        alt(&mut out, "dc:description", SYNCED_DESCRIPTION, d);
     }
     if let Change::Replace(p) = &plan.people {
         bag(&mut out, "Iptc4xmpExt:PersonInImage", p);
@@ -3047,6 +3101,56 @@ pub(crate) mod tests {
     }
 
     // --- Corrected capture times ---------------------------------------
+
+    /// digiKam keeps titles, captions and rights in several languages. Read in
+    /// and written out again, only the default is ours; the rest stay.
+    #[test]
+    fn other_languages_survive_a_write() {
+        let alt = |element: &str, items: &[(&str, &str)]| {
+            let items: String = items
+                .iter()
+                .map(|(l, t)| format!(r#"<rdf:li xml:lang="{l}">{t}</rdf:li>"#))
+                .collect();
+            format!("<{element}><rdf:Alt>{items}</rdf:Alt></{element}>")
+        };
+        let digikam = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">{}{}</rdf:Description></rdf:RDF></x:xmpmeta>"#,
+            alt(
+                "dc:title",
+                &[("x-default", "The pier"), ("en-GB", "The pier"), ("de-DE", "Der Steg &amp; das Meer")]
+            ),
+            alt(
+                "dc:description",
+                &[("x-default", "At dusk"), ("fr-FR", "Au crépuscule")]
+            ),
+        );
+        // As it is after reading that sidecar in: the default text, the user's.
+        let mut meta = XmpMeta {
+            rating: Some(4),
+            description: Some("At dusk".into()),
+            description_is_own: true,
+            text: XmpText {
+                title: Some("The pier".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let merged = merge(&digikam, &meta).unwrap();
+        for kept in [
+            r#"<rdf:li xml:lang="de-DE">Der Steg &amp; das Meer</rdf:li>"#,
+            r#"<rdf:li xml:lang="en-GB">The pier</rdf:li>"#,
+            r#"<rdf:li xml:lang="fr-FR">Au crépuscule</rdf:li>"#,
+        ] {
+            assert!(merged.contains(kept), "{kept}: {merged}");
+        }
+
+        meta.text.title = Some("The old pier".into());
+        let renamed = merge(&merged, &meta).unwrap();
+        assert_eq!(parse(&renamed).unwrap().text.title.as_deref(), Some("The old pier"));
+        assert!(renamed.contains(r#"<rdf:li xml:lang="en-GB">The old pier</rdf:li>"#), "{renamed}");
+        assert!(renamed.contains("Der Steg"), "{renamed}");
+        assert!(same_content(&renamed, &merge(&renamed, &meta).unwrap()));
+    }
 
     fn at(s: &str) -> chrono::NaiveDateTime {
         chrono::NaiveDateTime::parse_from_str(s, DATE_FORMAT).unwrap()
