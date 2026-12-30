@@ -213,3 +213,17 @@ describe("click to select", () => {
     expect(sent("aiSelectPoints").at(-1)![1]).toHaveLength(1);
   });
 });
+
+it("adds a spot with the left button only", async () => {
+  const { container } = render(<Develop />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Retouch/ }));
+  const pad = container.querySelector(".cursor-crosshair")!;
+  fireEvent.pointerDown(pad, { button: 2, clientX: 10, clientY: 10 });
+  fireEvent.pointerDown(pad, { button: 1, clientX: 10, clientY: 10 });
+  await settle();
+  expect(sent("setDevelopStack")).toEqual([]);
+  fireEvent.pointerDown(pad, { button: 0, clientX: 10, clientY: 10 });
+  await settle();
+  expect(stack().spots).toHaveLength(1);
+});
