@@ -769,7 +769,12 @@ export default function PeopleWorkspace() {
   const rename = async (p: Person) => {
     const name = (names[p.id] ?? p.name ?? "").trim();
     if (name === (p.name ?? "")) return;
-    await api.setPersonName(p.id, name);
+    try {
+      await api.setPersonName(p.id, name);
+    } catch (e) {
+      toast(String(e), "error");
+      return;
+    }
     // A name someone else already has is usually the same person split in
     // two — but not always, so it is a question, never a merge by name.
     const namesake = (people ?? [])

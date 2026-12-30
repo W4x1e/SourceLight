@@ -28,6 +28,8 @@ export default {
   // --- Library records ---------------------------------------------------
   "core.msg.placeNeedsName": "Un lugar necesita un nombre",
   "core.msg.collectionNeedsName": "Una colección necesita un nombre",
+  "core.msg.collectionTaken": "Ya existe una colección llamada «{name}»",
+  "core.msg.groupTaken": "Ya existe un grupo llamado «{name}»",
   "core.msg.smartCollectionNeedsName": "Una colección inteligente necesita un nombre",
   "core.msg.presetNeedsName": "Un ajuste preestablecido necesita un nombre",
   "core.msg.personNeedsName": "Una persona necesita un nombre",

@@ -28,6 +28,9 @@ import { useEditedPath } from "../lib/useEditedPath";
 
 const GAP = 6;
 
+/** The photo in focus when the grid was last left, with its scroll position. */
+let leftOn: number | null = null;
+
 export default function PhotoGrid() {
   // Content-search results take over the grid while a search is active.
   const photos = useStore((s) => s.searchResults ?? s.photos);
@@ -122,6 +125,9 @@ export default function PhotoGrid() {
   // its photo up as it is now when it draws. Rebuilding 20,000 cells and every
   // date row on each verdict cost ~15 ms a key before anything drew.
   const layout = useStable(photos, sameFrames);
+  // The stacks follow what is shown (see `restack`).
+  const restack = useStore((s) => s.restack);
+  useEffect(() => void restack(), [restack, stacking, layout]);
   const current = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const cells: GridCell[] = useMemo(
     () =>
@@ -224,20 +230,20 @@ export default function PhotoGrid() {
   // Scroll position survives a mode switch. The grid unmounts whenever you visit
   // Cull/Places/People, and "Review N picks" hands you straight back here — so
   // without this you restarted at the top of the library every round trip.
-  // Restored once the container has a width (and therefore a scrollable height).
+  // (Restored below, once the rows have their heights.)
   const restoredScroll = useRef(false);
-  useEffect(() => {
-    const el = parentRef.current;
-    if (!el || restoredScroll.current || width === 0 || rowCount === 0) return;
-    restoredScroll.current = true;
-    el.scrollTop = useStore.getState().gridScrollTop;
-  }, [width, rowCount]);
-  useEffect(() => {
-    const el = parentRef.current;
-    return () => {
-      if (el) useStore.getState().setGridScrollTop(el.scrollTop);
-    };
-  }, []);
+  // Read before the grid leaves the page: a layout effect's clean-up, as a
+  // plain effect's runs after, when every element's `scrollTop` is 0.
+  useLayoutEffect(
+    () => () => {
+      const el = parentRef.current;
+      if (!el || !restoredScroll.current) return;
+      const s = useStore.getState();
+      s.setGridScrollTop(el.scrollTop);
+      leftOn = s.focusId;
+    },
+    [],
+  );
 
   // --- Keyboard navigation -------------------------------------------------
   //
@@ -298,6 +304,8 @@ export default function PhotoGrid() {
   const onGridKey = (e: React.KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    // A button in a tile, a stack's badge, is pressed by these two.
+    if ((e.key === "Enter" || e.key === " ") && el?.closest("button")) return;
     // The grid is behind the Lightbox or a dialog then: its arrows moved the
     // hidden selection while the Lightbox stayed put.
     // Nor behind Compare or Develop, where focus can come back to the grid
@@ -348,7 +356,7 @@ export default function PhotoGrid() {
   // virtualiser a frame to render the row before we reach for its node.
   useEffect(() => {
     const root = parentRef.current;
-    if (!root || focusIndex < 0) return;
+    if (!root || focusIndex < 0 || !restoredScroll.current) return;
     // Which row holds this cell is a lookup now, not `index / cols` — headings
     // shift every row below them, so the arithmetic would land short.
     const row = rowOfCell.get(focusIndex);
@@ -358,6 +366,21 @@ export default function PhotoGrid() {
     const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(raf);
   }, [focusIndex, rowOfCell, rowVirtualizer]);
+
+  // Back to where the grid was left — or to the photo in focus, if that has
+  // changed since. Not before the rows are measured at this width: laid out at
+  // none, they are a few pixels each, and a long way down doesn't exist yet.
+  const total = rowVirtualizer.getTotalSize();
+  const measured = width > 0 && rowCount > 0 && total + 1 >= photoRows.count * rowHeight;
+  useEffect(() => {
+    const el = parentRef.current;
+    if (!el || restoredScroll.current || !measured) return;
+    restoredScroll.current = true;
+    const s = useStore.getState();
+    const row = focusIndex < 0 || s.focusId === leftOn ? undefined : rowOfCell.get(focusIndex);
+    if (row !== undefined) rowVirtualizer.scrollToIndex(row, { align: "auto" });
+    else el.scrollTop = s.gridScrollTop;
+  }, [measured, focusIndex, rowOfCell, rowVirtualizer]);
 
   if (photos.length === 0 && scanning && isFilterEmpty(filter)) {
     // A scan into an empty library (a first folder): the photos trickle in as

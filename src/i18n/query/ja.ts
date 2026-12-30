@@ -1,4 +1,4 @@
-import { LAST_YEAR, THIS_YEAR, type QueryLexicon } from ".";
+import { LAST_YEAR, NOT_BEFORE, THIS_YEAR, type QueryLexicon } from ".";
 
 const MONTHS = [
   "january", "february", "march", "april", "may", "june",
@@ -18,10 +18,22 @@ export default {
   segment: true,
   phrases: [
     [/(去年|昨年|今年)の?(春|夏|秋|冬|クリスマス)/, (m) => [SEASON[m[2]!]!, WHEN[m[1]!]!]],
+    [
+      /((?:19|20)\d\d)年(1[0-2]|0?[1-9])月(3[01]|[12]\d|0?[1-9])日/,
+      (m) => [m[3]!, MONTHS[Number(m[2]) - 1]!, m[1]!],
+    ],
+    [/(1[0-2]|0?[1-9])月(3[01]|[12]\d|0?[1-9])日/, (m) => [m[2]!, MONTHS[Number(m[1]) - 1]!]],
     [/((?:19|20)\d\d)年(1[0-2]|0?[1-9])月/, (m) => [MONTHS[Number(m[2]) - 1]!, m[1]!]],
     [/((?:19|20)\d\d)年の?(春|夏|秋|冬|クリスマス)/, (m) => [SEASON[m[2]!]!, m[1]!]],
     [/((?:19|20)\d\d)年/, (m) => [m[1]!]],
     [/(1[0-2]|0?[1-9])月/, (m) => [MONTHS[Number(m[1]) - 1]!]],
+    // After what they are about: since, after, before, until; and "except".
+    [/以降|以後|以来/, () => ["@since"]],
+    [/より後/, () => ["@after"]],
+    [/より前/, () => ["@before"]],
+    [/以前|まで/, () => ["@until"]],
+    [/以外|を除く|を除いて/, () => [NOT_BEFORE]],
+    [/[〜～]/, () => ["to"]],
   ],
   words: {
     今日: "today",
@@ -42,7 +54,10 @@ export default {
     と: "and",
     で: "in",
     に: "in",
-    から: "from",
+    から: "@from",
+    なし: NOT_BEFORE,
+    抜き: NOT_BEFORE,
+    いない: NOT_BEFORE,
     写真: "photos",
     画像: "photos",
     全て: "all",

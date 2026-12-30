@@ -1,19 +1,23 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatNumber, t } from "../i18n";
 import { useStore } from "../store";
 import { confirm, prompt } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
 
-/** What a drag carries between rows of the rail. */
-const DRAG_TYPE = "application/x-sourcelight-collection";
+/** How far the pointer must travel before a press becomes a drag, px. */
+const DRAG_SLOP = 5;
 
 /**
  * Collections, or saved views, in their groups: each group a folder
  * that opens and closes, with what is in it indented beneath, then everything
  * at the top level. Drag a row onto a folder to file it there; drag it onto
  * the top level to take it out. Groups are shared by both lists.
+ *
+ * Dragged with pointer events, as the keyword tree is: on Windows the webview
+ * hands HTML drags to the window's file-drop handler, so a drop never came.
  */
-export default function GroupedList<T extends { id: number; groupId?: number | null }>({
+export default function GroupedList<T extends { id: number; name: string; groupId?: number | null }>({
   items,
   smart,
   renderItem,
@@ -28,36 +32,59 @@ export default function GroupedList<T extends { id: number; groupId?: number | n
   const renameGroup = useStore((s) => s.renameCollectionGroup);
   const deleteGroup = useStore((s) => s.deleteCollectionGroup);
   const [closed, setClosed] = useState<Set<number>>(new Set());
-  const [over, setOver] = useState<number | "top" | null>(null);
+  const press = useRef<{ item: T; x: number; y: number; moved: boolean } | null>(null);
+  const [drag, setDrag] = useState<{ name: string; x: number; y: number; over: string | null } | null>(null);
+  // The click that ends a drag must not also choose the row.
+  const swallowClick = useRef(false);
+  // Its own rows only: collections and saved views are two lists.
+  const list = smart ? "smart:" : "collection:";
+  const drop = (group: number | "top") => `${list}${group}`;
 
-  const dragged = (e: React.DragEvent): number | null => {
-    const raw = e.dataTransfer.getData(DRAG_TYPE);
-    const [kind, id] = raw.split(":");
-    return kind === (smart ? "smart" : "collection") && id ? Number(id) : null;
-  };
-  const target = (key: number | "top", group: number | null) => ({
-    onDragOver: (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setOver(key);
-    },
-    onDragLeave: () => setOver((o) => (o === key ? null : o)),
-    onDrop: (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setOver(null);
-      const id = dragged(e);
-      if (id !== null) void setGroup(id, smart, group);
-    },
+  useEffect(() => {
+    const target = (x: number, y: number): string | null => {
+      const at = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-group-drop]")?.dataset.groupDrop;
+      return at?.startsWith(list) ? at : null;
+    };
+    const onMove = (e: PointerEvent) => {
+      const p = press.current;
+      if (!p) return;
+      if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_SLOP) return;
+      p.moved = true;
+      setDrag({ name: p.item.name, x: e.clientX, y: e.clientY, over: target(e.clientX, e.clientY) });
+    };
+    const onUp = (e: PointerEvent) => {
+      const p = press.current;
+      press.current = null;
+      if (!p?.moved) return;
+      swallowClick.current = true;
+      window.setTimeout(() => (swallowClick.current = false), 0);
+      setDrag(null);
+      const over = target(e.clientX, e.clientY);
+      if (over === null) return;
+      const group = over === drop("top") ? null : Number(over.slice(list.length));
+      if (group !== (p.item.groupId ?? null)) void setGroup(p.item.id, smart, group);
+    };
+    const onCancel = () => {
+      press.current = null;
+      setDrag(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
   });
   const row = (item: T) => (
     <div
       key={item.id}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData(DRAG_TYPE, `${smart ? "smart" : "collection"}:${item.id}`);
-        e.dataTransfer.effectAllowed = "move";
+      onPointerDown={(e) => {
+        if (e.button === 0) press.current = { item, x: e.clientX, y: e.clientY, moved: false };
+      }}
+      onClickCapture={(e) => {
+        if (swallowClick.current) e.stopPropagation();
       }}
     >
       {renderItem(item)}
@@ -66,13 +93,13 @@ export default function GroupedList<T extends { id: number; groupId?: number | n
 
   const loose = items.filter((i) => i.groupId == null || !groups.some((g) => g.id === i.groupId));
   return (
-    <div {...target("top", null)} className={over === "top" ? "rounded-sm bg-hover/60" : undefined}>
+    <div data-group-drop={drop("top")} className={drag?.over === drop("top") ? "rounded-sm bg-hover/60" : undefined}>
       {groups.map((g) => {
         const inside = items.filter((i) => i.groupId === g.id);
         const open = !closed.has(g.id);
         return (
-          <div key={g.id} {...target(g.id, g.id)}>
-            <div className={`group/grp relative flex items-center rounded-sm ${over === g.id ? "bg-hover" : ""}`}>
+          <div key={g.id} data-group-drop={drop(g.id)}>
+            <div className={`group/grp relative flex items-center rounded-sm ${drag?.over === drop(g.id) ? "bg-hover" : ""}`}>
               <button
                 onClick={() =>
                   setClosed((c) => {
@@ -130,6 +157,18 @@ export default function GroupedList<T extends { id: number; groupId?: number | n
         );
       })}
       {loose.map(row)}
+      {drag &&
+        createPortal(
+          // What is being carried, beside the pointer, out of the rail's
+          // transforms (see `KeywordTree`).
+          <div
+            className="pointer-events-none fixed z-[70] rounded-sm bg-raised px-2 py-0.5 text-caption text-ink shadow-lg"
+            style={{ left: drag.x + 12, top: drag.y + 8 }}
+          >
+            {drag.name}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

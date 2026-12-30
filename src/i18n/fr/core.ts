@@ -29,6 +29,8 @@ export default {
   // --- Library records ---------------------------------------------------
   "core.msg.placeNeedsName": "Un lieu doit avoir un nom",
   "core.msg.collectionNeedsName": "Une collection doit avoir un nom",
+  "core.msg.collectionTaken": "Une collection nommée « {name} » existe déjà",
+  "core.msg.groupTaken": "Un groupe nommé « {name} » existe déjà",
   "core.msg.smartCollectionNeedsName": "Une collection dynamique doit avoir un nom",
   "core.msg.presetNeedsName": "Un préréglage doit avoir un nom",
   "core.msg.personNeedsName": "Une personne doit avoir un nom",

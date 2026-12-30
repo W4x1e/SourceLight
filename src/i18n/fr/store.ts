@@ -96,6 +96,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "Remplacer la vue enregistrée « {name} » ?",
+  "store.view.replaceMessage": "Une vue enregistrée porte déjà ce nom. Ses filtres sont remplacés par les filtres actuels.",
+  "store.view.replaceConfirm": "Remplacer",
   "store.highlights.nothing": "Rien à choisir. Toutes les photos ici sont rejetées, floues ou ont les yeux fermés.",
   "store.highlights.notIndexed": "Aucune de ces photos n’est encore indexée pour la recherche. Indexez-les d’abord (Activité).",
   "store.highlights.collectionName": "Temps forts · {label}",
@@ -137,6 +140,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Similaires à {label}",
+  "store.colours.label": "Couleurs proches de {label}",
   "store.similar.none": "Aucune photo n’est visuellement assez proche de celle-ci.",
 
   // Duplicates, bursts and compare

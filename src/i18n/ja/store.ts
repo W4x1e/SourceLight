@@ -85,6 +85,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "保存したビュー「{name}」を置き換えますか？",
+  "store.view.replaceMessage": "同じ名前の保存済みビューがあります。そのフィルターは現在のフィルターに置き換えられます。",
+  "store.view.replaceConfirm": "置き換え",
   "store.highlights.nothing": "選べる写真がありません。ここにある写真はすべて除外、ピンボケ、または目つぶりです。",
   "store.highlights.notIndexed": "これらの写真はまだ検索用のインデックスが作成されていません。先にインデックスを作成してください（アクティビティ）。",
   "store.highlights.collectionName": "ベスト選出 · {label}",
@@ -118,6 +121,7 @@ export default {
 
   // Find similar
   "store.similar.label": "{label}に類似",
+  "store.colours.label": "{label}に近い色",
   "store.similar.none": "その写真に十分似ている写真はありません。",
 
   // Duplicates, bursts and compare

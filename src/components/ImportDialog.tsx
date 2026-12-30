@@ -167,13 +167,19 @@ export default function ImportDialog() {
 
   useEffect(() => {
     if (!show || !source) return;
+    // Another card chosen while this one is read: its counts must not show
+    // under the other's name, where "nothing new" could get it formatted.
+    let live = true;
     setPreview(null);
     setPreviewing(true);
     void api
       .importPreview(source)
-      .then(setPreview)
-      .catch((e) => toast(String(e), "error"))
-      .finally(() => setPreviewing(false));
+      .then((found) => live && setPreview(found))
+      .catch((e) => live && toast(String(e), "error"))
+      .finally(() => live && setPreviewing(false));
+    return () => {
+      live = false;
+    };
   }, [source, reread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const newFiles = preview ? preview.files - preview.already : 0;

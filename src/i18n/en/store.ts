@@ -100,6 +100,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "Replace the saved view “{name}”?",
+  "store.view.replaceMessage": "There's already a saved view with this name. Its filters are replaced with the ones set now.",
+  "store.view.replaceConfirm": "Replace",
   "store.highlights.nothing": "Nothing to choose from. Every photo here is rejected, soft or has closed eyes.",
   "store.highlights.notIndexed": "None of these photos is indexed for search yet. Index them first (Activity).",
   // The name of the collection made from the best photos of a search or a shoot.
@@ -143,6 +146,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Similar to {label}",
+  "store.colours.label": "Colours like {label}",
   "store.similar.none": "No photos are visually similar enough to that one.",
 
   // Duplicates, bursts and compare

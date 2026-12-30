@@ -96,6 +96,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "¿Reemplazar la vista guardada «{name}»?",
+  "store.view.replaceMessage": "Ya existe una vista guardada con este nombre. Sus filtros se reemplazan por los actuales.",
+  "store.view.replaceConfirm": "Reemplazar",
   "store.highlights.nothing": "No hay nada donde elegir. Todas las fotos de aquí están rechazadas, desenfocadas o tienen los ojos cerrados.",
   "store.highlights.notIndexed": "Ninguna de estas fotos está indexada aún para la búsqueda. Indéxalas primero (Actividad).",
   "store.highlights.collectionName": "Destacadas · {label}",
@@ -137,6 +140,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Similares a {label}",
+  "store.colours.label": "Colores como {label}",
   "store.similar.none": "Ninguna foto es visualmente lo bastante parecida a esa.",
 
   // Duplicates, bursts and compare

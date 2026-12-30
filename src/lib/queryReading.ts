@@ -1,6 +1,6 @@
 import type { PhotoFilter } from "../types";
 import { formatDate, getLocale, t, type Key } from "../i18n";
-import { fold, LAST_YEAR, THIS_YEAR, type QueryLexicon } from "../i18n/query";
+import { fold, LAST_YEAR, NOT_BEFORE, OPEN_BEFORE, THIS_YEAR, type QueryLexicon } from "../i18n/query";
 import de from "../i18n/query/de";
 import es from "../i18n/query/es";
 import fr from "../i18n/query/fr";
@@ -29,7 +29,10 @@ import { conditionName } from "./content";
  * - **places** by name, by the part before a comma ("Edinburgh" for
  *   "Edinburgh, United Kingdom"), and by country;
  * - **dates**: years, `2024-06`, months, seasons, Christmas, "last summer",
- *   "this week", "yesterday";
+ *   "this week", "yesterday", a day ("12 June 2024"); one side of one ("since
+ *   2020", "before June 2024"), and from one to another ("June to August 2024",
+ *   "between 2020 and 2023"). The filter holds one range, so of dates that
+ *   nothing joins the first is read and the rest stay description;
  * - **cameras and lenses** the library has, by name or model ("Z 6", "50mm");
  * - **genres and conditions**, but only where they plainly are one: a part of
  *   the query on its own ("Anna, golden hour"), all that is left of it
@@ -41,6 +44,8 @@ import { conditionName } from "./content";
  *   before a keyword, genre or condition — or a dash on it, "-clouds" — leaves
  *   its photos out. Keywords are read only here: said plainly they are
  *   better left to content search, but "not clouds" can only mean the tag.
+ *   A person, place or date can't be left out by the filter, so "without Anna"
+ *   stays as typed rather than being read as Anna.
  *
  * Where one span reads two ways, the likelier is taken and the other offered
  * ("Paris" the place first, "Paris" the person as the alternative). A longer
@@ -64,7 +69,8 @@ export interface Vocabulary {
 export type Part =
   | { kind: "person"; text: string; id: number; label: string }
   | { kind: "place"; text: string; ids: number[]; label: string }
-  | { kind: "date"; text: string; from: string; to: string; label: string }
+  /** An end left open ("since 2020") is null. */
+  | { kind: "date"; text: string; from: string | null; to: string | null; label: string }
   | { kind: "genre"; text: string; value: string; label: string }
   | { kind: "condition"; text: string; value: string; label: string }
   | { kind: "camera"; text: string; values: string[]; label: string }
@@ -303,6 +309,60 @@ interface Range {
   label: string;
 }
 
+/** A date as read, with what is known of it when it is not a whole one. */
+interface Found {
+  len: number;
+  range: Range;
+  /** A month without a year: the weakest reading. */
+  weak: boolean;
+  /** For a month or a day without its year: the same in the year given. */
+  inYear?: (y: number) => Range;
+  /** For a year alone. */
+  year?: number;
+}
+
+type Side = "since" | "after" | "before" | "until";
+/** Words that leave one end of the date after them open. */
+const SIDES: Record<string, Side> = { since: "since", after: "after", before: "before", until: "until", till: "until" };
+const SIDE_LABEL: Record<Side, Key> = {
+  since: "filters.reading.since",
+  after: "filters.reading.after",
+  before: "filters.reading.before",
+  until: "filters.reading.until",
+};
+
+/** A date some days on from another, both `YYYY-MM-DD`. */
+function daysOn(date: string, n: number): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return ymd(y, m - 1, d + n);
+}
+
+/** Everything on one side of a date: "before 2020" ends the day before it. */
+function sideOf(side: Side, r: Range): { from: string | null; to: string | null; label: string } {
+  const label = t(SIDE_LABEL[side], { date: r.label });
+  switch (side) {
+    case "since":
+      return { from: r.from, to: null, label };
+    case "after":
+      return { from: daysOn(r.to, 1), to: null, label };
+    case "before":
+      return { from: null, to: daysOn(r.from, -1), label };
+    case "until":
+      return { from: null, to: r.to, label };
+  }
+}
+
+/** A day of the month: "12", "12th", French "1er". */
+function dayIn(word: string): number | null {
+  const d = Number(/^(\d{1,2})(?:st|nd|rd|th|er)?$/.exec(word)?.[1]);
+  return d >= 1 && d <= 31 ? d : null;
+}
+
+function dayRange(y: number, m: number, d: number): Range {
+  const day = ymd(y, m, d);
+  return { from: day, to: day, label: day };
+}
+
 function monthIn(word: string, needsYear: boolean): number | null {
   const full = MONTHS.indexOf(word);
   // "May" alone is as often a verb.
@@ -330,17 +390,14 @@ function christmasRange(y: number): Range {
   return { from: `${y}-12-24`, to: `${y}-12-26`, label: t("filters.reading.christmas", { year: String(y) }) };
 }
 
-/**
- * The date phrases that start at `i`, each with how many words it takes and
- * whether it is only a month without a year (the weakest reading).
- */
-function datesAt(toks: Token[], i: number, now: Date): { len: number; range: Range; weak: boolean }[] {
+/** The date phrases that start at `i`, each with how many words it takes. */
+function datesAt(toks: Token[], i: number, now: Date): Found[] {
   const w0 = toks[i]?.norm ?? "";
   const w1 = toks[i + 1]?.norm ?? "";
   const y = now.getFullYear();
   const m = now.getMonth();
   const today = ymd(y, m, now.getDate());
-  const out: { len: number; range: Range; weak: boolean }[] = [];
+  const out: Found[] = [];
 
   // The most recent occurrence that is over, and the one this year.
   const lastOf = (make: (year: number) => Range) =>
@@ -386,8 +443,30 @@ function datesAt(toks: Token[], i: number, now: Date): { len: number; range: Ran
     if (w0 === "christmas" || w0 === "xmas") out.push({ len: 2, range: christmasRange(year1), weak: false });
   }
 
+  // Spanish "agosto de 2024".
+  const ofYear = w1 === "of" ? yearIn(toks[i + 2]?.norm ?? "", now) : null;
+  if (ofYear !== null && monthIn(w0, true) !== null)
+    out.push({ len: 3, range: monthRange(ofYear, monthIn(w0, true) ?? 0), weak: false });
+
+  // A day: "June 12 2024", "12th of June", Spanish "12 de junio de 2024".
+  const past = (j: number) => (toks[j]?.norm === "of" ? j + 1 : j);
+  const second = past(i + 1);
+  const w2 = toks[second]?.norm ?? "";
+  const [d0, m0] = dayIn(w0) !== null ? [dayIn(w0), monthIn(w2, true)] : [dayIn(w2), monthIn(w0, true)];
+  if (d0 !== null && m0 !== null) {
+    const third = past(second + 1);
+    const yy = yearIn(toks[third]?.norm ?? "", now);
+    const inYear = (year: number) => dayRange(year, m0, d0);
+    // Not one the month doesn't have: 29 February is there some years only.
+    const real = (year: number) => new Date(Date.UTC(year, m0, d0)).getUTCMonth() === m0;
+    const latest = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => y - n).find((year) => real(year) && ymd(year, m0, d0) <= today);
+    if (yy !== null && real(yy)) out.push({ len: third + 1 - i, range: inYear(yy), weak: false });
+    else if (yy === null && latest !== undefined) out.push({ len: second + 1 - i, range: inYear(latest), weak: false, inYear });
+  }
+
   const year0 = yearIn(w0, now);
-  if (year0 !== null) out.push({ len: 1, range: { from: `${year0}-01-01`, to: `${year0}-12-31`, label: String(year0) }, weak: false });
+  if (year0 !== null)
+    out.push({ len: 1, range: { from: `${year0}-01-01`, to: `${year0}-12-31`, label: String(year0) }, weak: false, year: year0 });
   const span = /^((?:19|20)\d\d)[-–]((?:19|20)\d\d)$/.exec(w0);
   if (span && Number(span[1]) <= Number(span[2])) {
     out.push({ len: 1, range: { from: `${span[1]}-01-01`, to: `${span[2]}-12-31`, label: `${span[1]}–${span[2]}` }, weak: false });
@@ -410,7 +489,8 @@ function datesAt(toks: Token[], i: number, now: Date): { len: number; range: Ran
   }
   // A month alone is the latest one that has begun.
   const bare = monthIn(w0, false);
-  if (bare !== null) out.push({ len: 1, range: monthRange(bare <= m ? y : y - 1, bare), weak: true });
+  if (bare !== null)
+    out.push({ len: 1, range: monthRange(bare <= m ? y : y - 1, bare), weak: true, inYear: (year) => monthRange(year, bare) });
   return out;
 }
 
@@ -555,17 +635,109 @@ interface Candidate {
   rank: number;
   structural: boolean;
   plural: boolean;
+  inYear?: Found["inYear"];
+  year?: number;
+  /** "Since 2020": which side, and the 2020 it is said of. */
+  side?: Side;
+  of?: Range;
+}
+
+type Dated = Candidate & { part: Extract<Part, { kind: "date" }> };
+
+/** Words that make one range of the dates either side of them. "At" is what
+ *  French "de 2020 à 2023" and Spanish "de 2020 a 2023" have there. */
+const JOINS = new Set(["to", "through", "thru", "and", "&", "or", "at", "-", "–", "—", "~"]);
+
+/**
+ * The dates read, made into the one range the filter holds. Dates joined by a
+ * word run from the first to the last; a month or a day takes the year of the
+ * date it goes with; of two that overlap, what they share. Of dates nothing
+ * joins, the first is kept: one range over both would be mostly neither.
+ */
+function oneRange(dates: Dated[], toks: Token[]): Dated[] {
+  const [first, ...rest] = [...dates].sort((a, b) => a.start - b.start);
+  if (!first) return [];
+  const others: Dated[] = [];
+  let at = first;
+  for (const next of rest) {
+    const between = toks.slice(at.end, next.start).map((x) => x.norm);
+    const small = between.every((w) => JOINS.has(w) || GLUE.has(w) || ARTICLES.has(w));
+    // "2020 until 2023", "since 2020 until 2023", Japanese 2020年から2023年.
+    const until = at.side === undefined ? next.side === "until" : at.side === "since" && next.side !== "after" && next.side !== "before";
+    const joined = small && (until || (between.some((w) => JOINS.has(w)) && !at.side && !next.side && at.part.from !== null && at.part.to !== null));
+    let [a, b]: [Range | Dated["part"], Range | Dated["part"]] = [at.part, next.part];
+    const span = { ...at, end: next.end, inYear: undefined, year: undefined, side: undefined, of: undefined };
+    if (joined) {
+      a = at.of ?? a;
+      b = next.of ?? b;
+      const yearOf = (r: { from: string | null }) => Number(r.from?.slice(0, 4));
+      if (at.inYear && !next.inYear) a = at.inYear(yearOf(b));
+      else if (next.inYear && !at.inYear) b = next.inYear(yearOf(a));
+      // "November to February 2024" begins the year before; "June 2023 to
+      // March" ends the year after.
+      if (a.from! > b.to! && at.inYear) a = at.inYear(yearOf(a) - 1);
+      else if (a.from! > b.to! && next.inYear) b = next.inYear(yearOf(b) + 1);
+      const [from, to] = [a.from! < b.from! ? a.from : b.from, a.to! > b.to! ? a.to : b.to];
+      // "Between" belongs to the pair.
+      const start = toks[at.start - 1]?.norm === "between" ? at.start - 1 : at.start;
+      at = { ...span, start, part: { ...at.part, from, to, label: `${a.label} – ${b.label}` } };
+      continue;
+    }
+    if (at.inYear && next.year !== undefined) a = b = at.inYear(next.year);
+    else if (next.inYear && at.year !== undefined) a = b = next.inYear(at.year);
+    const from = [a.from, b.from].filter((x) => x !== null).sort().at(-1) ?? null;
+    const to = [a.to, b.to].filter((x) => x !== null).sort()[0] ?? null;
+    if (from !== null && to !== null && from > to) continue;
+    const same = (r: { from: string | null; to: string | null }) => r.from === from && r.to === to;
+    const label = same(a) ? a.label : same(b) ? b.label : `${a.label} – ${b.label}`;
+    const part = { ...at.part, from, to, label };
+    // Apart, each keeps its own place in the query, so that what stands
+    // between them is still description.
+    if (small) at = { ...span, part };
+    else {
+      others.push(at);
+      at = { ...next, part, inYear: undefined, year: undefined, side: undefined, of: undefined };
+    }
+  }
+  return [at, ...others.map((o) => ({ ...o, part: at.part }))];
 }
 
 export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading {
   const t = tokenize(query);
   const text = (s: number, e: number) => join(t.slice(s, e).map((x) => x.raw));
   const all: Candidate[] = [];
+  /** Past the small words before a name: "without the", Spanish "antes de". */
+  const skip = (i: number) => {
+    while (t[i] && (GLUE.has(t[i]!.norm) || ARTICLES.has(t[i]!.norm)) && !SIDES[t[i]!.norm]) i++;
+    return i;
+  };
   const known = entries(vocab);
   for (let i = 0; i < t.length; i++) {
+    const dated = (start: number, end: number, when: { from: string | null; to: string | null; label: string }, d: Found, side?: Side) => {
+      const { from, to, label } = when;
+      all.push({
+        start,
+        end,
+        part: { kind: "date", text: text(start, end), from, to, label },
+        rank: d.weak && !side ? 9 : PRIORITY.date,
+        structural: false,
+        plural: false,
+        inYear: d.inYear,
+        year: d.year,
+        side,
+        of: side && d.range,
+      });
+    };
     for (const d of datesAt(t, i, now)) {
-      const part: Part = { kind: "date", text: text(i, i + d.len), ...d.range };
-      all.push({ start: i, end: i + d.len, part, rank: d.weak ? 9 : PRIORITY.date, structural: false, plural: false });
+      dated(i, i + d.len, d.range, d);
+      // Japanese says which side after the date: 2020年以降.
+      const after = OPEN_BEFORE[t[i + d.len]?.norm ?? ""];
+      if (after) dated(i, i + d.len + 1, sideOf(after, d.range), d, after);
+    }
+    const side = SIDES[t[i]?.norm ?? ""];
+    if (side) {
+      const from = skip(i + 1);
+      for (const d of datesAt(t, from, now)) dated(i, from + d.len, sideOf(side, d.range), d, side);
     }
     for (const e of known) {
       const n = e.words.length;
@@ -591,7 +763,7 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
     const negated = NEGATIONS.has(tok.norm);
     const dashed = !negated && tok.norm.length > 1 && tok.norm.startsWith("-");
     if (!negated && !dashed) continue;
-    const from = negated ? i + 1 : i;
+    const from = negated ? skip(i + 1) : i;
     const norm = (k: number) => (dashed && k === 0 ? tok.norm.slice(1) : t[from + k]?.norm);
     for (const e of leaveOut) {
       const n = e.words.length;
@@ -607,13 +779,42 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
     }
   }
 
+  // What was turned away but can't be left out: a name or a date the filter
+  // only knows how to ask for. Read, "without Anna" showed Anna's photos; so
+  // it stays as typed, with whatever "and" adds to it.
+  const away: Candidate[] = [];
+  const longest = (cs: Candidate[]) => cs.reduce<Candidate | null>((a, c) => (a && a.end - a.start >= c.end - c.start ? a : c), null);
+  const and = (i: number) => ["and", "&", "or", "nor"].includes(t[i]?.norm ?? "");
+  t.forEach((tok, i) => {
+    if (NEGATIONS.has(tok.norm) && !all.some((c) => c.part.kind === "exclude" && c.start === i)) {
+      for (let at = skip(i + 1); t[at]?.segment === tok.segment; ) {
+        const c = longest(all.filter((x) => x.start === at));
+        if (!c) break;
+        away.push(c);
+        if (!and(c.end)) break;
+        at = skip(c.end + 1);
+      }
+    } else if (tok.norm === NOT_BEFORE) {
+      // Japanese turns away what it has just named: Anna以外.
+      for (let at = i; at > 0; ) {
+        const end = GLUE.has(t[at - 1]!.norm) && !and(at - 1) ? at - 1 : at;
+        const c = longest(all.filter((x) => x.end === end));
+        if (!c) break;
+        away.push(c);
+        if (!and(c.start - 1)) break;
+        at = c.start - 1;
+      }
+    }
+  });
+  const wanted = all.filter((c) => !away.some((a) => c.start < a.end && a.start < c.end));
+
   // Longest first; then by kind; then as typed.
   const order = (a: Candidate, b: Candidate) =>
     b.end - b.start - (a.end - a.start) || a.rank - b.rank || a.start - b.start;
-  const taken: Candidate[] = [];
+  let taken: Candidate[] = [];
   const alternatives: Reading["alternatives"] = [];
   const overlaps = (c: Candidate) => taken.find((x) => c.start < x.end && x.start < c.end);
-  for (const c of all.filter((x) => !x.structural).sort(order)) {
+  for (const c of wanted.filter((x) => !x.structural).sort(order)) {
     const hit = overlaps(c);
     if (!hit) {
       taken.push(c);
@@ -627,11 +828,14 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
     }
   }
 
+  const isDate = (c: Candidate): c is Dated => c.part.kind === "date";
+  taken = [...taken.filter((c) => !isDate(c)), ...oneRange(taken.filter(isDate), t)];
+
   // Genres and conditions, where they plainly are one: said as one, or all
   // that is left of their part of the query once the rest is read.
   const claimed = (i: number) => taken.some((c) => i >= c.start && i < c.end);
   const structural: Candidate[] = [];
-  for (const c of all.filter((x) => x.structural).sort(order)) {
+  for (const c of wanted.filter((x) => x.structural).sort(order)) {
     if (overlaps(c) || structural.some((x) => c.start < x.end && x.start < c.end)) continue;
     structural.push(c);
   }
@@ -664,7 +868,8 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
   while (rest.length && FILLER(rest[rest.length - 1]?.norm ?? "")) rest = rest.slice(0, -1);
 
   return {
-    parts: taken.sort((a, b) => a.start - b.start).map((c) => c.part),
+    // One date, though it may be in two places in the query.
+    parts: [...new Set(taken.sort((a, b) => a.start - b.start).map((c) => c.part))],
     rest: join(rest.map((x) => x.raw)),
     alternatives,
   };
@@ -686,7 +891,7 @@ export interface Applied {
   excludeSubjects: string[];
   excludeConditions: string[];
   /** The dates it set, and what the filter had before. */
-  date: { from: string; to: string; label: string; before: { from: string | null; to: string | null } } | null;
+  date: { from: string | null; to: string | null; label: string; before: { from: string | null; to: string | null } } | null;
   /** Places recognised together — a country — to show as one chip. */
   groups: { label: string; placeIds: number[] }[];
 }
@@ -698,8 +903,9 @@ const union = <T,>(have: T[], add: T[]) => {
 
 /**
  * The filter with a reading's parts added, and a record of what was added.
- * Parts join what is already chosen rather than replacing it; several dates
- * become one range from the earliest to the latest.
+ * Parts join what is already chosen rather than replacing it, but for the date:
+ * the filter holds one range, and a reading has one, unless the other reading of
+ * a word was a date too — then the first.
  */
 export function applyReading(filter: PhotoFilter, r: Reading): { filter: PhotoFilter; applied: Applied } {
   const of = <K extends Part["kind"]>(kind: K) => r.parts.filter((p): p is Extract<Part, { kind: K }> => p.kind === kind);
@@ -716,16 +922,15 @@ export function applyReading(filter: PhotoFilter, r: Reading): { filter: PhotoFi
   const excludeGenres = union(filter.excludeGenres ?? [], out("genre"));
   const excludeSubjects = union(filter.excludeSubjects ?? [], out("subject"));
   const excludeConditions = union(filter.excludeConditions ?? [], out("condition"));
-  const dates = of("date");
-  const date =
-    dates.length === 0
-      ? null
-      : {
-          from: dates.map((d) => d.from).sort()[0] ?? "",
-          to: dates.map((d) => d.to).sort().at(-1) ?? "",
-          label: dates.length === 1 ? (dates[0]?.label ?? "") : dates.map((d) => d.label).join(" – "),
-          before: { from: filter.dateFrom ?? null, to: filter.dateTo ?? null },
-        };
+  const [when] = of("date");
+  const date = when
+    ? {
+        from: when.from,
+        to: when.to,
+        label: when.label,
+        before: { from: filter.dateFrom ?? null, to: filter.dateTo ?? null },
+      }
+    : null;
   const groups = of("place")
     .filter((p) => p.ids.length > 1)
     .map((p) => ({ label: p.label, placeIds: p.ids }));
@@ -760,10 +965,36 @@ export function applyReading(filter: PhotoFilter, r: Reading): { filter: PhotoFi
   };
 }
 
+/** Whether any of what a search was read as is still in the filter: once its
+ *  chips are all gone, there is nothing left to search "as typed" instead. */
+export function readingHolds(filter: PhotoFilter, r: { reading: Reading; applied: Applied }): boolean {
+  const lists = { genre: filter.excludeGenres, subject: filter.excludeSubjects, condition: filter.excludeConditions };
+  return r.reading.parts.some((p) => {
+    switch (p.kind) {
+      case "person":
+        return (filter.personIds ?? []).includes(p.id);
+      case "place":
+        return p.ids.some((id) => filter.placeIds.includes(id));
+      case "date":
+        return r.applied.date !== null && (filter.dateFrom ?? null) === r.applied.date.from && (filter.dateTo ?? null) === r.applied.date.to;
+      case "genre":
+        return filter.genres.includes(p.value);
+      case "condition":
+        return filter.conditions.includes(p.value);
+      case "camera":
+        return p.values.some((v) => (filter.cameras ?? []).includes(v));
+      case "lens":
+        return p.values.some((v) => (filter.lenses ?? []).includes(v));
+      case "exclude":
+        return (lists[p.facet] ?? []).includes(p.value);
+    }
+  });
+}
+
 /** The filter without what a reading added — anything chosen before it stays. */
 export function withoutReading(filter: PhotoFilter, a: Applied): PhotoFilter {
   const drop = <T,>(list: T[] | undefined, gone: T[]) => (list ?? []).filter((x) => !gone.includes(x));
-  const datesAreOurs = a.date !== null && filter.dateFrom === a.date.from && filter.dateTo === a.date.to;
+  const datesAreOurs = a.date !== null && (filter.dateFrom ?? null) === a.date.from && (filter.dateTo ?? null) === a.date.to;
   return {
     ...filter,
     personIds: drop(filter.personIds, a.personIds),

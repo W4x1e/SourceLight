@@ -30,7 +30,7 @@ export { DUPLICATE_THRESHOLD } from "./store/compare";
 export type { CompareSource, CompareState, PhotoPatch } from "./store/compare";
 export type { CullSession } from "./store/cull";
 export { AUTO_FIELDS, developShown } from "./store/develop";
-export { EXTRA_SECTIONS, PAGE, extraGroups } from "./store/library";
+export { EXTRA_SECTIONS, PAGE, extraGroups, keepingVerdicts } from "./store/library";
 export { SIMILAR_THRESHOLD } from "./store/search";
 export type { SelectMode } from "./store/selection";
 export type { SettingsTab } from "./store/settings";

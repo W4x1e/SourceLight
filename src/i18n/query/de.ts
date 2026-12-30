@@ -18,6 +18,22 @@ export default {
     nahe: "near",
     um: "around",
     seit: "since",
+    // One side of a date, or from one to another
+    nach: "after",
+    vor: "before",
+    bis: "until",
+    zwischen: "between",
+    // What to leave out
+    ohne: "without",
+    nicht: "not",
+    kein: "no",
+    keine: "no",
+    keinen: "no",
+    keinem: "no",
+    keiner: "no",
+    außer: "except",
+    ausser: "except",
+    oder: "or",
     // About the search, not the photo
     foto: "photos",
     fotos: "photos",

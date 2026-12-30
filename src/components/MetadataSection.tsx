@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
 import { prompt, toast } from "../lib/dialogs";
@@ -78,11 +78,19 @@ export default function MetadataSection({ ids }: { ids: number[] }) {
   const [open, setOpen] = useState(false);
 
   const bump = useStore((s) => s.bumpIptc);
-  const load = () =>
-    api
-      .iptcSelection(ids)
-      .then(setSel)
-      .catch(() => setSel(null));
+  // Saving happens as a field is left, often by clicking the next photo, so
+  // the re-read after a save can be for photos no longer selected. Shown, it
+  // put one photo's caption under another, to be corrected there over that
+  // photo's own. Only the newest answer for the photos selected now lands.
+  const selectedNow = useRef(ids);
+  selectedNow.current = ids;
+  const asked = useRef(0);
+  const load = async () => {
+    if (selectedNow.current !== ids) return;
+    const mine = ++asked.current;
+    const found = await api.iptcSelection(ids).catch(() => null);
+    if (mine === asked.current && selectedNow.current === ids) setSel(found);
+  };
   const changed = async () => {
     bump();
     await load();

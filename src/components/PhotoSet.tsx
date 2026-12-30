@@ -35,7 +35,7 @@ export default function PhotoSet({
   onBack: () => void;
 }) {
   const openLightbox = useStore((s) => s.openLightbox);
-  const setFilter = useStore((s) => s.setFilter);
+  const replaceFilter = useStore((s) => s.replaceFilter);
   const setMode = useStore((s) => s.setMode);
   const cellSize = useStore((s) => s.cellSize);
   // Rating in the Lightbox or editing in Develop changes these photos; the set
@@ -43,17 +43,16 @@ export default function PhotoSet({
   const overlayOpen = useStore((s) => s.lightboxIndex !== null || developShown(s));
 
   const [photos, setPhotos] = useState<Photo[] | null>(null);
-  const load = useCallback(
-    () =>
-      api
-        .getPhotos(viewFilter(normaliseFilter(filter)), PAGE, 0)
-        .then(setPhotos)
-        .catch((e) => {
-          console.error("photo set failed to load", e);
-          setPhotos([]);
-        }),
-    [filter],
-  );
+  // Another place chosen while one loads: only the latest asked for shows.
+  const asked = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++asked.current;
+    const found = await api.getPhotos(viewFilter(normaliseFilter(filter)), PAGE, 0).catch((e) => {
+      console.error("photo set failed to load", e);
+      return [];
+    });
+    if (mine === asked.current) setPhotos(found);
+  }, [filter]);
   useEffect(() => {
     setPhotos(null);
     void load();
@@ -69,7 +68,7 @@ export default function PhotoSet({
   useEscape(!overlayOpen, onBack);
 
   const openInBrowse = () => {
-    setFilter(filter);
+    replaceFilter(filter);
     setMode("browse");
   };
 

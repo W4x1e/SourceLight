@@ -59,7 +59,7 @@ export default function SelectionPanel() {
   const findSimilar = useStore((s) => s.findSimilar);
   const openDevelop = useStore((s) => s.openDevelop);
   const exportSelection = useStore((s) => s.exportSelection);
-  const reload = useStore((s) => s.reload);
+  const setKeywordOn = useStore((s) => s.setKeywordOn);
   const emptyHidden = useStore((s) => s.emptyPanelHidden);
   const setEmptyHidden = useStore((s) => s.setEmptyPanelHidden);
   const clearCombo = useStore((s) => s.keymap["clear-selection"]);
@@ -360,7 +360,7 @@ export default function SelectionPanel() {
                     </button>
                   )}
                   <button
-                    onClick={() => void api.removeTag([focus.id], s).then(() => void reload())}
+                    onClick={() => void setKeywordOn([focus.id], s, false)}
                     className="chip-x"
                     title={suggested ? t("library.selection.declineTitle") : t("library.selection.takeOffTitle")}
                     aria-label={t("library.selection.removeTag", { tag: tagName(s) })}

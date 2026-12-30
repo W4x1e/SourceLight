@@ -96,6 +96,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "Gespeicherte Ansicht „{name}“ ersetzen?",
+  "store.view.replaceMessage": "Es gibt bereits eine gespeicherte Ansicht mit diesem Namen. Ihre Filter werden durch die aktuellen ersetzt.",
+  "store.view.replaceConfirm": "Ersetzen",
   "store.highlights.nothing": "Nichts zur Auswahl. Jedes Foto hier ist abgelehnt, unscharf oder hat geschlossene Augen.",
   "store.highlights.notIndexed": "Keines dieser Fotos ist bisher für die Suche indexiert. Indexieren Sie sie zuerst (Aktivität).",
   "store.highlights.collectionName": "Highlights · {label}",
@@ -137,6 +140,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Ähnlich wie {label}",
+  "store.colours.label": "Farben wie {label}",
   "store.similar.none": "Keine Fotos sehen diesem ähnlich genug.",
 
   // Duplicates, bursts and compare

@@ -26,6 +26,23 @@ export default {
     vers: "around",
     autour: "around",
     par: "by",
+    // One side of a date, or from one to another
+    apres: "after",
+    avant: "before",
+    "jusqu'a": "until",
+    "jusqu’a": "until",
+    "jusqu'en": "until",
+    "jusqu’en": "until",
+    "jusqu'au": "until",
+    "jusqu’au": "until",
+    entre: "between",
+    // What to leave out
+    sans: "without",
+    pas: "not",
+    sauf: "except",
+    hors: "except",
+    ou: "or",
+    ni: "nor",
     // About the search, not the photo
     photo: "photos",
     photos: "photos",

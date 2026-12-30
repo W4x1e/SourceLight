@@ -105,6 +105,23 @@ describe("a search read before content search sees it", () => {
     expect(filter().personIds).toEqual([]);
   });
 
+  it("goes with the filter it was in, when a saved view or a person replaces it", async () => {
+    await search("Anna 2023");
+    useStore.getState().replaceFilter({ ...EMPTY_FILTER, personIds: [1] });
+    expect(useStore.getState().queryReading).toBeNull();
+    await search("beach");
+    expect(filter().personIds).toEqual([1]);
+    expect(filter().semantic).toBe("beach");
+  });
+
+  it("goes once the last of its chips is taken off", async () => {
+    await search("Anna 2023");
+    useStore.getState().setFilter({ ...filter(), personIds: [] });
+    expect(useStore.getState().queryReading).not.toBeNull();
+    useStore.getState().setFilter({ ...filter(), dateFrom: null, dateTo: null });
+    expect(useStore.getState().queryReading).toBeNull();
+  });
+
   it("is forgotten by Clear all", async () => {
     await search("Anna 2023");
     useStore.getState().clearFilter();

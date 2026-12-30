@@ -278,13 +278,14 @@ export default function CullWorkspace() {
   // Suggested verdicts, over the whole Cull set rather than the strip,
   // recomputed as verdicts land: judging one frame of a burst re-plans the rest
   // of it. The bursts come from `duplicate_groups`, fetched whenever
-  // suggestions are shown, so photos scanned since are taken into account.
-  useEffect(() => {
-    if (suggestOn) void loadCullGroups();
-  }, [suggestOn, loadCullGroups]);
+  // suggestions are shown and again when the frames change: photos scanned
+  // since, or a shoot opened from Browse, whose own arrive after Cull does.
   // The frames as they stand apart from verdicts: their order and
   // focus, kept while only ratings, flags and labels move.
   const frames = useStable(allPhotos, sameFrames);
+  useEffect(() => {
+    if (suggestOn) void loadCullGroups();
+  }, [suggestOn, loadCullGroups, frames]);
   const allMedian = useMemo(() => medianSharpness(frames), [frames]);
   const suggestions = useMemo(
     () => (suggestOn && cullGroups ? suggestCull(allPhotos, cullGroups, allMedian) : NO_SUGGESTIONS),
@@ -526,7 +527,7 @@ export default function CullWorkspace() {
   const acceptKind = async (flag: 1 | -1) => {
     const flags = [...suggestions].filter(([, s]) => s.flag === flag).map(([id, s]) => ({ id, flag: s.flag }));
     if (flags.length === 0) return;
-    await acceptSuggestions(flags, undefined, true);
+    if (!(await acceptSuggestions(flags, undefined, true))) return;
     toast(
       t(flag < 0 ? "cull.toast.acceptedRejects" : "cull.toast.acceptedPicks", {
         count: flags.length,
