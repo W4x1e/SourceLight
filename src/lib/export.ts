@@ -63,15 +63,19 @@ export function sidecarSummary(outcome: BatchOutcome): string {
 /**
  * What reading XMP sidecars says in the toast: how many were read, and
  * what they did to People — including the names left off a face People
- * already calls someone else, which would otherwise vanish without a word.
+ * already calls someone else, which would otherwise vanish without a word —
+ * and the sidecars that couldn't be read, with the first one's reason.
  */
 export function sidecarReadSummary(r: XmpImport): string {
-  if (r.read === 0) return t("transfer.summary.noSidecars");
+  if (r.read === 0 && r.unreadable === 0) return t("transfer.summary.noSidecars");
   const parts = [t("transfer.summary.sidecarsRead", { count: r.read })];
   if (r.people > 0) parts.push(t("transfer.summary.namesAdded", { count: r.people }));
   if (r.kept > 0) parts.push(t("transfer.summary.facesKept", { count: r.kept }));
   // What came in over the catalogue's own verdicts can go back.
   if (r.verdictsChanged > 0) parts.push(t("transfer.summary.verdictsUndo", { count: r.verdictsChanged }));
+  if (r.unreadable > 0) {
+    parts.push(t("transfer.summary.sidecarsUnreadable", { count: r.unreadable, first: r.firstUnreadable ?? "" }));
+  }
   return parts.join(" · ");
 }
 

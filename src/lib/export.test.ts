@@ -91,26 +91,38 @@ describe("sidecarSummary", () => {
 });
 
 describe("sidecarReadSummary", () => {
+  const readable = { unreadable: 0, firstUnreadable: null };
+
   it("says when there was nothing to read", () => {
-    expect(sidecarReadSummary({ read: 0, people: 0, kept: 0, times: [], verdictsChanged: 0 })).toBe("No .xmp sidecars found");
+    expect(sidecarReadSummary({ read: 0, people: 0, kept: 0, times: [], verdictsChanged: 0, ...readable })).toBe("No .xmp sidecars found");
   });
 
   it("counts what it read, and what it did to People", () => {
-    expect(sidecarReadSummary({ read: 1, people: 0, kept: 0, times: [], verdictsChanged: 0 })).toBe("Read 1 sidecar");
-    expect(sidecarReadSummary({ read: 12, people: 3, kept: 0, times: [], verdictsChanged: 0 })).toBe(
+    expect(sidecarReadSummary({ read: 1, people: 0, kept: 0, times: [], verdictsChanged: 0, ...readable })).toBe("Read 1 sidecar");
+    expect(sidecarReadSummary({ read: 12, people: 3, kept: 0, times: [], verdictsChanged: 0, ...readable })).toBe(
       "Read 12 sidecars · 3 names added to People",
     );
     // What it overwrote, and that Undo takes it back.
-    expect(sidecarReadSummary({ read: 12, people: 0, kept: 0, times: [], verdictsChanged: 5 })).toBe(
+    expect(sidecarReadSummary({ read: 12, people: 0, kept: 0, times: [], verdictsChanged: 5, ...readable })).toBe(
       "Read 12 sidecars · 5 ratings, labels or picks changed (Undo puts them back)",
     );
   });
 
+  it("says which sidecars it couldn't read, even when that is all of them", () => {
+    const bad = { unreadable: 2, firstUnreadable: "a.xmp: stream did not contain valid UTF-8" };
+    expect(sidecarReadSummary({ read: 3, people: 0, kept: 0, times: [], verdictsChanged: 0, ...bad })).toBe(
+      "Read 3 sidecars · 2 couldn't be read (a.xmp: stream did not contain valid UTF-8)",
+    );
+    expect(sidecarReadSummary({ read: 0, people: 0, kept: 0, times: [], verdictsChanged: 0, ...bad })).toContain(
+      "2 couldn't be read",
+    );
+  });
+
   it("names the faces it left alone rather than dropping them silently", () => {
-    expect(sidecarReadSummary({ read: 2, people: 1, kept: 1, times: [], verdictsChanged: 0 })).toBe(
+    expect(sidecarReadSummary({ read: 2, people: 1, kept: 1, times: [], verdictsChanged: 0, ...readable })).toBe(
       "Read 2 sidecars · 1 name added to People · 1 face already has another name, kept",
     );
-    expect(sidecarReadSummary({ read: 2, people: 0, kept: 2, times: [], verdictsChanged: 0 })).toBe(
+    expect(sidecarReadSummary({ read: 2, people: 0, kept: 2, times: [], verdictsChanged: 0, ...readable })).toBe(
       "Read 2 sidecars · 2 faces already have another name, kept",
     );
   });
