@@ -282,6 +282,34 @@ pub(crate) fn ai_models_dir(app: &tauri::AppHandle) -> anyhow::Result<std::path:
     Ok(dir)
 }
 
+/// Tells a model that has stopped working from a photo it can't read.
+///
+/// A pass skips an odd photo and goes on. But a graphics driver that has reset
+/// fails every photo after it, and the pass ran through the rest of the library
+/// that way, then said it was done.
+#[derive(Default)]
+pub(crate) struct Failing(usize);
+
+impl Failing {
+    /// Photos in a row that failing means it isn't the photos.
+    const IN_A_ROW: usize = 5;
+
+    pub(crate) fn worked(&mut self) {
+        self.0 = 0;
+    }
+
+    /// Counts a failure on `image`; true once it is time to stop. One that
+    /// isn't an image at all says nothing about the model, and doesn't count:
+    /// those stay at the head of the queue, and would stop every pass.
+    #[must_use]
+    pub(crate) fn failed_on(&mut self, image: &[u8]) -> bool {
+        if image::load_from_memory(image).is_ok() {
+            self.0 += 1;
+        }
+        self.0 >= Self::IN_A_ROW
+    }
+}
+
 /// Holds a search-index or face pass between photos while Develop is open,
 /// until it closes or the pass is stopped.
 ///
@@ -297,5 +325,29 @@ pub(crate) fn wait_while_developing(state: &AppState, cancel: &jobs::CancelToken
         && !cancel.is_cancelled()
     {
         std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_stops_for_a_dead_model_and_not_for_bad_photos() {
+        let mut photo = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 4)
+            .write_to(&mut photo, image::ImageFormat::Jpeg)
+            .unwrap();
+        let photo = photo.into_inner();
+
+        let mut failing = Failing::default();
+        assert!((0..50).all(|_| !failing.failed_on(b"not an image")));
+        assert!((0..4).all(|_| !failing.failed_on(&photo)));
+        failing.worked();
+        assert!(
+            (0..4).all(|_| !failing.failed_on(&photo)),
+            "counted in a row"
+        );
+        assert!(failing.failed_on(&photo));
     }
 }

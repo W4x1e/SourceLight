@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use super::common::{ai_models_dir, count, err, wait_while_developing};
+use super::common::{ai_models_dir, count, err, wait_while_developing, Failing};
 use crate::models::ScanProgress;
 use crate::sync::lock_recover;
 use crate::{ai_models, backup, db, faces, gpu_gate, hardware, jobs, models, AppState};
@@ -110,70 +110,85 @@ pub(crate) fn analyze_faces(
     // Below normal priority, like the face models' own threads
     // (`develop::ai::cpu_threads`): this one decodes and takes part too.
     let _below_normal = hardware::BackgroundPriority::begin();
+    let mut failing = Failing::default();
+    let mut gave_up: Option<String> = None;
     with_face_engine(&app, &state, |engine| {
         for (photo_id, image_path) in queue {
             wait_while_developing(&state, &cancel);
             if cancel.is_cancelled() {
                 break;
             }
-            let result = std::fs::read(&image_path)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| {
-                    // Decoded once, for finding the faces, embedding them and
-                    // the size they are measured against. Each of the three
-                    // used to read the preview again.
-                    let rgb = image::load_from_memory(&bytes)
-                        .map_err(|e| {
-                            format!("faces {photo_id}: decoding image for face detection: {e}")
-                        })?
-                        .to_rgb8();
-                    // Every face model for this photo in one turn.
-                    let _gpu = gpu_gate::GATE.local("faces");
-                    let found = engine
-                        .detect_rgb(&rgb)
-                        .map_err(|e| format!("faces {photo_id}: {e:#}"))?;
-                    // Embed each face for people grouping when the embedder is
-                    // present; a failed embed stores NULL for that face. It is
-                    // counted and reported, never swallowed: a pass whose every
-                    // embed failed once finished looking like a success, with
-                    // an empty People page and nothing to say why.
-                    let embeddings: Vec<Vec<f32>> =
-                        if recognise && engine.can_embed() && !found.is_empty() {
-                            let marks: Vec<[[f32; 2]; 5]> =
-                                found.iter().map(|f| f.landmarks).collect();
-                            match engine.embed_all_rgb(&rgb, &marks) {
-                                Ok(v) => {
-                                    summary.embedded += count(v.len());
-                                    v
-                                }
-                                Err(e) => {
-                                    eprintln!("faces: cannot embed for {photo_id}: {e:#}");
-                                    summary.embed_failed += count(found.len());
-                                    summary.first_error.get_or_insert_with(|| err(e));
-                                    Vec::new()
-                                }
+            let bytes = match std::fs::read(&image_path) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    eprintln!("faces: reading {image_path}: {e}");
+                    done += 1;
+                    continue;
+                }
+            };
+            let result = Ok::<_, String>(&bytes).and_then(|bytes| {
+                // Decoded once, for finding the faces, embedding them and
+                // the size they are measured against. Each of the three
+                // used to read the preview again.
+                let rgb = image::load_from_memory(bytes)
+                    .map_err(|e| {
+                        format!("faces {photo_id}: decoding image for face detection: {e}")
+                    })?
+                    .to_rgb8();
+                // Every face model for this photo in one turn.
+                let _gpu = gpu_gate::GATE.local("faces");
+                let found = engine
+                    .detect_rgb(&rgb)
+                    .map_err(|e| format!("faces {photo_id}: {e:#}"))?;
+                // Embed each face for people grouping when the embedder is
+                // present; a failed embed stores NULL for that face. It is
+                // counted and reported, never swallowed: a pass whose every
+                // embed failed once finished looking like a success, with
+                // an empty People page and nothing to say why.
+                let embeddings: Vec<Vec<f32>> =
+                    if recognise && engine.can_embed() && !found.is_empty() {
+                        let marks: Vec<[[f32; 2]; 5]> = found.iter().map(|f| f.landmarks).collect();
+                        match engine.embed_all_rgb(&rgb, &marks) {
+                            Ok(v) => {
+                                summary.embedded += count(v.len());
+                                v
                             }
-                        } else {
-                            Vec::new()
-                        };
-                    summary.faces += count(found.len());
-                    // The size of the image the detector just measured against
-                    // — the 1600px preview, not the capture — because a box
-                    // without it can only be placed by guessing which
-                    // rendition it belongs to.
-                    let size = rgb.dimensions();
-                    Ok((found, embeddings, size))
-                });
+                            Err(e) => {
+                                eprintln!("faces: cannot embed for {photo_id}: {e:#}");
+                                summary.embed_failed += count(found.len());
+                                summary.first_error.get_or_insert_with(|| err(e));
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                summary.faces += count(found.len());
+                // The size of the image the detector just measured against
+                // — the 1600px preview, not the capture — because a box
+                // without it can only be placed by guessing which
+                // rendition it belongs to.
+                let size = rgb.dimensions();
+                Ok((found, embeddings, size))
+            });
             match result {
                 Ok((found, embeddings, size)) => {
+                    failing.worked();
                     let mut conn = db::connect(&db_path).map_err(err)?;
                     if let Err(e) = db::store_faces(&mut conn, photo_id, &found, &embeddings, size)
                     {
                         eprintln!("faces: cannot store for {photo_id}: {e}");
                     }
                 }
-                // One odd file (or the pending decode) must not abort the run.
-                Err(e) => eprintln!("faces: {e}"),
+                // One odd file must not abort the run; a model that fails them
+                // all must not finish as if it had worked.
+                Err(e) => {
+                    eprintln!("{e}");
+                    if failing.failed_on(&bytes) {
+                        gave_up = Some(format!("The face model stopped working: {e}"));
+                        break;
+                    }
+                }
             }
             done += 1;
             let _ = app.emit(
@@ -189,7 +204,7 @@ pub(crate) fn analyze_faces(
 
         // Then the eyes of faces found before the face mesh, from the
         // boxes already stored: no re-detection, so who anyone is stays put.
-        if engine.can_read_eyes() {
+        if gave_up.is_none() && engine.can_read_eyes() {
             for (photo_id, image_path, faces) in eyes_queue {
                 wait_while_developing(&state, &cancel);
                 if cancel.is_cancelled() {
@@ -231,7 +246,7 @@ pub(crate) fn analyze_faces(
     // on the CPU and a second or two on DirectML.
     *lock_recover(&state.face_engine) = None;
 
-    let stopped = cancel.is_cancelled();
+    let stopped = cancel.is_cancelled() || gave_up.is_some();
     let _ = app.emit(
         "faces-progress",
         ScanProgress {
@@ -241,6 +256,9 @@ pub(crate) fn analyze_faces(
             message: if stopped { "Stopped" } else { "Faces analysed" }.into(),
         },
     );
+    if let Some(e) = gave_up {
+        return Err(e);
+    }
     summary.photos = count(done);
     summary.stopped = stopped;
     Ok(summary)

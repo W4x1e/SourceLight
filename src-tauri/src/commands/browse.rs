@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, State};
 
-use super::common::{ai_models_dir, count, err, wait_while_developing};
+use super::common::{ai_models_dir, count, err, wait_while_developing, Failing};
 use crate::models::{Facets, Photo, PhotoFilter, ScanProgress, SearchVocabulary, GENRES};
 use crate::sync::lock_recover;
 use crate::{db, gpu_gate, hardware, models, search, tagger, AppState, SearchCache};
@@ -396,6 +396,7 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
     with_embedder(&app, &state, |_| Ok(()))?;
     let conn = db::connect(&db_path).map_err(err)?;
     let mut model_gone = None;
+    let mut failing = Failing::default();
     // This thread decodes each preview and takes part in each model run, so
     // it gives way to the window like the model's own threads do
     // (`develop::ai::cpu_threads`).
@@ -409,19 +410,27 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
         // search typed while the library indexes needs it too, and waited
         // for every photo left — with the window frozen, while searches ran
         // on the main thread.
-        match std::fs::read(&image_path)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                // Before the model's lock, so a search typed meanwhile does
-                // not wait on the vision model too.
-                let _gpu = gpu_gate::GATE.local("search index");
-                with_embedder(&app, &state, |embedder| {
-                    embedder
-                        .image_blob(&bytes)
-                        .map_err(|e| format!("embedding {photo_id}: {e:#}"))
-                })
-            }) {
+        let bytes = match std::fs::read(&image_path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                eprintln!("index: reading {image_path}: {e}");
+                done += 1;
+                continue;
+            }
+        };
+        let embedded = {
+            // Before the model's lock, so a search typed meanwhile does
+            // not wait on the vision model too.
+            let _gpu = gpu_gate::GATE.local("search index");
+            with_embedder(&app, &state, |embedder| {
+                embedder
+                    .image_blob(&bytes)
+                    .map_err(|e| format!("embedding {photo_id}: {e:#}"))
+            })
+        };
+        match embedded {
             Ok(blob) => {
+                failing.worked();
                 if let Err(e) = db::set_embedding(&conn, photo_id, &blob) {
                     eprintln!("index: cannot store embedding for {photo_id}: {e}");
                 }
@@ -432,8 +441,15 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
                 model_gone = Some(e);
                 break;
             }
-            // One unreadable/odd file must not abort the whole library.
-            Err(e) => eprintln!("index: {e}"),
+            // One unreadable/odd file must not abort the whole library; a
+            // model that fails them all must not finish as if it had worked.
+            Err(e) => {
+                eprintln!("index: {e}");
+                if failing.failed_on(&bytes) {
+                    model_gone = Some(format!("The search model stopped working: {e}"));
+                    break;
+                }
+            }
         }
         done += 1;
         let _ = app.emit(
