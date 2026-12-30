@@ -31,6 +31,10 @@ class FakeImage {
   }
 }
 
+/** The transform as written: jsdom, like a browser, drops a zero second offset. */
+const unshortened = (el: HTMLElement) =>
+  el.style.transform.replace(/translate\(([^,)]+)\)/, "translate($1, 0px)");
+
 const RealImage = globalThis.Image;
 beforeEach(() => {
   FakeImage.made = [];
@@ -168,7 +172,7 @@ describe("ZoomableImage zoom anchoring", () => {
     // jsdom lays nothing out: the box centre is (0, 0) and 1:1 falls back to
     // 2x, so a double-click 100px right of centre must pan by exactly -100px.
     fireEvent.doubleClick(screen.getByRole("img"), { clientX: 100, clientY: 0 });
-    expect(screen.getByRole("img").style.transform).toBe("translate(-100px, 0px) scale(2)");
+    expect(unshortened(screen.getByRole("img"))).toBe("translate(-100px, 0px) scale(2)");
   });
 });
 
@@ -183,7 +187,7 @@ describe("ZoomableImage with a shared view", () => {
       </>
     );
   }
-  const transform = (name: string) => screen.getByRole("img", { name }).style.transform;
+  const transform = (name: string) => unshortened(screen.getByRole("img", { name }));
 
   it("starts a new set fitted, whatever the last one was zoomed to", () => {
     render(<Pair start={{ scale: 3, x: 10, y: -5 }} />);
