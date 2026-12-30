@@ -211,6 +211,11 @@ export default {
   },
   "transfer.summary.noSidecars": "No .xmp sidecars found",
   "transfer.summary.sidecarsRead": { one: "Read {count} sidecar", other: "Read {count} sidecars" },
+  // After "Read 3 sidecars · ". {first} is a file name and, in English, why.
+  "transfer.summary.sidecarsUnreadable": {
+    one: "{count} couldn't be read ({first})",
+    other: "{count} couldn't be read ({first})",
+  },
   "transfer.summary.namesAdded": { one: "{count} name added to People", other: "{count} names added to People" },
   "transfer.summary.facesKept": {
     one: "{count} face already has another name, kept",

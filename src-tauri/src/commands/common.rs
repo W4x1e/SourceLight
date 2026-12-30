@@ -55,6 +55,36 @@ pub(crate) fn beyond_undo<T>(
     result
 }
 
+/// [`beyond_undo`] for a change that only knows afterwards how many photos it
+/// touched: `n` reads it from the result.
+pub(crate) fn beyond_undo_by<T>(
+    state: &AppState,
+    what: &str,
+    result: Result<T, String>,
+    n: impl Fn(&T) -> usize,
+) -> Result<T, String> {
+    let touched = result.as_ref().map_or(0, n);
+    beyond_undo(state, what, touched, result)
+}
+
+/// [`beyond_undo`] for a change to a keyword or a place itself, whichever
+/// photos have it.
+pub(crate) fn beyond_undo_named<T>(
+    state: &AppState,
+    label: &str,
+    result: Result<T, String>,
+) -> Result<T, String> {
+    if result.is_ok() {
+        push_undo(
+            state,
+            UndoStep::Beyond {
+                label: label.to_string(),
+            },
+        );
+    }
+    result
+}
+
 /// Formats an error for the UI, **including its cause chain**.
 ///
 /// `to_string()` on an `anyhow::Error` prints only the outermost context and

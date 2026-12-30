@@ -597,6 +597,10 @@ pub struct XmpImport {
     /// Photos whose rating, flag or colour label the sidecars changed — one
     /// step of Undo puts them all back.
     pub verdicts_changed: u32,
+    /// Sidecars that are there and couldn't be read, and left as they were.
+    pub unreadable: u32,
+    /// The first of those by name, with why: they tend to share a cause.
+    pub first_unreadable: Option<String>,
 }
 
 /// One photo's new pick/reject flag, for setting many different flags at once.

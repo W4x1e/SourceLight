@@ -604,6 +604,8 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
     // A sidecar dated by another editor, to exercise the offer.
     times: (a.photoIds as number[]).slice(0, 1).map((photoId) => ({ photoId, time: "2025-06-14 09:30:00" })),
     verdictsChanged: (a.photoIds as number[]).length > 0 ? 1 : 0,
+    unreadable: 0,
+    firstUnreadable: null,
   }),
   // Sidecars beside a dozen photos, for "Import all" to ask about.
   count_sidecars: () => 12,

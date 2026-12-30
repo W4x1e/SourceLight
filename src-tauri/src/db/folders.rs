@@ -233,11 +233,15 @@ pub fn remove_library_folder(conn: &mut Connection, id: i32) -> Result<usize> {
     Ok(n)
 }
 
-/// Forgets photos that belong to no library folder.
+/// Forgets photos that belong to no library folder. A virtual copy goes by its
+/// original's folder: copies made by older builds had none of their own until
+/// the next scan.
 pub fn forget_unfiled_photos(conn: &mut Connection) -> Result<usize> {
+    const UNFILED: &str = "folder_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM photos m WHERE m.id = photos.variant_of AND m.folder_id IS NOT NULL)";
     let tx = conn.transaction()?;
-    let derived = derivatives_where(&tx, "folder_id IS NULL", &[])?;
-    let n = forget_photos_where(&tx, "folder_id IS NULL", &[])?;
+    let derived = derivatives_where(&tx, UNFILED, &[])?;
+    let n = forget_photos_where(&tx, UNFILED, &[])?;
     tx.commit()?;
     for path in &derived {
         drop_unused_derivative(conn, path)?;
@@ -322,8 +326,13 @@ pub fn relocate_library_folder(conn: &mut Connection, id: i32, new_path: &str) -
 /// Rewrites folder `id` and its photos from `old` to `new`, unchecked.
 fn move_folder(conn: &mut Connection, id: i32, old: &str, new_path: &str) -> Result<()> {
     let tx = conn.transaction()?;
+    // Virtual copies by their original too: one made by an older build has no
+    // folder of its own until the next scan, and was left at the old path.
     let paths: Vec<(i32, String)> = tx
-        .prepare("SELECT id, path FROM photos WHERE folder_id = ?1")?
+        .prepare(
+            "SELECT id, path FROM photos WHERE folder_id = ?1
+                OR variant_of IN (SELECT id FROM photos WHERE folder_id = ?1)",
+        )?
         .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     {
@@ -336,11 +345,54 @@ fn move_folder(conn: &mut Connection, id: i32, old: &str, new_path: &str) -> Res
             }
         }
     }
+    move_shoots(&tx, old, new_path)?;
     tx.execute(
         "UPDATE library_folders SET path = ?2 WHERE id = ?1",
         params![id, new_path],
     )?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Takes the shoots imported into `old` along to `new`: their files, which they
+/// know by path, and where they went, which finishing a backup starts from.
+fn move_shoots(tx: &Connection, old: &str, new: &str) -> Result<()> {
+    let files: Vec<(i32, String)> = tx
+        .prepare("SELECT shoot_id, path FROM shoot_files")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let moved: Vec<(i32, String, String)> = files
+        .into_iter()
+        .filter_map(|(shoot, path)| moved_path(&path, old, new).map(|to| (shoot, path, to)))
+        .collect();
+    // All out before any goes in, so a new path that is another's old one
+    // is never in the way.
+    let mut out = tx.prepare("DELETE FROM shoot_files WHERE shoot_id = ?1 AND path = ?2")?;
+    for (shoot, path, _) in &moved {
+        out.execute(params![shoot, path])?;
+    }
+    let mut back =
+        tx.prepare("INSERT OR IGNORE INTO shoot_files (shoot_id, path) VALUES (?1, ?2)")?;
+    for (shoot, _, to) in &moved {
+        back.execute(params![shoot, to])?;
+    }
+    let shoots: Vec<(i32, String)> = tx
+        .prepare("SELECT id, destination FROM shoots")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (shoot, destination) in shoots {
+        let to = if Path::new(&destination) == Path::new(old) {
+            Some(new.to_string())
+        } else {
+            moved_path(&destination, old, new)
+        };
+        if let Some(to) = to {
+            tx.execute(
+                "UPDATE shoots SET destination = ?2 WHERE id = ?1",
+                params![shoot, to],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -385,7 +437,16 @@ fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
     Some(root)
 }
 
-pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result<Option<i32>> {
+/// `unlisted` says whether the scan has walked the place a path is in and
+/// found nothing by that exact name. Windows and Mac drives still open a file
+/// by its old name after `karoo` becomes `Karoo`, so whether it exists does not
+/// tell a rename: every photo in the folder came back as new, without its work.
+pub fn relink_candidate(
+    conn: &Connection,
+    new_path: &str,
+    hash: &str,
+    unlisted: &dyn Fn(&str) -> bool,
+) -> Result<Option<i32>> {
     let taken: i64 = conn.query_row(
         "SELECT COUNT(*) FROM photos WHERE path = ?1",
         params![new_path],
@@ -413,7 +474,12 @@ pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result
         })?
         .filter_map(|r| r.ok())
         .filter(|(_, path, folder)| {
-            !Path::new(path).exists() && where_it_was_is_online(path, folder.as_deref())
+            if Path::new(path).exists() {
+                // This very file, by a name the folder no longer lists.
+                unlisted(path) && same_file::is_same_file(path, new_path).unwrap_or(false)
+            } else {
+                where_it_was_is_online(path, folder.as_deref())
+            }
         })
         .map(|(id, _, _)| id)
         .collect();
@@ -425,13 +491,62 @@ pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result
 
 /// Points a master row — and every virtual copy of it, which shares its file —
 /// at the file's new location, keeping everything else: rating, flag, label,
-/// tags, place, faces, edits, collections. Clears the missing mark.
+/// tags, place, faces, edits, collections, and its card import's shoot, which
+/// knows its photos by path. Clears the missing mark.
 pub fn relink(conn: &Connection, id: i32, new_path: &str, new_filename: &str) -> Result<()> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE OR REPLACE shoot_files SET path = ?2
+          WHERE path = (SELECT path FROM photos WHERE id = ?1)",
+        params![id, new_path],
+    )?;
+    tx.execute(
         "UPDATE photos SET path = ?2, filename = ?3, missing = 0
          WHERE id = ?1 OR variant_of = ?1",
         params![id, new_path, new_filename],
     )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Gives photos the names their files have now, when those names were other
+/// photos' until the files were moved about. `aside` first takes photos whose
+/// file is nowhere to be found off a name another photo needs, each to a path
+/// where there is nothing; then every one of `moves`, `(from, to)`, happens as
+/// if at once, so two photos can change places. Copies and shoots follow.
+pub fn rename_photos(
+    conn: &mut Connection,
+    aside: &[(String, String)],
+    moves: &[(String, String)],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    let shoots = "UPDATE OR REPLACE shoot_files SET path = ?2 WHERE path = ?1";
+    {
+        // Its file name stays: that is what the photo was called.
+        let mut photos = tx.prepare("UPDATE photos SET path = ?2 WHERE path = ?1")?;
+        let mut shoots = tx.prepare(shoots)?;
+        for (from, to) in aside {
+            photos.execute(params![from, to])?;
+            shoots.execute(params![from, to])?;
+        }
+        // No file is called this, so nothing is in the way while they swap.
+        let between = |i: usize| format!("\u{1}moving {i}");
+        for (i, (from, _)) in moves.iter().enumerate() {
+            photos.execute(params![from, between(i)])?;
+            shoots.execute(params![from, between(i)])?;
+        }
+        let mut arrive =
+            tx.prepare("UPDATE photos SET path = ?2, filename = ?3, missing = 0 WHERE path = ?1")?;
+        for (i, (_, to)) in moves.iter().enumerate() {
+            let name = Path::new(to)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            arrive.execute(params![between(i), to, name])?;
+            shoots.execute(params![between(i), to])?;
+        }
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -669,6 +784,73 @@ mod tests {
         assert!(relocate_library_folder(&mut conn, id, &native(r"G:\Other\Inside")).is_err());
     }
 
+    /// A virtual copy is in its original's folder from the start: shown
+    /// under it, moved with it, and not forgotten as unfiled. So is one an
+    /// older build made, which has no folder until the next scan.
+    #[test]
+    fn a_virtual_copy_belongs_to_its_originals_folder() {
+        let mut conn = open_memory().unwrap();
+        photo_at(&conn, 1, &native(r"C:\Photos\a.arw"));
+        photo_at(&conn, 2, &native(r"D:\Loose\b.arw"));
+        let id = add_library_folder(&mut conn, &native(r"C:\Photos")).unwrap();
+        let copy = create_variant(&mut conn, 1, Some("Mono")).unwrap();
+        assert_eq!(folder_of(&conn, copy), Some(id));
+        let old_copy = create_variant(&mut conn, 1, None).unwrap();
+        conn.execute(
+            "UPDATE photos SET folder_id = NULL WHERE id = ?1",
+            params![old_copy],
+        )
+        .unwrap();
+
+        let (old, new) = (native(r"C:\Photos"), native(r"E:\Moved"));
+        move_folder(&mut conn, id, &old, &new).unwrap();
+        for photo in [1, copy, old_copy] {
+            assert_eq!(
+                get_photo(&conn, photo).unwrap().unwrap().path,
+                native(r"E:\Moved\a.arw"),
+                "photo {photo}"
+            );
+        }
+
+        assert_eq!(forget_unfiled_photos(&mut conn).unwrap(), 1);
+        assert!(get_photo(&conn, 2).unwrap().is_none());
+        for photo in [copy, old_copy] {
+            assert!(get_photo(&conn, photo).unwrap().is_some(), "photo {photo}");
+        }
+    }
+
+    /// A shoot knows its photos by path, so it follows them: when their
+    /// folder is located somewhere else, and when a scan finds one moved.
+    #[test]
+    fn a_shoot_follows_its_photos() {
+        let mut conn = open_memory().unwrap();
+        let (a, b) = (
+            native(r"C:\Photos\Wed\a.arw"),
+            native(r"C:\Photos\Wed\b.arw"),
+        );
+        photo_at(&conn, 1, &a);
+        photo_at(&conn, 2, &b);
+        let (old, new) = (native(r"C:\Photos"), native(r"E:\Moved"));
+        let folder = add_library_folder(&mut conn, &old).unwrap();
+        let shoot = create_shoot(&mut conn, "Wed", "E:/", &old, &[a, b]).unwrap();
+        let inside =
+            create_shoot(&mut conn, "Inside", "E:/", &native(r"C:\Photos\Wed"), &[]).unwrap();
+        let elsewhere = create_shoot(&mut conn, "Other", "E:/", &native(r"D:\Other"), &[]).unwrap();
+
+        move_folder(&mut conn, folder, &old, &new).unwrap();
+        assert_eq!(shoot_photo_ids(&conn, shoot).unwrap(), [1, 2]);
+        let (to, _, files) = shoot_backup_plan(&conn, shoot).unwrap();
+        assert_eq!(to, new);
+        assert!(files.iter().all(|f| Path::new(f).starts_with(&new)));
+        let dest = |id| shoot_backup_plan(&conn, id).unwrap().0;
+        assert_eq!(dest(inside), native(r"E:\Moved\Wed"));
+        assert_eq!(dest(elsewhere), native(r"D:\Other"));
+
+        let renamed = native(r"E:\Moved\Smith\a.arw");
+        relink(&conn, 1, &renamed, "a.arw").unwrap();
+        assert_eq!(shoot_photo_ids(&conn, shoot).unwrap(), [1, 2]);
+    }
+
     /// Locate onto or from a drive root: the folder keeps the root's
     /// separator and each photo's path is joined on, so the rescan of the
     /// picked folder walks to the same paths and finds this folder.
@@ -729,14 +911,21 @@ mod tests {
         )
         .unwrap();
         let copy = copy.to_string_lossy().to_string();
-        assert_eq!(relink_candidate(&conn, &copy, &hash).unwrap(), None);
+        let listed = |_: &str| false;
+        assert_eq!(
+            relink_candidate(&conn, &copy, &hash, &listed).unwrap(),
+            None
+        );
 
         // Online and the file gone: that is a move.
         let online = dir.join("main").to_string_lossy().to_string();
         std::fs::create_dir_all(&online).unwrap();
         conn.execute("UPDATE library_folders SET path = ?1", params![online])
             .unwrap();
-        assert_eq!(relink_candidate(&conn, &copy, &hash).unwrap(), Some(1));
+        assert_eq!(
+            relink_candidate(&conn, &copy, &hash, &listed).unwrap(),
+            Some(1)
+        );
     }
 
     /// A drive root keeps its separator: `E:` alone is the drive's

@@ -41,12 +41,34 @@ pub struct IngestedPhoto {
     pub stamp: Option<db::FileStamp>,
 }
 
+/// Whether a walk leaves this entry, and what is in it, alone: the OS's bins,
+/// where a library on a whole drive found the rejects just binned and took them
+/// for new photos, and the `._` files a Mac leaves beside each photo on an
+/// exFAT or network drive, named like the photo and holding none. Not every
+/// hidden folder, as an import does: photos catalogued from one would all be
+/// marked missing.
+fn is_litter(entry: &walkdir::DirEntry) -> bool {
+    let name = entry.file_name().to_string_lossy();
+    entry.depth() > 0
+        && (name.starts_with("._")
+            || name.starts_with(".Trash-")
+            || [
+                "$RECYCLE.BIN",
+                "System Volume Information",
+                ".Trash",
+                ".Trashes",
+            ]
+            .iter()
+            .any(|s| name.eq_ignore_ascii_case(s)))
+}
+
 /// Every photo under `root`: raws, and rendered files other than the
 /// JPEG half of a RAW+JPEG pair.
 pub fn find_photo_files(root: &Path) -> Vec<PathBuf> {
     let files = walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|e| !is_litter(e))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .filter(|e| is_photo_file(e.path()))
@@ -590,6 +612,120 @@ fn ingest_one(
     })
 }
 
+/// Follows photos whose names other photos have now: two folders that
+/// changed names, files numbered again, or a folder renamed and a new one made
+/// under its old name, with a camera's DSC00001 in both. By name alone the
+/// photo there now would take over the other's rating, reject flag and edits,
+/// and a later bin throw away the wrong file.
+///
+/// Costs nothing until a known name turns out to hold other content. Then the
+/// photo whose content that was is looked for by its quick hash among the files
+/// that are new or changed, and moved to where it is, if exactly one file is it
+/// and it is exactly one photo's. If the name it needs is that of a photo found
+/// nowhere, that photo is set aside under a free name, so the scan marks it
+/// missing with its work kept, and finds it again if its file comes back.
+///
+/// A photo saved over in place is found nowhere either, and stays. `stamps` and
+/// `hashes` keep what was read of each file, for the scan to use.
+fn follow_names<'a>(
+    conn: &mut Connection,
+    root: &Path,
+    files: &'a [PathBuf],
+    known: &std::collections::HashMap<String, (String, Option<db::FileStamp>)>,
+    stamps: &std::collections::HashMap<&'a Path, Option<db::FileStamp>>,
+    hashes: &mut std::collections::HashMap<&'a Path, String>,
+) -> Result<usize> {
+    use std::collections::{HashMap, HashSet};
+
+    // Names that hold other content than their photo's.
+    let mut displaced: HashSet<String> = HashSet::new();
+    // Where each content is, among the files that are new or displaced.
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    for path in files {
+        let name = path.to_string_lossy();
+        let Some(row) = known.get(name.as_ref()) else {
+            continue;
+        };
+        let stamp = stamps.get(path.as_path()).copied().flatten();
+        if stamp.is_some() && row.1 == stamp {
+            continue;
+        }
+        let Ok(hash) = quick_hash(path) else {
+            continue;
+        };
+        hashes.insert(path, hash.clone());
+        if hash != row.0 && !stamp.is_some_and(|s| only_time_moved(path, Some(row), s)) {
+            displaced.insert(name.to_string());
+            found.entry(hash).or_default().push(name.to_string());
+        }
+    }
+    if displaced.is_empty() {
+        return Ok(0);
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    for path in files {
+        let name = path.to_string_lossy().to_string();
+        if !known.contains_key(&name) {
+            if let Ok(hash) = quick_hash(path) {
+                hashes.insert(path, hash.clone());
+                found.entry(hash).or_default().push(name.clone());
+            }
+        }
+        seen.insert(name);
+    }
+
+    // The photos whose content is not where they are, by that content.
+    let mut homeless: HashMap<&str, Vec<&String>> = HashMap::new();
+    for (path, (hash, _)) in known {
+        if displaced.contains(path) || (!seen.contains(path) && Path::new(path).starts_with(root)) {
+            homeless.entry(hash).or_default().push(path);
+        }
+    }
+    let mut moves: Vec<(String, String)> = Vec::new();
+    for (hash, photos) in &homeless {
+        if let ([from], Some([to])) = (photos.as_slice(), found.get(*hash).map(Vec::as_slice)) {
+            // One whose name is free, at a name that is too, is an ordinary
+            // move, which the scan follows as it always has.
+            if displaced.contains(*from) || displaced.contains(to) {
+                moves.push((from.to_string(), to.clone()));
+            }
+        }
+    }
+    let leaving: HashSet<&String> = moves.iter().map(|(from, _)| from).collect();
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut aside: Vec<(String, String)> = Vec::new();
+    for (_, to) in &moves {
+        if displaced.contains(to) && !leaving.contains(to) {
+            let path = Path::new(to);
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let ext = path
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default();
+            let free = (1..)
+                .map(|n| match n {
+                    1 => path.with_file_name(format!("{stem} (replaced){ext}")),
+                    n => path.with_file_name(format!("{stem} (replaced {n}){ext}")),
+                })
+                .find(|p| {
+                    let name = p.to_string_lossy();
+                    !p.exists()
+                        && !known.contains_key(name.as_ref())
+                        && !taken.contains(name.as_ref())
+                })
+                .expect("an unbounded search finds a free name")
+                .to_string_lossy()
+                .to_string();
+            taken.insert(free.clone());
+            aside.push((to.clone(), free));
+        }
+    }
+    if !moves.is_empty() {
+        db::rename_photos(conn, &aside, &moves)?;
+    }
+    Ok(moves.len())
+}
+
 pub struct ScanCounts {
     pub added: usize,
     pub skipped: usize,
@@ -630,15 +766,39 @@ where
         missing: 0,
     };
 
+    // Walked by this scan and not found by that name.
+    let unlisted = |path: &str| Path::new(path).starts_with(root) && !seen.contains(path);
+
     on_progress(0, total, "Reading files");
 
     // What the catalogue already has, by path, read once rather than asked of
     // it photo by photo.
-    let known = db::known_files(conn)?;
+    let mut known = db::known_files(conn)?;
+    // Each known file's size and time, looked at once: this is all most of a
+    // rescan is, so it is what the progress counts until there is a new file.
+    let mut stamps: std::collections::HashMap<&Path, Option<db::FileStamp>> = Default::default();
+    for path in &files {
+        if known.contains_key(path.to_string_lossy().as_ref()) {
+            stamps.insert(path, file_stamp(path));
+            if stamps.len().is_multiple_of(BATCH) {
+                on_progress(stamps.len(), total, "Reading files");
+            }
+        }
+    }
+    let mut hashes: std::collections::HashMap<&Path, String> = Default::default();
+    // One that fails leaves every photo where it was, as a scan always did.
+    match follow_names(conn, root, &files, &known, &stamps, &mut hashes) {
+        Ok(0) => {}
+        Ok(n) => {
+            counts.relinked += n;
+            known = db::known_files(conn)?;
+        }
+        Err(e) => eprintln!("could not follow photos whose names changed: {e:#}"),
+    }
     // Files earlier scans couldn't read.
     let attempts = db::scan_attempts(conn)?;
 
-    let mut done = 0usize;
+    let mut done = stamps.len();
     for chunk in files.chunks(BATCH) {
         // Cheap pass first: drop anything already indexed, so a re-scan never
         // pays for a full read and JPEG decode — and, when its size and time
@@ -654,9 +814,14 @@ where
         // Known files whose modified time moved and nothing else.
         let mut restamped: Vec<(String, String, db::FileStamp)> = Vec::new();
         for path in chunk {
-            done += 1;
             let path_str = path.to_string_lossy();
-            let stamp = file_stamp(path);
+            let stamp = match stamps.get(path.as_path()) {
+                Some(stamp) => *stamp,
+                None => {
+                    done += 1;
+                    file_stamp(path)
+                }
+            };
             let row = known.get(path_str.as_ref());
             if stamp.is_some() && row.is_some_and(|(_, seen)| *seen == stamp) {
                 counts.skipped += 1;
@@ -680,7 +845,10 @@ where
                 continue;
             }
             let suspect = tried.is_some();
-            match quick_hash(path) {
+            match hashes
+                .remove(path.as_path())
+                .map_or_else(|| quick_hash(path), Ok)
+            {
                 Ok(hash) => {
                     // Known, unless its previews went and a restore asked
                     // for them again (`db::REDERIVE`).
@@ -704,7 +872,7 @@ where
                         counts.skipped += 1;
                         restamped.push((path_str.to_string(), hash, stamp));
                     } else if let Some(id) =
-                        db::relink_candidate(conn, &path_str, &hash).unwrap_or(None)
+                        db::relink_candidate(conn, &path_str, &hash, &unlisted).unwrap_or(None)
                     {
                         // The same file at a new path: bring its row — and all
                         // the work on it — along, instead of indexing it as a
@@ -889,6 +1057,36 @@ mod tests {
         );
     }
 
+    /// A library on a whole drive has the drive's bin in it: what was binned
+    /// must not come back as new photos. Nor is a Mac's `._` file a photo.
+    #[test]
+    fn a_scan_leaves_the_bins_and_resource_forks_alone() {
+        let root = scratch("litter");
+        for f in [
+            "Karoo/DSC1.ARW",
+            "Karoo/._DSC1.ARW",
+            ".hidden/DSC2.ARW",
+            "$RECYCLE.BIN/S-1-5-21/$RAB12CD.ARW",
+            "System Volume Information/x.jpg",
+            ".Trash-1000/files/DSC3.ARW",
+            ".Trashes/501/DSC4.ARW",
+        ] {
+            fake_raw(&root.join(f));
+        }
+        let mut found: Vec<PathBuf> = find_photo_files(&root);
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                root.join(".hidden").join("DSC2.ARW"),
+                root.join("Karoo").join("DSC1.ARW")
+            ]
+        );
+        // A folder chosen by the user is walked whatever its name.
+        let bin = root.join(".Trash-1000");
+        assert_eq!(find_photo_files(&bin).len(), 1);
+    }
+
     /// Real files end to end: a JPEG with EXIF, a PNG with none, and a 16-bit
     /// TIFF, which has a raw's magic and must not be mistaken for one.
     #[test]
@@ -1047,6 +1245,188 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 2, "no new rows for the moved file");
+    }
+
+    /// Scans a folder renamed from `karoo` to `Karoo` where its photos can
+    /// still be opened by the old name.
+    #[cfg(any(unix, windows))]
+    fn scan_after_a_change_of_case(root: &Path, change: impl FnOnce(&Path, &Path)) {
+        let (old, new) = (root.join("karoo"), root.join("Karoo"));
+        let hash = fake_raw(&old.join("DSC00001.ARW"));
+        let mut conn = db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, rating)
+             VALUES (1, ?1, 'DSC00001.ARW', ?2, '2026-01-01', 5)",
+            params![old.join("DSC00001.ARW").to_string_lossy(), hash],
+        )
+        .unwrap();
+        change(&old, &new);
+        assert!(old.join("DSC00001.ARW").exists(), "opened by its old name");
+
+        let counts = scan_library(&mut conn, root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!((counts.relinked, counts.failed, counts.missing), (1, 0, 0));
+        assert_eq!(
+            path_of(&conn, 1),
+            new.join("DSC00001.ARW").to_string_lossy(),
+            "the same row, its rating with it"
+        );
+    }
+
+    /// A folder renamed only in its case keeps every photo's work, on the
+    /// drives that open a file by either spelling.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_folder_renamed_only_in_case_keeps_its_work() {
+        scan_after_a_change_of_case(&scratch("case"), |old, new| {
+            std::fs::rename(old, new).unwrap();
+        });
+    }
+
+    /// The same, on a drive that tells case apart: a link stands in for the
+    /// old spelling still opening the file.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_photo_still_open_by_its_old_name_is_relinked() {
+        scan_after_a_change_of_case(&scratch("case"), |old, new| {
+            std::fs::rename(old, new).unwrap();
+            std::os::unix::fs::symlink(new, old).unwrap();
+        });
+    }
+
+    /// A stand-in raw whose content is `what`, catalogued as photo `id` with
+    /// that rating.
+    fn rated(conn: &Connection, path: &Path, what: &str, id: i32, rating: i32) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, what).unwrap();
+        conn.execute(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, rating)
+             VALUES (?1, ?2, ?3, ?4, '2026-01-01', ?5)",
+            params![
+                id,
+                path.to_string_lossy(),
+                path.file_name().unwrap().to_string_lossy(),
+                quick_hash(path).unwrap(),
+                rating
+            ],
+        )
+        .unwrap();
+    }
+
+    /// What the file a photo is at holds now.
+    fn content_of(conn: &Connection, id: i32) -> String {
+        std::fs::read_to_string(path_of(conn, id)).unwrap_or_else(|_| "nowhere".into())
+    }
+
+    /// Two folders that swapped names, with the same camera names in both:
+    /// each photo's work stays with it, not with its name.
+    #[test]
+    fn photos_that_swap_names_keep_their_own_work() {
+        let root = scratch("swapped");
+        let mut conn = db::open_memory().unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        rated(&conn, &a.join("DSC1.ARW"), "the first frame", 1, 5);
+        rated(&conn, &b.join("DSC1.ARW"), "another frame", 2, 1);
+        let copy = db::create_variant(&mut conn, 1, None).unwrap();
+        std::fs::rename(&a, root.join("c")).unwrap();
+        std::fs::rename(&b, &a).unwrap();
+        std::fs::rename(root.join("c"), &b).unwrap();
+
+        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!((counts.relinked, counts.skipped), (2, 2));
+        assert_eq!((counts.failed, counts.missing), (0, 0));
+        assert_eq!(content_of(&conn, 1), "the first frame");
+        assert_eq!(content_of(&conn, copy), "the first frame");
+        assert_eq!(content_of(&conn, 2), "another frame");
+        // Settled: nothing left to do.
+        let again = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!((again.relinked, again.skipped), (0, 2));
+    }
+
+    /// A folder renamed, and a new shoot put under its old name with the
+    /// same camera names: the old photo goes with its folder, and the new
+    /// one does not inherit its work.
+    #[test]
+    fn a_new_folder_under_an_old_name_does_not_take_its_photos_work() {
+        let root = scratch("reused");
+        let mut conn = db::open_memory().unwrap();
+        let july = root.join("2024-07");
+        rated(&conn, &july.join("DSC1.ARW"), "skye", 1, 5);
+        std::fs::rename(&july, root.join("2024-07 Skye")).unwrap();
+        std::fs::create_dir_all(&july).unwrap();
+        std::fs::write(july.join("DSC1.ARW"), "somewhere else").unwrap();
+
+        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!(content_of(&conn, 1), "skye");
+        // The other is new: read, and a stand-in raw can't be.
+        assert_eq!((counts.relinked, counts.failed, counts.missing), (1, 1, 0));
+    }
+
+    /// The first file deleted and the rest numbered down by one: every
+    /// photo follows its file, and the deleted one is missing, not given
+    /// someone else's file.
+    #[test]
+    fn files_numbered_again_keep_their_own_work() {
+        let root = scratch("renumbered");
+        let mut conn = db::open_memory().unwrap();
+        let at = |n: i32| root.join(format!("DSC{n}.ARW"));
+        for n in 1..=4 {
+            rated(&conn, &at(n), &format!("frame {n}"), n, n);
+        }
+        std::fs::remove_file(at(1)).unwrap();
+        for n in 2..=4 {
+            std::fs::rename(at(n), at(n - 1)).unwrap();
+        }
+
+        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!((counts.relinked, counts.failed, counts.missing), (3, 0, 1));
+        for n in 2..=4 {
+            assert_eq!(content_of(&conn, n), format!("frame {n}"));
+        }
+        assert!(missing(&conn, 1));
+        // Out of the bin again, under a name of its own: found.
+        std::fs::write(root.join("DSC9.ARW"), "frame 1").unwrap();
+        conn.execute(
+            "UPDATE photos SET file_hash = ?1 WHERE id = 1",
+            params![quick_hash(&root.join("DSC9.ARW")).unwrap()],
+        )
+        .unwrap();
+        scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!(content_of(&conn, 1), "frame 1");
+        assert!(!missing(&conn, 1));
+    }
+
+    /// Content that could be either of two photos' moves neither: both
+    /// names keep what they had, as before.
+    #[test]
+    fn a_name_change_that_could_be_two_photos_moves_neither() {
+        let root = scratch("either");
+        let mut conn = db::open_memory().unwrap();
+        let (a, b) = (
+            root.join("a").join("DSC1.ARW"),
+            root.join("b").join("DSC1.ARW"),
+        );
+        for (id, path) in [(1, &a), (2, &b)] {
+            rated(&conn, path, "imported twice", id, id);
+        }
+        // Copies keep their time, and with it their quick hash.
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for path in [&a, &b] {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(when).unwrap();
+        }
+        conn.execute(
+            "UPDATE photos SET file_hash = ?1",
+            params![quick_hash(&a).unwrap()],
+        )
+        .unwrap();
+        std::fs::rename(&a, root.join("a").join("DSC2.ARW")).unwrap();
+        std::fs::write(&a, "one more").unwrap();
+        std::fs::write(&b, "and another").unwrap();
+
+        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!(counts.relinked, 0);
+        assert_eq!(path_of(&conn, 1), a.to_string_lossy());
+        assert_eq!(path_of(&conn, 2), b.to_string_lossy());
     }
 
     /// The pinned hash is the one every catalogue already holds: the
@@ -1244,7 +1624,7 @@ mod tests {
         std::fs::rename(&a, &elsewhere).unwrap();
 
         assert_eq!(
-            db::relink_candidate(&conn, &elsewhere.to_string_lossy(), &hash).unwrap(),
+            db::relink_candidate(&conn, &elsewhere.to_string_lossy(), &hash, &|_| false).unwrap(),
             None
         );
     }

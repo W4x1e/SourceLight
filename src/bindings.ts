@@ -3840,6 +3840,10 @@ export type XmpImport = {
 	 *  step of Undo puts them all back.
 	 */
 	verdictsChanged: number,
+	/**  Sidecars that are there and couldn't be read, and left as they were. */
+	unreadable: number,
+	/**  The first of those by name, with why: they tend to share a cause. */
+	firstUnreadable: string | null,
 };
 
 /* Tauri Specta runtime */

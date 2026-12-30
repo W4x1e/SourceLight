@@ -155,6 +155,7 @@ export default {
   "transfer.summary.sidecarsWrote": { one: "Se escribió {count} archivo auxiliar", other: "Se escribieron {count} archivos auxiliares" },
   "transfer.summary.noSidecars": "No se encontraron archivos auxiliares .xmp",
   "transfer.summary.sidecarsRead": { one: "Se leyó {count} archivo auxiliar", other: "Se leyeron {count} archivos auxiliares" },
+  "transfer.summary.sidecarsUnreadable": { one: "{count} no se pudo leer ({first})", other: "{count} no se pudieron leer ({first})" },
   "transfer.summary.namesAdded": { one: "{count} nombre añadido a Personas", other: "{count} nombres añadidos a Personas" },
   "transfer.summary.facesKept": {
     one: "{count} rostro ya tiene otro nombre; se conserva",
