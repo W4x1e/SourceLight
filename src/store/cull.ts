@@ -4,12 +4,17 @@ import { t } from "../i18n";
 import { humanBytes } from "../lib/format";
 import { trashName } from "../lib/platform";
 import type { Photo } from "../types";
+import { errorText } from "../lib/aiReady";
 import { DUPLICATE_THRESHOLD } from "./compare";
+import { noteVerdict } from "./library";
 import type { Slice } from "./types";
 
 /**
  * Cull: its preferences, its place in the queue, and the suggested verdicts.
  */
+
+/** Orders `loadCullGroups` responses: only the latest set's bursts land. */
+let groupsSeq = 0;
 
 /**
  * A cull pass's place in its queue.
@@ -81,11 +86,14 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,
   loadCullGroups: async () => {
+    const mine = ++groupsSeq;
     try {
       // The frames being culled, not the whole library.
       const scope = (get().searchResults ?? get().photos).map((p) => p.id);
-      set({ cullGroups: await api.duplicateGroups(DUPLICATE_THRESHOLD, scope) });
+      const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, scope);
+      if (mine === groupsSeq) set({ cullGroups: groups });
     } catch (e) {
+      if (mine !== groupsSeq) return;
       console.error("burst grouping for suggestions failed", e);
       // Without bursts every frame is judged on its own — still useful, so
       // suggest on rather than fail the whole feature.
@@ -98,7 +106,8 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       await api.setFlags(flags, what ?? null, suggested);
     } catch (e) {
       console.error("accepting suggestions failed", e);
-      set({ error: String(e) });
+      // A toast: Compare covers the error banner (see `compareApply`).
+      toast(errorText(e), "error");
       return false;
     }
     // Patched in place, like `compareApply`, so the frame on screen stays put.
@@ -107,6 +116,7 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       const flag = byId.get(p.id);
       return flag === undefined ? p : { ...p, flag, flagSuggested: suggested && flag !== 0 };
     };
+    noteVerdict(apply);
     const compare = get().compare;
     set({
       photos: get().photos.map(apply),

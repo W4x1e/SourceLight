@@ -3,8 +3,10 @@ import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
 import { comboToLabel } from "../lib/keymap";
 import { resolveAll, type ResolveOptions } from "../lib/resolveDuplicates";
+import { errorText } from "../lib/aiReady";
 import { hydrateGroups, keepPlan, orderGroupsBySharpness, stepIndex } from "../lib/survey";
 import { type Photo, isFilterEmpty } from "../types";
+import { noteVerdict } from "./library";
 import type { Slice, State } from "./types";
 
 /**
@@ -79,8 +81,9 @@ export interface CompareSlice {
    *  photo so the keyboard always has a target. */
   compareGoTo: (index: number) => void;
   compareFocus: (photoId: number) => void;
-  /** Write attributes to photos and patch them in place everywhere they appear. */
-  compareApply: (photoIds: number[], patch: PhotoPatch) => Promise<void>;
+  /** Write attributes to photos and patch them in place everywhere they
+   *  appear. False, with the reason in a toast, when they could not be saved. */
+  compareApply: (photoIds: number[], patch: PhotoPatch) => Promise<boolean>;
   /** Resolve a set: pick this one, reject the rest, move on. */
   compareKeep: (photoId: number) => Promise<void>;
   /** Reject every extra in the set, keeping the given frame untouched (no pick
@@ -142,7 +145,8 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       });
     } catch (e) {
       console.error("duplicate review failed", e);
-      set({ error: String(e) });
+      // A toast: Compare, open while the similarity changes, covers the banner.
+      toast(errorText(e), "error");
     } finally {
       set({ compareBusy: false });
     }
@@ -184,7 +188,7 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
   },
 
   compareApply: async (photoIds, patch) => {
-    if (photoIds.length === 0) return;
+    if (photoIds.length === 0) return true;
     try {
       if (patch.flag !== undefined) await api.setFlag(photoIds, patch.flag);
       if (patch.rating !== undefined) await api.setRating(photoIds, patch.rating);
@@ -196,15 +200,23 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       }
     } catch (e) {
       console.error("compare apply failed", e);
-      set({ error: String(e) });
-      return;
+      // A toast, not the error banner: that is behind the Lightbox, Compare
+      // and the slideshow, where a verdict that wasn't saved said nothing.
+      toast(errorText(e), "error");
+      return false;
     }
     // Patch rather than reload: a cull decision must not make the frame you
     // are looking at jump. The same photo can be on screen more than once
     // (a compare set or a workspace's Lightbox set, and the grid behind
     // it), so every copy is updated.
     const touched = new Set(photoIds);
-    const apply = (p: Photo): Photo => (touched.has(p.id) ? { ...p, ...patch } : p);
+    const apply = (p: Photo): Photo => {
+      if (!touched.has(p.id)) return p;
+      // A flag changed by hand is the person's own, whoever set the last one.
+      const byHand = patch.flag !== undefined && patch.flag !== p.flag;
+      return { ...p, ...patch, ...(byHand ? { flagSuggested: false } : {}) };
+    };
+    noteVerdict(apply);
     const show = get().slideshow;
     if (show) set({ slideshow: { photos: show.photos.map(apply) } });
     const compare = get().compare;
@@ -214,6 +226,7 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       lightboxSet: get().lightboxSet?.map(apply) ?? null,
       compare: compare ? { ...compare, sets: compare.sets.map((s) => s.map(apply)) } : null,
     });
+    return true;
   },
 
   compareKeep: async (photoId) => {
@@ -225,9 +238,10 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       photoId,
     );
     // Flags, not deletion: the decision stays visible, filterable and
-    // reversible, and removing files remains the user's own step.
-    await get().compareApply([plan.keep], { flag: 1 });
-    await get().compareApply(plan.reject, { flag: -1 });
+    // reversible, and removing files remains the user's own step. One change,
+    // so one Undo takes the whole decision back.
+    const flags = [{ id: plan.keep, flag: 1 }, ...plan.reject.map((id) => ({ id, flag: -1 }))];
+    if (!(await get().acceptSuggestions(flags, "Flag"))) return;
     // Straight on to the next set — the point of the view is a fast pass
     // through many groups. The last set stays put rather than closing, so a
     // final decision is still visible when it lands.
@@ -246,7 +260,7 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       keeperId,
     );
     if (reject.length === 0) return;
-    await get().compareApply(reject, { flag: -1 });
+    if (!(await get().compareApply(reject, { flag: -1 }))) return;
     get().compareGoTo(compare.index + 1);
   },
 
