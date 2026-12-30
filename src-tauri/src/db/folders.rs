@@ -404,11 +404,6 @@ fn move_shoots(tx: &Connection, old: &str, new: &str) -> Result<()> {
 /// matches back row for row. `None` when nothing matches, when more than one
 /// row does (the same card imported twice, both copies moved: guessing would
 /// swap their work), or when a row already sits at `new_path`.
-///
-/// `unlisted` says whether the scan has walked the place a path is in and
-/// found nothing by that exact name. Windows and Mac drives still open a file
-/// by its old name after `karoo` becomes `Karoo`, so whether it exists does not
-/// tell a rename: every photo in the folder came back as new, without its work.
 /// Whether the place a photo was kept is reachable now: its library folder,
 /// or, for a photo in none, the volume it was on.
 fn where_it_was_is_online(path: &str, folder: Option<&str>) -> bool {
@@ -442,6 +437,10 @@ fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
     Some(root)
 }
 
+/// `unlisted` says whether the scan has walked the place a path is in and
+/// found nothing by that exact name. Windows and Mac drives still open a file
+/// by its old name after `karoo` becomes `Karoo`, so whether it exists does not
+/// tell a rename: every photo in the folder came back as new, without its work.
 pub fn relink_candidate(
     conn: &Connection,
     new_path: &str,
