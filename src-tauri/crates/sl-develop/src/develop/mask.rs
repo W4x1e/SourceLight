@@ -741,6 +741,47 @@ pub fn coverage_layers(masks: &[Mask]) -> Vec<(u32, CoverageSource<'_>)> {
     out
 }
 
+/// Whether any coverage layer is a model's rather than a brush's.
+pub fn has_ai_coverage(masks: &[Mask]) -> bool {
+    masks
+        .iter()
+        .take(MAX_MASKS)
+        .flat_map(|m| &m.components)
+        .any(|c| matches!(c.shape, MaskShape::Ai { .. }))
+}
+
+/// What [`coverage_layers`] would build, as a number: the same for two edits
+/// whose brushed and AI components are the same, whatever else differs, so a
+/// slider moved beside a mask can use the layers already on the GPU.
+pub fn coverage_key(masks: &[Mask]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    let mut ci = 0usize;
+    for c in masks.iter().take(MAX_MASKS).flat_map(|m| &m.components) {
+        if ci >= MAX_COMPONENTS {
+            break;
+        }
+        ci += 1;
+        match &c.shape {
+            MaskShape::Brush { strokes } => {
+                (0u8, strokes.len()).hash(&mut h);
+                for s in strokes {
+                    for v in [s.x, s.y, s.radius, s.hardness] {
+                        v.to_bits().hash(&mut h);
+                    }
+                    s.erase.hash(&mut h);
+                }
+            }
+            MaskShape::Ai {
+                width, height, rle, ..
+            } => (1u8, width, height, rle).hash(&mut h),
+            // No layer, so where it is changes nothing here.
+            _ => {}
+        }
+    }
+    h.finish()
+}
+
 /// Run-length encodes an 8-bit coverage buffer: pairs of `[run(1..=255), value]`.
 /// Coverage is mostly long runs of 0 and 255 with thin soft edges, so this is a
 /// large win over raw bytes and keeps an AI mask small in the stack JSON.
@@ -1030,6 +1071,37 @@ mod tests {
             matches!(layers[1].1, CoverageSource::Ai { .. }),
             "layer 1 is the AI source"
         );
+    }
+
+    #[test]
+    fn the_coverage_key_follows_the_layers_and_nothing_else() {
+        let brush = |xs: &[f32]| {
+            Mask::single(MaskShape::Brush {
+                strokes: xs
+                    .iter()
+                    .map(|&x| Stroke {
+                        x,
+                        y: 0.5,
+                        radius: 0.1,
+                        hardness: 0.5,
+                        erase: false,
+                    })
+                    .collect(),
+            })
+        };
+        let base = coverage_key(&[brush(&[0.2]), brush(&[0.8])]);
+        let mut graded = brush(&[0.2]);
+        graded.adjustments.exposure = 1.0;
+        let same = [graded, Mask::single(radial()), brush(&[0.8])];
+        assert_eq!(coverage_key(&same), base);
+        for other in [
+            vec![brush(&[0.2])],
+            vec![brush(&[0.8]), brush(&[0.2])],
+            vec![brush(&[0.2, 0.8])],
+            vec![brush(&[0.2]), brush(&[0.81])],
+        ] {
+            assert_ne!(coverage_key(&other), base, "{other:?}");
+        }
     }
 
     #[test]

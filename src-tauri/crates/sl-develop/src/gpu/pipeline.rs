@@ -40,6 +40,21 @@ pub const PROXY_EDGE: u32 = 1400;
 /// uploading cheap while staying smooth under the sampler.
 const MASK_COVERAGE_EDGE: u32 = 512;
 
+/// The same with a model's mask among them. Its edge follows hair and
+/// branches, not a brush, and is kept at this size (`develop::ai`): halved, it
+/// left a soft rim round the subject, twelve pixels wide in a 24 MP export.
+const AI_COVERAGE_EDGE: u32 = 1024;
+
+/// Sets of coverage layers kept on the GPU: this edit's, the one a split
+/// view shows beside it, and one to step back to.
+const COVERAGE_KEPT: usize = 3;
+
+/// The coverage layers of one edit's masks at one size, as uploaded.
+struct Coverage {
+    key: (u64, u32, u32),
+    texture: wgpu::Texture,
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct MosaicParams {
@@ -155,6 +170,10 @@ pub struct Pipeline {
     /// (identity) and rewritten only when an active LUT is rendered.
     lut_3d: wgpu::Texture,
     lut_3d_view: wgpu::TextureView,
+    /// Brushed and AI masks as uploaded, newest last. Drawing a mask's strokes
+    /// again for every frame made every slider lag on a photo with a lot of
+    /// brushwork, the histogram beside it as well.
+    coverage: std::sync::Mutex<Vec<Coverage>>,
 }
 
 /// One photo, demosaiced and resident on the GPU.
@@ -1003,6 +1022,7 @@ impl Pipeline {
             channel_lut_view,
             lut_3d,
             lut_3d_view,
+            coverage: std::sync::Mutex::default(),
         };
         pipeline.upload_lut_3d(
             gpu,
@@ -1824,6 +1844,96 @@ impl Pipeline {
         target
     }
 
+    /// The masks' coverage as a texture array: one layer per brush *or AI*
+    /// component. Brush layers are rasterised on the CPU from strokes; AI layers
+    /// are decoded from their stored bitmap and resized to fit. 1x1 when there are
+    /// none, so the common case allocates almost nothing. Sized to the frame's
+    /// aspect so a round brush stays round. Made only when the strokes or the
+    /// size change.
+    fn coverage(
+        &self,
+        gpu: &Gpu,
+        masks: &[crate::develop::mask::Mask],
+        (fw, fh): (u32, u32),
+    ) -> wgpu::Texture {
+        use crate::develop::mask;
+        let edge = if mask::has_ai_coverage(masks) {
+            AI_COVERAGE_EDGE
+        } else {
+            MASK_COVERAGE_EDGE
+        };
+        let (cw, ch) = fit_within(fw, fh, edge);
+        let key = (mask::coverage_key(masks), cw, ch);
+        let mut kept = self.coverage.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = kept.iter().position(|c| c.key == key) {
+            let found = kept.remove(at);
+            let texture = found.texture.clone();
+            kept.push(found);
+            return texture;
+        }
+        #[cfg(test)]
+        COVERAGE_MADE.with(|n| n.set(n.get() + 1));
+        let layers = mask::coverage_layers(masks);
+        let (cw, ch) = if layers.is_empty() { (1, 1) } else { (cw, ch) };
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mask coverage"),
+            size: wgpu::Extent3d {
+                width: cw,
+                height: ch,
+                depth_or_array_layers: layers.len().max(1) as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (layer, source) in &layers {
+            let bytes = match source {
+                crate::develop::mask::CoverageSource::Brush(strokes) => {
+                    crate::develop::mask::rasterize(strokes, cw, ch)
+                }
+                crate::develop::mask::CoverageSource::Ai {
+                    data,
+                    width,
+                    height,
+                } => crate::develop::mask::resize_coverage(data, *width, *height, cw, ch),
+            };
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: *layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(cw),
+                    rows_per_image: Some(ch),
+                },
+                wgpu::Extent3d {
+                    width: cw,
+                    height: ch,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        if kept.len() == COVERAGE_KEPT {
+            kept.remove(0);
+        }
+        kept.push(Coverage {
+            key,
+            texture: texture.clone(),
+        });
+        texture
+    }
+
     /// Uploads the per-frame tables and builds the develop pass's bind group.
     ///
     /// Shared by the offscreen and direct paths so the two cannot drift: every
@@ -1982,68 +2092,7 @@ impl Pipeline {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        // Coverage texture array: one layer per brush *or AI* component. Brush
-        // layers are rasterised on the CPU from strokes; AI layers are decoded
-        // from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
-        // layers so the binding matches the shader's indexing; 1x1 when there are
-        // none, so the common case allocates almost nothing. Sized to the frame
-        // aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
-        let coverage_layers = crate::develop::mask::coverage_layers(&stack.masks);
-        let (cw, ch) = if coverage_layers.is_empty() {
-            (1, 1)
-        } else {
-            let (fw, fh) = session.framed_size(stack);
-            fit_within(fw, fh, MASK_COVERAGE_EDGE)
-        };
-        let coverage = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mask coverage"),
-            size: wgpu::Extent3d {
-                width: cw,
-                height: ch,
-                depth_or_array_layers: crate::develop::mask::MAX_COMPONENTS as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (layer, source) in &coverage_layers {
-            let bytes = match source {
-                crate::develop::mask::CoverageSource::Brush(strokes) => {
-                    crate::develop::mask::rasterize(strokes, cw, ch)
-                }
-                crate::develop::mask::CoverageSource::Ai {
-                    data,
-                    width,
-                    height,
-                } => crate::develop::mask::resize_coverage(data, *width, *height, cw, ch),
-            };
-            gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &coverage,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: *layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(cw),
-                    rows_per_image: Some(ch),
-                },
-                wgpu::Extent3d {
-                    width: cw,
-                    height: ch,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        let coverage = self.coverage(gpu, &stack.masks, session.framed_size(stack));
         let coverage_view = coverage.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -2494,6 +2543,12 @@ fn linear_pixel(px: &[u16], p: &MosaicParams) -> [f32; 3] {
     let k = saturated * neutralish;
     let peak = v[0].max(v[1]).max(v[2]);
     v.map(|c| c + (peak - c) * k)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread built masks' coverage.
+    static COVERAGE_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -4413,6 +4468,94 @@ mod tests {
 
     /// A mask's own clarity, whites and blacks act like the global ones
     /// where it covers, and a mask elsewhere leaves the pixels alone.
+    #[test]
+    fn masks_are_drawn_once_and_ai_edges_kept_sharp() {
+        use crate::develop::mask::{encode_ai, LocalAdjustments, Mask, MaskShape, Stroke};
+        let Some(gpu) = gpu() else { return };
+        let raw = wide_sensor(1024, 64);
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline.prepare(gpu, &raw).expect("prepare");
+        let brush = |xs: &[f32], exposure: f32| Mask {
+            adjustments: LocalAdjustments {
+                exposure,
+                ..Default::default()
+            },
+            ..Mask::single(MaskShape::Brush {
+                strokes: xs
+                    .iter()
+                    .map(|&x| Stroke {
+                        x,
+                        y: 0.5,
+                        radius: 0.05,
+                        hardness: 0.5,
+                        erase: false,
+                    })
+                    .collect(),
+            })
+        };
+        let render = |stack: &EditStack| {
+            let before = COVERAGE_MADE.with(|n| n.get());
+            let px = pipeline
+                .render_to_pixels(gpu, &session, stack, 1024, 64)
+                .expect("render");
+            (px, COVERAGE_MADE.with(|n| n.get()) - before)
+        };
+        let with = |masks: Vec<Mask>, exposure: f32| EditStack {
+            masks,
+            exposure,
+            ..Default::default()
+        };
+        assert_eq!(render(&with(vec![brush(&[0.3], 1.0)], 0.0)).1, 1);
+        assert_eq!(
+            render(&with(vec![brush(&[0.3], 1.0)], 0.5)).1,
+            0,
+            "a slider"
+        );
+        assert_eq!(
+            render(&with(vec![brush(&[0.3], 2.0)], 0.5)).1,
+            0,
+            "the mask's own"
+        );
+        let (dabbed, made) = render(&with(vec![brush(&[0.3, 0.7], 2.0)], 0.5));
+        assert_eq!(made, 1, "a new dab");
+        // From the kept layers, the picture is the one a fresh pipeline makes.
+        let fresh = Pipeline::new(gpu);
+        let again = fresh
+            .render_to_pixels(
+                gpu,
+                &session,
+                &with(vec![brush(&[0.3, 0.7], 2.0)], 0.5),
+                1024,
+                64,
+            )
+            .expect("render");
+        assert_eq!(dabbed, again);
+
+        // A model's hard edge, a pixel wide at 1024, stays that sharp.
+        let matte: Vec<u8> = (0..1024 * 64)
+            .map(|i| if i % 1024 < 511 { 0 } else { 255 })
+            .collect();
+        let ai = Mask {
+            adjustments: LocalAdjustments {
+                exposure: 2.0,
+                ..Default::default()
+            },
+            ..Mask::single(MaskShape::Ai {
+                label: "Subject".into(),
+                width: 1024,
+                height: 64,
+                rle: encode_ai(&matte),
+            })
+        };
+        let (px, _) = render(&with(vec![ai], 0.0));
+        let at = |x: usize| px[(32 * 1024 + x) * 4 + 1] as i32;
+        let between = (480..540)
+            .filter(|&x| (at(x) - at(400)).abs() > 6 && (at(x) - at(600)).abs() > 6)
+            .count();
+        assert!(at(600) > at(400) + 20, "the mask lifts its side");
+        assert!(between <= 1, "{between} pixels of soft edge");
+    }
+
     #[test]
     fn a_mask_carries_clarity_and_endpoints() {
         let Some(gpu) = gpu() else { return };
