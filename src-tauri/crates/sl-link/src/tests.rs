@@ -81,6 +81,7 @@ impl Service for Library {
                                 flag: 0,
                                 edit_tag: None,
                                 edit_on: sl_protocol::EditOn::Raw,
+                                image_tag: None,
                             }]
                         } else {
                             Vec::new()

@@ -18,9 +18,19 @@ pub struct Replica {
 
 /// A grid tile: what the grid and culling need, in display order: id, flag,
 /// rating, whether it is edited, where it can be edited (`EDIT_*`), the
-/// computer's tag for its edits (for the loupe's edited preview), and when it
-/// was taken (for the grid's month headings and the loupe).
-pub type Tile = (i64, i8, u8, bool, u8, Option<String>, Option<String>);
+/// computer's tag for its edits (for the loupe's edited preview), when it was
+/// taken (for the grid's month headings and the loupe), and the computer's tag
+/// for its images (in their addresses, so a new image is a new address).
+pub type Tile = (
+    i64,
+    i8,
+    u8,
+    bool,
+    u8,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// Where a library photo can be edited, as kept (sl-protocol's `EditOn`):
 /// not said, here too, a raw (on the computer), or on the computer only.
@@ -81,7 +91,9 @@ const SCHEMA: &str = "
         -- The computer's tag for its edits (none when unedited), and where
         -- it can be edited (EDIT_*).
         edit_tag TEXT,
-        edit_on  INTEGER NOT NULL DEFAULT 0
+        edit_on  INTEGER NOT NULL DEFAULT 0,
+        -- The computer's tag for its thumbnail and preview.
+        image_tag TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_photos_captured ON photos(captured DESC, id DESC);
     CREATE TABLE IF NOT EXISTS meta (
@@ -133,6 +145,15 @@ fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
             )?;
         }
         conn.pragma_update(None, "user_version", 1)?;
+    }
+    if version < 2 {
+        let old = !conn
+            .prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name = 'image_tag'")?
+            .exists([])?;
+        if old {
+            conn.execute_batch("ALTER TABLE photos ADD COLUMN image_tag TEXT;")?;
+        }
+        conn.pragma_update(None, "user_version", 2)?;
     }
     Ok(())
 }
@@ -205,18 +226,29 @@ impl Replica {
 
     /// Applies one page of the change feed. Local decisions not yet sent keep
     /// their value: the desktop's echo of an older state must not undo a tap
-    /// made since.
-    pub fn apply(&mut self, rows: &[PhotoRow], removed: &[i64], next: i64) -> rusqlite::Result<()> {
+    /// made since. Returns the photos whose images are others now, for the
+    /// cache to let go of the ones it has.
+    pub fn apply(
+        &mut self,
+        rows: &[PhotoRow],
+        removed: &[i64],
+        next: i64,
+    ) -> rusqlite::Result<Vec<i64>> {
         let tx = self.conn.transaction()?;
+        let mut other_images = Vec::new();
         {
+            let mut had = tx.prepare(
+                "SELECT 1 FROM photos WHERE id = ?1 AND ?2 IS NOT NULL AND image_tag IS NOT ?2",
+            )?;
             let mut upsert = tx.prepare(
                 "INSERT INTO photos (id, filename, captured, width, height, rating, flag,
-                                     edit_tag, edit_on)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                                     edit_tag, edit_on, image_tag)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(id) DO UPDATE SET
                     filename = excluded.filename, captured = excluded.captured,
                     width = excluded.width, height = excluded.height,
                     edit_tag = excluded.edit_tag, edit_on = excluded.edit_on,
+                    image_tag = excluded.image_tag,
                     rating = CASE WHEN EXISTS (SELECT 1 FROM pending p
                                  WHERE p.id = excluded.id AND p.rating IS NOT NULL)
                              THEN photos.rating ELSE excluded.rating END,
@@ -225,6 +257,9 @@ impl Replica {
                            THEN photos.flag ELSE excluded.flag END",
             )?;
             for r in rows {
+                if had.exists(params![r.id, r.image_tag])? {
+                    other_images.push(r.id);
+                }
                 upsert.execute(params![
                     r.id,
                     r.filename,
@@ -234,7 +269,8 @@ impl Replica {
                     r.rating,
                     r.flag,
                     r.edit_tag,
-                    edit_on_code(r.edit_on)
+                    edit_on_code(r.edit_on),
+                    r.image_tag
                 ])?;
             }
             let mut remove = tx.prepare("DELETE FROM photos WHERE id = ?1")?;
@@ -251,7 +287,8 @@ impl Replica {
             }
         }
         Self::set_meta(&tx, "cursor", &next.to_string())?;
-        tx.commit()
+        tx.commit()?;
+        Ok(other_images)
     }
 
     pub fn count(&self) -> rusqlite::Result<u32> {
@@ -267,7 +304,7 @@ impl Replica {
                     COALESCE((SELECT e.stack IS NOT NULL FROM lib_edits e
                               WHERE e.id = p.id AND e.pending = 1),
                              p.edit_tag IS NOT NULL),
-                    p.edit_on, p.edit_tag, p.captured
+                    p.edit_on, p.edit_tag, p.captured, p.image_tag
              FROM photos p ORDER BY p.captured DESC, p.id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -279,6 +316,7 @@ impl Replica {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
             ))
         })?;
         rows.collect()
@@ -469,6 +507,16 @@ impl Replica {
         Ok((verdicts, last))
     }
 
+    /// `ms` as the phone's own date and time, `2026-10-02 14:05`: a name for
+    /// a track nobody was there to name.
+    pub fn local_time(&self, ms: i64) -> rusqlite::Result<String> {
+        self.conn.query_row(
+            "SELECT strftime('%Y-%m-%d %H:%M', ?1 / 1000, 'unixepoch', 'localtime')",
+            [ms],
+            |r| r.get(0),
+        )
+    }
+
     pub fn add_track(
         &mut self,
         file: &str,
@@ -507,16 +555,6 @@ impl Replica {
     pub fn track_sent(&mut self, id: i64) -> rusqlite::Result<()> {
         self.conn
             .execute("UPDATE tracks SET sent = 1 WHERE id = ?1", [id])?;
-    /// `ms` as the phone's own date and time, `2026-10-02 14:05`: a name for
-    /// a track nobody was there to name.
-    pub fn local_time(&self, ms: i64) -> rusqlite::Result<String> {
-        self.conn.query_row(
-            "SELECT strftime('%Y-%m-%d %H:%M', ?1 / 1000, 'unixepoch', 'localtime')",
-            [ms],
-            |r| r.get(0),
-        )
-    }
-
         Ok(())
     }
 
@@ -552,7 +590,34 @@ mod tests {
             flag,
             edit_tag: None,
             edit_on: EditOn::Phone,
+            image_tag: None,
         }
+    }
+
+    /// A file replaced on the computer, or its id another photo's now: the
+    /// images kept here are let go. A rating, or an older computer that
+    /// doesn't say, lets go of nothing.
+    #[test]
+    fn a_photo_with_other_images_is_named() {
+        let mut r = Replica::memory();
+        r.reset("cat").unwrap();
+        let with = |tag: Option<&str>, rating| PhotoRow {
+            image_tag: tag.map(Into::into),
+            rating,
+            ..row(1, "2026-07-01 10:00:00", 0)
+        };
+        assert!(r.apply(&[with(Some("a"), 0)], &[], 1).unwrap().is_empty());
+        assert!(r.apply(&[with(Some("a"), 3)], &[], 2).unwrap().is_empty());
+        assert_eq!(r.apply(&[with(Some("b"), 3)], &[], 3).unwrap(), [1]);
+        assert_eq!(r.tiles().unwrap()[0].7.as_deref(), Some("b"));
+        assert!(r.apply(&[with(None, 3)], &[], 4).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_time_reads_as_a_name() {
+        let name = Replica::memory().local_time(1_791_019_815_000).unwrap();
+        assert!(name.starts_with("2026-10-0"), "{name}");
+        assert_eq!(name.len(), 16, "{name}");
     }
 
     #[test]
@@ -594,13 +659,6 @@ mod tests {
         r.apply(&[row(1, "2026-07-01 10:00:00", 0)], &[], 2)
             .unwrap();
         assert_eq!(tiles6(&r), [(1, -1, 0, false, EDIT_PHONE, None)]);
-    #[test]
-    fn a_time_reads_as_a_name() {
-        let name = Replica::memory().local_time(1_791_019_815_000).unwrap();
-        assert!(name.starts_with("2026-10-0"), "{name}");
-        assert_eq!(name.len(), 16, "{name}");
-    }
-
 
         let (verdicts, last) = r.pending().unwrap();
         assert_eq!(verdicts.len(), 1);

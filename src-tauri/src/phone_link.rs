@@ -55,6 +55,8 @@ pub struct PhoneRow {
     /// See [`edit_tag`].
     pub edit_tag: Option<String>,
     pub edit_on: EditOn,
+    /// See [`image_tag`].
+    pub image_tag: Option<String>,
 }
 
 /// Where a photo can be edited, for a phone (sl-protocol's `EditOn`).
@@ -100,6 +102,19 @@ pub fn phone_can_show(stack: &EditStack) -> bool {
 /// knows from the change feed whether they are still current.
 pub fn edit_tag(settings: Option<&str>) -> Option<String> {
     settings.map(|json| crate::hashing::sha256_hex(json.as_bytes())[..16].to_string())
+}
+
+/// A short name for a photo's thumbnail and preview, which changes when they
+/// do: their files are named by the photo's content, so a file replaced on
+/// disk, and another photo under a deleted one's id, both change it. A phone
+/// keeps the images by id, and knows from this to fetch them again.
+pub fn image_tag(thumb: Option<&str>, preview: Option<&str>) -> Option<String> {
+    let name = |path: Option<&str>| {
+        let file = path.and_then(|p| p.rsplit(['/', '\\']).next());
+        file.unwrap_or_default().to_string()
+    };
+    let names = format!("{}|{}", name(thumb), name(preview));
+    (names != "|").then(|| crate::hashing::sha256_hex(names.as_bytes())[..16].to_string())
 }
 
 /// A library photo's edits as stored, and where it can be edited, for a
@@ -1062,6 +1077,7 @@ mod live {
                 }
                 // Not edited: the preview is the photo as it is.
                 Ok(Some((None, _))) => match db::photo_image_path(&conn, id, true) {
+                        image_tag: r.image_tag,
                     Ok(Some(path)) => match std::fs::read(&path) {
                         Ok(jpeg) => (Response::Image, jpeg),
                         Err(_) => refuse(Refusal::NotFound),
@@ -1586,6 +1602,36 @@ mod tests {
 
     #[test]
     fn missing_photos_and_copies_are_removals() {
+    /// A file replaced on disk, and a deleted photo's id used again, each
+    /// reach the phone as different images; a rating doesn't.
+    #[test]
+    fn the_feed_says_when_a_photos_images_are_others() {
+        let conn = catalogue();
+        photo(&conn, 1, "a.jpg");
+        let images = |hash: &str| {
+            conn.execute(
+                "UPDATE photos SET thumb_path = ?1, preview_path = ?2 WHERE id = 1",
+                [format!("C:\\t\\{hash}.jpg"), format!("C:\\t\\{hash}-p.jpg")],
+            )
+            .unwrap();
+        };
+        let tag = || {
+            let page = db::changes_since(&conn, -1, 100).unwrap();
+            page.rows[0].image_tag.clone()
+        };
+        assert_eq!(tag(), None, "no images yet");
+        images("aaaa");
+        let first = tag();
+        assert!(first.is_some());
+        db::set_flag(&conn, 1, 1).unwrap();
+        assert_eq!(tag(), first);
+        images("bbbb");
+        assert_ne!(tag(), first);
+        // The data folder moving is not a new image.
+        let moved = image_tag(Some("D:/n/bbbb.jpg"), Some("D:/n/bbbb-p.jpg"));
+        assert_eq!(tag(), moved);
+    }
+
         let conn = catalogue();
         photo(&conn, 1, "a.ARW");
         photo(&conn, 2, "b.ARW");

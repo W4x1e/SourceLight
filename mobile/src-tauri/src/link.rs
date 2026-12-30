@@ -209,7 +209,7 @@ impl Link {
             else {
                 return Err(format!("unexpected answer to changes: {response:?}"));
             };
-            {
+            let other_images = {
                 let mut replica = self.replica.lock().unwrap();
                 let known = replica.catalogue().map_err(|e| e.to_string())?;
                 // Another library, or this one went back in time (a restored
@@ -221,9 +221,9 @@ impl Link {
                 }
                 replica
                     .apply(&rows, &removed, next)
-                    .map_err(|e| e.to_string())?;
-            }
-            for id in &removed {
+                    .map_err(|e| e.to_string())?
+            };
+            for id in removed.iter().chain(&other_images) {
                 self.cache.forget(*id);
             }
             changed += (rows.len() + removed.len()) as u32;

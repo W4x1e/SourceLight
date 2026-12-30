@@ -232,6 +232,12 @@ pub struct PhotoRow {
     /// Where it can be edited.
     #[serde(default)]
     pub edit_on: EditOn,
+    /// Names the photo's thumbnail and preview, and changes when they are
+    /// made again (the file was replaced) or the id is another photo's now:
+    /// a phone lets go of the images it kept under the old one. None from a
+    /// computer that doesn't say.
+    #[serde(default)]
+    pub image_tag: Option<String>,
 }
 
 /// Where a library photo can be edited.
@@ -472,6 +478,7 @@ mod tests {
                 flag: -1,
                 edit_tag: Some("9f86d081884c7d65".into()),
                 edit_on: EditOn::Raw,
+                image_tag: Some("60303ae22b998861".into()),
             }],
             removed: vec![9],
             next: 42,
@@ -511,7 +518,8 @@ mod tests {
         let row: PhotoRow = serde_json::from_str(old).unwrap();
         assert_eq!(row.edit_tag, None);
         assert_eq!(row.edit_on, EditOn::Unknown);
-        // A desktop's welcome reads the same from before it gave its addresses.
+        assert_eq!(row.image_tag, None);
+        // So does a desktop's welcome from before it gave its addresses.
         let welcome = r#"{"type":"welcome","protocol":1,"desktopName":"PC"}"#;
         assert_eq!(
             serde_json::from_str::<Response>(welcome).unwrap(),

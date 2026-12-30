@@ -81,6 +81,9 @@ export type Tile = [
   editTag: string | null,
   /** When it was taken, as the catalogue writes it: `YYYY-MM-DD HH:MM:SS`. */
   captured: string | null,
+  /** The computer's tag for its thumbnail and preview, which changes when
+   *  they do. */
+  imageTag: string | null,
 ];
 /** Where a library photo can be edited (mobile/src-tauri/src/replica.rs):
  *  not said (a computer from before editing on the phone), here too, a raw
@@ -143,11 +146,15 @@ function base64url(text: string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** A photo's thumbnail or preview, from the phone's cache or the desktop. */
-export const thumbUrl = (id: number) => convertFileSrc(String(id), "thumb");
-export const previewUrl = (id: number) => convertFileSrc(String(id), "preview");
+/** A photo's thumbnail or preview, from the phone's cache or the desktop.
+ *  `image` is its images' tag: the page keeps an address's picture, so a new
+ *  picture needs a new one. The Rust side reads only the id. */
+export const thumbUrl = (id: number, image: string | null) => convertFileSrc(String(id), "thumb") + version(image);
+export const previewUrl = (id: number, image: string | null) => convertFileSrc(String(id), "preview") + version(image);
 /** A library photo's preview as edited on the computer, by its edits' tag. */
-export const editedUrl = (id: number, tag: string) => convertFileSrc(`${id}_${tag}`, "edited");
+export const editedUrl = (id: number, tag: string, image: string | null) =>
+  convertFileSrc(`${id}_${tag}`, "edited") + version(image);
+const version = (image: string | null) => (image ? `?v=${image}` : "");
 /** A stand-in for the test grid (mobile/src-tauri/src/thumbs.rs). */
 export const standinUrl = (i: number) => convertFileSrc(String(i), "standin");
 
