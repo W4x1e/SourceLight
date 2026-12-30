@@ -319,7 +319,7 @@ src-tauri/         the desktop, and the Cargo workspace root
   crates/
     sl-protocol/   message types, protocol version
     sl-link/       iroh endpoint, pairing, peer allow-list
-    sl-develop/    planned (section 4): the edit model, GPU pipeline and image
+    sl-develop/    the edit model, GPU pipeline and image
                    decoding, shared by both apps
 src/               the desktop interface
 mobile/

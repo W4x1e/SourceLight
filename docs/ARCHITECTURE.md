@@ -106,7 +106,7 @@ sequenceDiagram
 
 - **Commands** are Rust functions marked `#[tauri::command]` and
   `#[specta::specta]`, one file per area in `commands/`, and listed in
-  `specta_builder()` in `lib.rs` (234 of them). `export_bindings` generates
+  `specta_builder()` in `lib.rs`. `export_bindings` generates
   `src/bindings.ts` from them, so the two languages always agree on types. `./scripts/check.sh` fails if the file is
   stale.
 - **Where a command runs.** A plain `#[tauri::command]` on a sync function
@@ -234,7 +234,7 @@ flowchart TB
     commands["commands/ — every command, one file per area"]
 
     subgraph data["Catalogue"]
-        db["db/ — SQLite schema, 52 migrations, queries by area"]
+        db["db/ — SQLite schema, migrations, queries by area"]
         models_rs["models.rs — types shared with the UI"]
         backup["backup.rs — snapshots before risky changes"]
         fts["fts.rs — safe full-text queries"]
