@@ -70,7 +70,8 @@ extra=$(comm -13 <(echo "$want") <(echo "$actual"))
 # file name alone let any onnxruntime.dll through, to be signed into every
 # user's copy by the updater key.
 if [ "$ai" = 1 ] && [ -z "$missing" ]; then
-  record() { grep -m1 "^$1=" "$here/src-tauri/vendor/onnxruntime/VERSION" | cut -d= -f2-; }
+  # The tr drops the carriage return a CRLF checkout adds.
+  record() { grep -m1 "^$1=" "$here/src-tauri/vendor/onnxruntime/VERSION" | cut -d= -f2- | tr -d '\r'; }
   for pair in "onnxruntime.dll:onnxruntime_dll_sha256" "DirectML.dll:directml_dll_sha256"; do
     name="${pair%%:*}"
     want=$(record "${pair#*:}")
