@@ -613,7 +613,8 @@ export default function Develop() {
     const j = id ? s.jobs[id]! : null;
     return j ? `${j.label}${j.total > 1 ? ` · ${Math.min(100, Math.round((j.current / j.total) * 100))}%` : ""}` : null;
   });
-  // Click-to-select (SAM2): accumulated points and which mask they are building.
+  // Click-to-select (SAM2): accumulated points and which mask they are building,
+  // by its bitmap (`aiRle`): its place in the list moves when another goes.
   const [picking, setPicking] = useState(false);
   // While the Straighten slider moves, the crop box shows a fine grid to
   // level against.
@@ -621,7 +622,7 @@ export default function Develop() {
   const [pickPoints, setPickPoints] = useState<SelectPoint[]>([]);
   // Points taken back by Undo while picking, newest last, for Redo.
   const [pickRedo, setPickRedo] = useState<SelectPoint[]>([]);
-  const pickMask = useRef<number | null>(null);
+  const pickMask = useRef<string | null>(null);
   // The clicks behind each picked mask, by its bitmap: the mask keeps only the
   // bitmap, and picking it again carries on from its points. One photo's.
   const pickedPoints = useRef(new Map<string, SelectPoint[]>());
@@ -1027,17 +1028,17 @@ export default function Develop() {
 
   useEffect(() => {
     if (!develop) return;
-    const committed = withStackDefaults(develop.stack);
     const here = draftPhoto.current === develop.photoId;
     // An answer with a later change still on its way: the draft has both, and
     // the last answer will.
     if (here && editsPending()) return;
-    committedDraft.current = committed;
+    const committed = withStackDefaults(develop.stack);
     // A slider moved, or a dab painted, since the last commit goes on top. It
     // was thrown away, and letting go then committed the old value.
     const moved = here ? changedFields(draftBase.current, draftRef.current) : {};
     draftPhoto.current = develop.photoId;
     draftBase.current = committed;
+    committedDraft.current = committed;
     writeDraft(Object.keys(moved).length ? { ...committed, ...moved } : committed);
   }, [develop]);
 
@@ -1283,14 +1284,14 @@ export default function Develop() {
   if (!develop) return null;
 
   const set = (patch: Partial<Stack>) => {
-    writeDraft({ ...draftRef.current, ...patch });
     if (strayPress()) return;
+    writeDraft({ ...draftRef.current, ...patch });
   };
   const commit = (label: string) => void adjust(label, draftRef.current);
   /** Set locally *and* commit in one step — for resets and discrete controls. */
   const apply = (patch: Partial<Stack>, label: string) => {
-    const next = { ...draftRef.current, ...patch };
     if (strayPress()) return;
+    const next = { ...draftRef.current, ...patch };
     writeDraft(next);
     void adjust(label, next);
   };
@@ -1370,7 +1371,7 @@ export default function Develop() {
     setPicking(on);
     setPickPoints(points ?? []);
     setPickRedo([]);
-    pickMask.current = points ? selectedMask : null;
+    pickMask.current = points ? aiRle(masks[selectedMask]) : null;
     setAiError(null);
   };
 
@@ -1380,28 +1381,39 @@ export default function Develop() {
     const label = d?.history[d.historyAt + offset];
     return label === t("develop.history.addMask") || label === t("develop.history.refineSelection");
   };
+  /** Where the mask being picked is in the edit as committed; -1 when none is. */
+  const pickedAt = () =>
+    (useStore.getState().develop?.stack.masks ?? []).findIndex((m) => pickMask.current !== null && aiRle(m) === pickMask.current);
   /** Undo while picking takes back the last click with its step. */
   const undoPick = async () => {
     const last = pickPoints.at(-1);
     if (!picking || aiBusy || !last || !isPickStep(0)) return undo();
+    const at = pickedAt();
+    const was = useStore.getState().develop;
     await undo();
+    // It failed, and has said so.
+    if (useStore.getState().develop === was) return;
     const next = pickPoints.slice(0, -1);
     setPickPoints(next);
     setPickRedo((r) => [...r, last]);
-    const m = useStore.getState().develop?.stack.masks?.[pickMask.current ?? -1];
-    if (next.length && m) pickedPoints.current.set(aiRle(m), next);
+    const m = next.length ? useStore.getState().develop?.stack.masks?.[at] : undefined;
+    pickMask.current = m ? aiRle(m) : null;
+    if (m) pickedPoints.current.set(aiRle(m), next);
   };
   const redoPick = async () => {
     const point = pickRedo.at(-1);
     if (!picking || aiBusy || !point || !isPickStep(1)) return redo();
+    const at = pickedAt();
+    const was = useStore.getState().develop;
     await redo();
+    if (useStore.getState().develop === was) return;
     const masksNow = useStore.getState().develop?.stack.masks ?? [];
-    // Redoing the first click adds the mask back, at the end.
-    if (pickPoints.length === 0) pickMask.current = masksNow.length - 1;
     const next = [...pickPoints, point];
     setPickPoints(next);
     setPickRedo((r) => r.slice(0, -1));
-    const m = masksNow[pickMask.current ?? -1];
+    // Redoing the first click adds the mask back, at the end.
+    const m = pickPoints.length === 0 ? masksNow.at(-1) : masksNow[at];
+    pickMask.current = m ? aiRle(m) : null;
     if (m) pickedPoints.current.set(aiRle(m), next);
   };
   kb.current.undo = undoPick;
@@ -1428,22 +1440,37 @@ export default function Develop() {
     setAiError(null);
     const photo = useStore.getState().develop?.photoId;
     const stillHere = () => useStore.getState().develop?.photoId === photo;
+    /** The mask being refined, as the edit is now; -1 once it is deleted. */
+    const target = () =>
+      draftRef.current.masks.findIndex((m) => pickMask.current !== null && aiRle(m) === pickMask.current);
     try {
-      const first = pickPoints.length === 0;
+      const points = target() >= 0 ? pickPoints : [];
+      const first = points.length === 0;
       if (first && !(await ensureAi("clickSelect", { inline: true }))) return;
       if (!stillHere()) return;
-      const next = [...pickPoints, p];
+      const next = [...points, p];
       setPickPoints(next);
       setPickRedo([]);
       const mask = await api.aiSelectPoints(next);
       // Another photo opened meanwhile: the selection was this one's.
       if (!stillHere()) return;
       pickedPoints.current.set(aiRle(mask), next);
-      if (first) {
-        pickMask.current = draftRef.current.masks.length;
-        addMask(mask);
-      } else if (pickMask.current !== null) {
-        editMask(pickMask.current, mask, t("develop.history.refineSelection"), true);
+      const at = target();
+      const was = pickMask.current;
+      pickMask.current = aiRle(mask);
+      if (at < 0) addMask(mask);
+      else {
+        const picked = maskComponents(mask).find((c) => c.shape.type === "ai");
+        const refined = (m: Mask): Mask => ({
+          ...m,
+          components: maskComponents(m).map((c) =>
+            picked && c.shape.type === "ai" && c.shape.rle === was ? { ...c, shape: picked.shape } : c,
+          ),
+        });
+        apply(
+          { masks: draftRef.current.masks.map((m, j) => (j === at ? refined(m) : m)) },
+          t("develop.history.refineSelection"),
+        );
       }
     } catch (e) {
       setAiError(String(e));

@@ -28,7 +28,7 @@ vi.mock("../lib/api", () => ({
 }));
 
 import { useStore } from "../store";
-import { withStackDefaults, type EditStack } from "../types";
+import { withStackDefaults, type EditStack, type Mask } from "../types";
 import Develop from "./Develop";
 
 const photo = (id: number) => ({ id, rating: 0, flag: 0, colorLabel: 0, filename: `P${id}.ARW` }) as never;
@@ -161,5 +161,55 @@ describe("the photo keys act on", () => {
     expect(screen.getByText("P1.ARW")).toBeTruthy();
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(useStore.getState().developWanted).toBe(2);
+  });
+});
+
+describe("click to select", () => {
+  let n = 0;
+  const bitmap = () => ({ type: "ai", label: "Selection", width: 2, height: 2, rle: `r${++n}` }) as const;
+  beforeEach(() => {
+    core.answers.aiSelectPoints = () =>
+      Promise.resolve({ components: [{ shape: bitmap(), inverted: false, mode: "add" }], adjustments: {}, name: "Selection" });
+  });
+  const start = async () => {
+    const { container } = render(<Develop />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /^Mask/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Click to select" }));
+    return async (x: number) => {
+      fireEvent.pointerDown([...container.querySelectorAll(".cursor-crosshair")].at(-1)!, { button: 0, clientX: x, clientY: 50 });
+      fireEvent.pointerUp(window);
+      await settle();
+    };
+  };
+  const kinds = () => stack().masks!.map((m: Mask) => m.components[0]!.shape.type);
+
+  it("refines the selection and leaves the mask's adjustments alone", async () => {
+    const click = await start();
+    await click(50);
+    const box = screen.getByRole("textbox", { name: /Exposure/ });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "1.5" } });
+    fireEvent.blur(box);
+    await settle();
+    const before = stack().masks![0]!.components[0]!.shape;
+    await click(60);
+    expect(sent("aiSelectPoints").at(-1)![1]).toHaveLength(2);
+    expect(stack().masks).toHaveLength(1);
+    expect(stack().masks![0]!.components[0]!.shape).not.toEqual(before);
+    expect(stack().masks![0]!.adjustments!.exposure).toBe(1.5);
+  });
+
+  it("starts a new mask when the one being picked was deleted, and spares the rest", async () => {
+    const click = await start();
+    await click(50);
+    fireEvent.click(screen.getAllByRole("button", { name: "+ Radial" })[0]!);
+    await settle();
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete mask" })[0]!);
+    await settle();
+    expect(kinds()).toEqual(["radial"]);
+    await click(60);
+    expect(kinds()).toEqual(["radial", "ai"]);
+    expect(sent("aiSelectPoints").at(-1)![1]).toHaveLength(1);
   });
 });
