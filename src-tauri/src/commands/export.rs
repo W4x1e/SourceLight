@@ -61,6 +61,15 @@ pub(crate) async fn drag_photos_out(
             Some(path) => drag::Image::File(path),
             None => drag::Image::Raw(Vec::new()),
         };
+        // Not a platform the app ships for, but one contributors build it on.
+        #[cfg(target_os = "linux")]
+        let window = match window.gtk_window() {
+            Ok(window) => window,
+            Err(e) => {
+                let _ = tx.send(Err(e.to_string()));
+                return;
+            }
+        };
         let started = drag::start_drag(
             &window,
             drag::DragItem::Files(files),
@@ -166,14 +175,39 @@ fn refuse_photo_target(
             return refuse();
         }
     }
-    if target.exists()
-        && !db::rows_for_path(conn, &target.to_string_lossy())
+    if target.exists() {
+        // By its path as given, or as the same file under another one: typed in
+        // another case, or on a share reached by its mapped drive.
+        let catalogued = !db::rows_for_path(conn, &target.to_string_lossy())
             .map_err(err)?
             .is_empty()
-    {
-        return refuse();
+            || !db::same_file_rows(conn, target).map_err(err)?.is_empty();
+        if catalogued || beside_its_raw(target) {
+            return refuse();
+        }
     }
     Ok(())
+}
+
+/// Whether `target` has a raw of the same name beside it, so it may be that
+/// raw's camera JPEG: the library shows the pair as one photo and
+/// catalogues only the raw, so nothing else says the JPEG is an original.
+fn beside_its_raw(target: &Path) -> bool {
+    let (Some(dir), Some(stem)) = (target.parent(), target.file_stem()) else {
+        return false;
+    };
+    let stem = stem.to_string_lossy().to_lowercase();
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .any(|p| {
+            crate::scan::is_photo_file(&p)
+                && !crate::raster::is_raster(&p)
+                && p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem)
+        })
 }
 
 /// Why a batch export may not fit on its drive — see `export_space_check`.
@@ -354,11 +388,19 @@ pub(crate) async fn render_edited_preview(
 /// The long side of [`render_edited`]'s JPEGs: a preview's.
 const EDITED_PREVIEW_EDGE: u32 = 1600;
 
+/// The file [`render_edited`] keeps a photo in. The hash is part of it since
+/// the photo and its edits don't say which pixels: a JPEG saved over in
+/// another editor keeps both, and a deleted photo's id is given to the next
+/// one added, whose same preset then showed the deleted photo.
+fn edited_name(photo_id: i32, hash: &str, tag: &str) -> String {
+    format!("{photo_id}_{hash}_{tag}.jpg")
+}
+
 /// One photo as edited, as a JPEG the size of a preview, for the library's
 /// grid and loupe and a phone's loupe (docs/MOBILE.md): raws as developed,
-/// every edit applied. Kept in `thumbs/edited/`, named by the photo and its
-/// edits' `tag`, so asking again is a file read, and the copy of older edits
-/// goes when a newer one is made. One at a time, as each is an export run on
+/// every edit applied. Kept in `thumbs/edited/`, named by the photo, its
+/// file's hash and its edits' `tag`, so asking again is a file read, and the
+/// copy of older edits goes when a newer one is made. One at a time, as each is an export run on
 /// the GPU. Without AI noise reduction, which would run a full-size model for
 /// a preview.
 pub(crate) fn render_edited(
@@ -369,7 +411,10 @@ pub(crate) fn render_edited(
 ) -> Result<PathBuf, String> {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let dir = state.cache_dir.join("edited");
-    let file = dir.join(format!("{photo_id}_{tag}.jpg"));
+    let hash = db::photo_hash(&state.conn()?, photo_id)
+        .map_err(err)?
+        .unwrap_or_default();
+    let file = dir.join(edited_name(photo_id, &hash, tag));
     if file.is_file() {
         return Ok(file);
     }
@@ -544,7 +589,12 @@ pub(crate) fn run_export(
         #[cfg(feature = "ai")]
         let denoiser = |px: &[u16], w: u32, h: u32| -> anyhow::Result<Vec<u16>> {
             match &engine {
-                Some(Ok(engine)) => engine.denoise(px, w, h, |_, _| {}, cancel),
+                Some(Ok(engine)) => {
+                    // Its turn on the card, as in Develop: this and the vision
+                    // model running at once is what froze a PC.
+                    let _turn = crate::gpu_gate::GATE.local("export noise reduction");
+                    engine.denoise(px, w, h, |_, _| {}, cancel)
+                }
                 Some(Err(e)) => anyhow::bail!("AI noise reduction: {e}"),
                 None => anyhow::bail!("AI noise reduction is not available"),
             }
@@ -560,6 +610,16 @@ pub(crate) fn run_export(
             &gpu, &pipeline, &decoder, items, directory, options, rename, denoise, cancel,
             progress, finished,
         );
+        // Kept for the next photo in Develop; an export from the library has no
+        // next photo, and the model held its memory for the rest of the session.
+        #[cfg(feature = "ai")]
+        if engine.is_some()
+            && !state
+                .develop_open
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            *crate::sync::lock_recover(&state.denoiser) = None;
+        }
         Ok(outcome)
     }
     #[cfg(not(feature = "libraw"))]
@@ -705,9 +765,32 @@ mod tests {
         }
         std::fs::write(dir.join("DSC1.JPG"), "camera jpeg").unwrap();
 
-        assert!(refuse_photo_target(&conn, &dir.join("img_0412.jpg"), Some(1)).is_err());
+        // The same file only where the disk ignores case.
+        assert_eq!(
+            refuse_photo_target(&conn, &dir.join("img_0412.jpg"), Some(1)).is_err(),
+            cfg!(any(windows, target_os = "macos"))
+        );
         assert!(refuse_photo_target(&conn, &dir.join("DSC1.JPG"), Some(2)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("other.tif"), Some(1)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("IMG_0412-edit.jpg"), Some(1)).is_ok());
+
+        // Another raw's camera JPEG, which the catalogue doesn't list.
+        std::fs::write(dir.join("DSC9.ARW"), "raw").unwrap();
+        std::fs::write(dir.join("DSC9.JPG"), "camera jpeg").unwrap();
+        assert!(refuse_photo_target(&conn, &dir.join("DSC9.JPG"), Some(1)).is_err());
+        // An earlier export with no raw beside it is replaced, as asked.
+        std::fs::write(dir.join("print.jpg"), "export").unwrap();
+        assert!(refuse_photo_target(&conn, &dir.join("print.jpg"), Some(1)).is_ok());
+        // A new file beside a raw replaces nothing.
+        assert!(refuse_photo_target(&conn, &dir.join("DSC1.tif"), Some(2)).is_ok());
+    }
+
+    #[test]
+    fn an_edited_preview_is_named_by_what_it_shows() {
+        assert_ne!(edited_name(7, "before", "t"), edited_name(7, "after", "t"));
+        assert!(
+            edited_name(7, "h", "t").starts_with("7_"),
+            "older ones are found by this"
+        );
     }
 }
