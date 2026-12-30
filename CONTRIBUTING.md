@@ -95,7 +95,7 @@ To build without raw decoding — no LLVM and no LibRaw needed, and the library,
 tagging and filtering all still work:
 
 ```bash
-cargo run --manifest-path src-tauri/Cargo.toml --no-default-features
+npm run tauri dev -- -- --no-default-features
 ```
 
 **On-device AI on Windows.** `npm run tauri:ai` and `cargo test --features ai`
