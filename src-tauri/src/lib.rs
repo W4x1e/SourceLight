@@ -489,6 +489,24 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     ])
 }
 
+/// What every way out of the app does: stops the vision model's server, so it
+/// never outlives the window that owns it (on Windows the job it was started
+/// in ends it even when the app does not exit cleanly), and marks the session
+/// as ended, so the next launch has nothing to report. Run on
+/// [`tauri::RunEvent::Exit`], and by the updater on Windows, which ends the
+/// process without that event.
+pub(crate) fn leaving<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        stop_vlm_server(&state);
+    }
+    if let Some(d) = app.try_state::<crash::Diagnostics>() {
+        eprintln!("session end");
+        if let Some(log) = &d.session_log {
+            session_log::finish(&d.log_dir, log);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -856,20 +874,8 @@ pub fn run() {
             }
             _ => {}
         }
-        // Stop the vision model's server when the app exits, so it never
-        // outlives the window that owns it (and on Windows the job it was
-        // started in ends it even when the app does not exit cleanly).
         if let tauri::RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                stop_vlm_server(&state);
-            }
-            // A normal exit: the next launch has nothing to report.
-            if let Some(d) = app_handle.try_state::<crash::Diagnostics>() {
-                eprintln!("session end");
-                if let Some(log) = &d.session_log {
-                    session_log::finish(&d.log_dir, log);
-                }
-            }
+            leaving(app_handle);
             // Last: ONNX Runtime must be released before `exit()` runs its
             // static destructors, or a Mac aborts on quit (see `release_ort`).
             #[cfg(feature = "ai")]
