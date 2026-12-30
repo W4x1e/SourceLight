@@ -27,6 +27,10 @@ use crate::develop::EditStack;
 pub const ENABLED: &str = "phone.enabled";
 pub const AWAY_FROM_HOME: &str = "phone.awayFromHome";
 const SECRET_KEY: &str = "phone.secretKey";
+/// The UDP port the link listens on, picked the first time and kept: phones
+/// store this computer's addresses, port and all.
+#[cfg(feature = "phone-link")]
+const PORT: &str = "phone.port";
 /// Where photos added from a phone go; unset for the default.
 const IMPORT_FOLDER: &str = "phone.importFolder";
 const CATALOGUE_ID: &str = "catalogue.id";
@@ -823,11 +827,12 @@ mod live {
             db_path: &Path,
             relay: Relay,
         ) -> Result<Desktop, String> {
-            let (secret_key, phones) = {
+            let (secret_key, phones, port) = {
                 let conn = db::connect(db_path).map_err(|e| e.to_string())?;
                 let key = super::secret_key(&conn).map_err(|e| e.to_string())?;
                 let phones = db::paired_phones(&conn).map_err(|e| e.to_string())?;
-                (key, phones)
+                let port = db::get_setting(&conn, super::PORT).map_err(|e| e.to_string())?;
+                (key, phones, port.and_then(|p| p.parse().ok()))
             };
             let peers = Arc::new(CataloguePeers {
                 db_path: db_path.to_path_buf(),
@@ -835,7 +840,7 @@ mod live {
                 app: app.clone(),
             });
             *lock_recover(&self.peers) = Some(peers.clone());
-            Desktop::start(DesktopConfig {
+            let desktop = Desktop::start(DesktopConfig {
                 secret_key,
                 relay,
                 name: super::computer_name(),
@@ -851,7 +856,17 @@ mod live {
                 offer_ttl: sl_link::OFFER_TTL,
             })
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+            // Only the first: one taken for a while by another program is
+            // still where the phones look.
+            if let (None, Some(port)) = (port, desktop.port()) {
+                let kept = db::connect(db_path)
+                    .and_then(|c| db::set_setting(&c, super::PORT, &port.to_string()));
+                if let Err(e) = kept {
+                    eprintln!("phone link: could not keep its port: {e:#}");
+                }
+            }
+            Ok(desktop)
         }
 
         pub async fn start_pairing(
@@ -884,6 +899,7 @@ mod live {
         pub async fn cancel_pairing(&self) {
             if let Some(running) = self.desktop.lock().await.as_ref() {
                 running.desktop.cancel_offer();
+                port,
             }
             // Dropping the senders answers "no" to anyone still waiting.
             lock_recover(&self.pending).clear();

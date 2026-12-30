@@ -11,6 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
+use iroh::Endpoint;
 use sl_protocol::{PairingOffer, Platform, Refusal, Request, Response, ALPN, PROTOCOL_VERSION};
 
 use crate::frame::{read_frame, write_frame};
@@ -73,6 +74,10 @@ pub struct DesktopConfig {
     /// This desktop's key, from [`crate::new_secret_key`] and then stored.
     pub secret_key: [u8; 32],
     pub relay: Relay,
+    /// The UDP port to listen on, from [`Desktop::port`] last time, so the
+    /// addresses a phone has still lead here after a restart. Any free port
+    /// when `None`, or when another program has this one.
+    pub port: Option<u16>,
     /// The computer's name, shown on the phone.
     pub name: String,
     pub peers: Arc<dyn PeerStore>,
@@ -90,6 +95,7 @@ pub struct Desktop {
 }
 
 struct Inner {
+    endpoint: Endpoint,
     name: Mutex<String>,
     peers: Arc<dyn PeerStore>,
     approver: Arc<dyn Approver>,
@@ -126,10 +132,12 @@ impl Desktop {
             &config.secret_key,
             &config.relay,
             vec![ALPN.to_vec()],
+            config.port,
             &test,
         )
         .await?;
         let inner = Arc::new(Inner {
+            endpoint: endpoint.clone(),
             name: Mutex::new(config.name),
             peers: config.peers,
             approver: config.approver,
@@ -152,6 +160,13 @@ impl Desktop {
     /// This desktop's public key.
     pub fn id(&self) -> String {
         self.router.endpoint().id().to_string()
+    }
+
+    /// The UDP port this desktop listens on, to store and pass back as
+    /// [`DesktopConfig::port`].
+    pub fn port(&self) -> Option<u16> {
+        let bound = self.inner.endpoint.bound_sockets();
+        bound.iter().find(|a| a.is_ipv4()).map(|a| a.port())
     }
 
     /// Changes the name phones see, from the next connection.
@@ -297,9 +312,12 @@ impl Inner {
                     return (refuse(Refusal::UpdatePhone), Vec::new());
                 }
                 self.peers.seen(phone);
+                let (addrs, relay) = addr_strings(&self.endpoint.addr());
                 Response::Welcome {
                     protocol: PROTOCOL_VERSION,
                     desktop_name: self.name.lock().unwrap().clone(),
+                    addrs,
+                    relay,
                 }
             }
             Request::Ping => Response::Pong,

@@ -273,6 +273,13 @@ pub enum Response {
     Welcome {
         protocol: u16,
         desktop_name: String,
+        /// The desktop's addresses and relay as they are now, as in a
+        /// [`PairingOffer`], for the phone to dial next time. Empty from a
+        /// desktop that doesn't say.
+        #[serde(default)]
+        addrs: Vec<String>,
+        #[serde(default)]
+        relay: Option<String>,
     },
     /// Pairing was approved on the desktop. From now on this phone's key is
     /// accepted.
@@ -504,6 +511,17 @@ mod tests {
         let row: PhotoRow = serde_json::from_str(old).unwrap();
         assert_eq!(row.edit_tag, None);
         assert_eq!(row.edit_on, EditOn::Unknown);
+        // A desktop's welcome reads the same from before it gave its addresses.
+        let welcome = r#"{"type":"welcome","protocol":1,"desktopName":"PC"}"#;
+        assert_eq!(
+            serde_json::from_str::<Response>(welcome).unwrap(),
+            Response::Welcome {
+                protocol: 1,
+                desktop_name: "PC".into(),
+                addrs: Vec::new(),
+                relay: None,
+            }
+        );
 
         let newer = r#"{"id":1,"filename":"a.jpg","captured":null,"width":4,"height":3,"rating":0,"flag":0,"editOn":"tablet"}"#;
         let row: PhotoRow = serde_json::from_str(newer).unwrap();

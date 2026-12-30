@@ -787,14 +787,28 @@ pub async fn connect(link: State<'_, Link>) -> Result<Connected, String> {
         let phone = phone.as_ref().expect("started above");
         phone.connect(&desktop).await.map_err(|e| e.to_string())?
     };
-    let name = session
+    let now = session
         .hello(env!("CARGO_PKG_VERSION"), "phone")
         .await
         .map_err(|e| e.to_string())?;
+    // Where to find it next time: its address may have changed, and Away
+    // from home may have been turned on since pairing.
+    let moved = {
+        let mut saved = link.saved.lock().unwrap();
+        let fresh = desktop.updated(&now);
+        let moved = saved.desktop.as_ref() == Some(&desktop) && fresh != desktop;
+        if moved {
+            saved.desktop = Some(fresh);
+        }
+        moved
+    };
+    if moved {
+        link.save();
+    }
     let relayed = session.is_relayed();
     *link.session.lock().unwrap() = Some(session);
     Ok(Connected {
-        desktop_name: name,
+        desktop_name: now.name,
         relayed,
         millis: started.elapsed().as_millis() as u32,
     })
