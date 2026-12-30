@@ -134,12 +134,36 @@ pub(crate) fn develop_denoise(
 ) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_denoise(&app, &state, amount, focus, true)?;
+        let info = run_denoise(&app, &state, amount, focus, true, &|_| Ok(()))?;
         persist_develop(&state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
         let _ = (app, state, amount, focus);
+        Err("This build was compiled without AI features.".to_string())
+    }
+}
+
+/// Whether the photo open in Develop, by id, is one a long tool may start on:
+/// asked under the develop lock as the tool takes the photo, so another
+/// opened a moment before is noticed.
+pub(crate) type MayEdit<'a> = &'a dyn Fn(Option<i32>) -> Result<(), String>;
+
+/// [`develop_denoise`] for the editing server, on the photo `may` allows.
+pub(crate) fn denoise_if(
+    app: &AppHandle,
+    state: &AppState,
+    amount: f32,
+    may: MayEdit,
+) -> Result<develop::DevelopInfo, String> {
+    #[cfg(feature = "ai")]
+    {
+        let info = run_denoise(app, state, Some(amount), None, true, may)?;
+        persist_develop(state, info)
+    }
+    #[cfg(not(feature = "ai"))]
+    {
+        let _ = (app, state, amount, may);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -157,14 +181,25 @@ pub(crate) fn develop_erase(
     selection: develop::mask::Mask,
     label: String,
 ) -> Result<develop::DevelopInfo, String> {
+    erase_if(&app, &state, &selection, &label, &|_| Ok(()))
+}
+
+/// [`develop_erase`], on the photo `may` allows.
+pub(crate) fn erase_if(
+    app: &AppHandle,
+    state: &AppState,
+    selection: &develop::mask::Mask,
+    label: &str,
+    may: MayEdit,
+) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_erase(&app, &state, &selection, label.trim())?;
-        persist_develop(&state, info)
+        let info = run_erase(app, state, selection, label.trim(), may)?;
+        persist_develop(state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (app, state, selection, label);
+        let _ = (app, state, selection, label, may);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -204,9 +239,13 @@ fn run_erase(
     state: &AppState,
     selection: &develop::mask::Mask,
     label: &str,
+    may: MayEdit,
 ) -> Result<develop::DevelopInfo, String> {
     let engine = eraser(app, state)?;
-    let mut input = with_develop(state, |dev| dev.erase_selection(selection).map_err(err))?;
+    let mut input = with_develop(state, |dev| {
+        may(dev.open_photo_id())?;
+        dev.erase_selection(selection).map_err(err)
+    })?;
     let cancel = state.jobs.start("erase");
     let emit = |current: usize, total: usize| {
         let _ = app.emit(
@@ -288,6 +327,7 @@ fn run_denoise(
     amount: Option<f32>,
     focus: Option<(f32, f32)>,
     looks: bool,
+    may: MayEdit,
 ) -> Result<develop::DevelopInfo, String> {
     let Some(develop::session::LinearImage {
         photo_id,
@@ -295,10 +335,14 @@ fn run_denoise(
         width: w,
         height: h,
         focus: stored_focus,
-    }) = with_develop(state, |dev| dev.linear_for_denoise(focus).map_err(err))?
+    }) = with_develop(state, |dev| {
+        may(dev.open_photo_id())?;
+        dev.linear_for_denoise(focus).map_err(err)
+    })?
     else {
         // It has run on this photo already: only the Amount changes.
         return with_develop(state, |dev| {
+            may(dev.open_photo_id())?;
             let info = dev.info().map_err(err)?;
             match amount {
                 Some(a) => {
@@ -407,7 +451,7 @@ pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), S
     {
         // Develop hears of it, or its panel would still offer "Run now" over
         // a result the export just made.
-        let info = run_denoise(app, state, None, None, false)?;
+        let info = run_denoise(app, state, None, None, false, &|_| Ok(()))?;
         let _ = app.emit("develop-updated", info);
         Ok(())
     }
