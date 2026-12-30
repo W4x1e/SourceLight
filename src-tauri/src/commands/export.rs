@@ -166,10 +166,13 @@ fn refuse_photo_target(
             return refuse();
         }
     }
+    // By its path as the catalogue has it, and by any other name for the same
+    // file: a typed name in another case, a mapped drive for a share.
     if target.exists()
-        && !db::rows_for_path(conn, &target.to_string_lossy())
+        && (!db::rows_for_path(conn, &target.to_string_lossy())
             .map_err(err)?
             .is_empty()
+            || !db::same_file_rows(conn, target).map_err(err)?.is_empty())
     {
         return refuse();
     }
@@ -709,5 +712,29 @@ mod tests {
         assert!(refuse_photo_target(&conn, &dir.join("DSC1.JPG"), Some(2)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("other.tif"), Some(1)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("IMG_0412-edit.jpg"), Some(1)).is_ok());
+    }
+
+    /// Nor on a photo reached by another name than the catalogue's: a share
+    /// and its mapped drive, or a name typed in another case. A hard link in
+    /// another folder stands in for both.
+    #[test]
+    fn an_export_is_refused_over_a_photo_by_another_path() {
+        let dir = crate::test_support::Scratch::new("lib-export-alias");
+        let conn = db::open_memory().unwrap();
+        let (kept, alias) = (dir.join("library"), dir.join("mapped"));
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(&alias).unwrap();
+        std::fs::write(kept.join("IMG_0413.JPG"), "photo").unwrap();
+        std::fs::hard_link(kept.join("IMG_0413.JPG"), alias.join("img_0413.jpg")).unwrap();
+        conn.execute(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at)
+             VALUES (1, ?1, 'IMG_0413.JPG', 'h', 'x')",
+            [kept.join("IMG_0413.JPG").to_string_lossy()],
+        )
+        .unwrap();
+
+        assert!(refuse_photo_target(&conn, &alias.join("img_0413.jpg"), None).is_err());
+        std::fs::write(alias.join("IMG_0414.JPG"), "an earlier export").unwrap();
+        assert!(refuse_photo_target(&conn, &alias.join("IMG_0414.JPG"), None).is_ok());
     }
 }
