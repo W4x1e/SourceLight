@@ -13,7 +13,8 @@ Built so far (2026-10-02), each part stacked on the one before:
   rejects in both directions.
 - Shoot track (Android): a plugin (`mobile/plugins/shoot-track`) records a
   fix every 10 seconds from a foreground service, with the screen off. A
-  stopped track is sent as GPX; the desktop keeps it in `tracks/` and offers
+  stopped track is sent as GPX, and one the phone or the app went down during
+  is kept the next time the app opens (`track::left_behind`); the desktop keeps it in `tracks/` and offers
   to place the shoot's photos through the Places track dialog.
 - QR scanning on ZXing (`mobile/plugins/qr-scan`), replacing the official
   plugin's closed-source ML Kit.

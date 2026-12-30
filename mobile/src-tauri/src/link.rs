@@ -608,6 +608,34 @@ impl Link {
         Ok(())
     }
 
+    /// Keeps the recordings the phone or the app went down during as tracks,
+    /// to send like any other. Once, as the app starts, unless one is still
+    /// going (Android's service outlives the app).
+    pub async fn keep_left_tracks(&self, app: &tauri::AppHandle, started_ms: i64) {
+        match app.shoot_track().status().await {
+            Ok(status) if !status.recording => {}
+            _ => return,
+        }
+        for (recording, began) in track::left_behind(&self.dir, started_ms) {
+            let mut replica = self.replica.lock().unwrap();
+            let name = replica.local_time(began).unwrap_or_default();
+            let kept = match track::finish(&recording, &name) {
+                Ok(Some(done)) => {
+                    let gpx = done.gpx.file_name().unwrap_or_default().to_string_lossy();
+                    replica
+                        .add_track(&gpx, &name, done.started_ms, done.ended_ms, done.points)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
+                Ok(None) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Err(e) = kept {
+                eprintln!("track: {} not kept: {e}", recording.display());
+            }
+        }
+    }
+
     async fn send_decisions(&self, session: &Session) -> Result<(), String> {
         let (verdicts, last) = self
             .replica

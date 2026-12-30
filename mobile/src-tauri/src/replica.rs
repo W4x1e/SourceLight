@@ -507,6 +507,16 @@ impl Replica {
     pub fn track_sent(&mut self, id: i64) -> rusqlite::Result<()> {
         self.conn
             .execute("UPDATE tracks SET sent = 1 WHERE id = ?1", [id])?;
+    /// `ms` as the phone's own date and time, `2026-10-02 14:05`: a name for
+    /// a track nobody was there to name.
+    pub fn local_time(&self, ms: i64) -> rusqlite::Result<String> {
+        self.conn.query_row(
+            "SELECT strftime('%Y-%m-%d %H:%M', ?1 / 1000, 'unixepoch', 'localtime')",
+            [ms],
+            |r| r.get(0),
+        )
+    }
+
         Ok(())
     }
 
@@ -584,6 +594,13 @@ mod tests {
         r.apply(&[row(1, "2026-07-01 10:00:00", 0)], &[], 2)
             .unwrap();
         assert_eq!(tiles6(&r), [(1, -1, 0, false, EDIT_PHONE, None)]);
+    #[test]
+    fn a_time_reads_as_a_name() {
+        let name = Replica::memory().local_time(1_791_019_815_000).unwrap();
+        assert!(name.starts_with("2026-10-0"), "{name}");
+        assert_eq!(name.len(), 16, "{name}");
+    }
+
 
         let (verdicts, last) = r.pending().unwrap();
         assert_eq!(verdicts.len(), 1);

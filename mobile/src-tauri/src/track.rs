@@ -38,6 +38,29 @@ pub fn new_recording(dir: &Path) -> PathBuf {
     folder.join(format!("recording-{}.csv", now_ms()))
 }
 
+/// Recordings begun before `before_ms` and never stopped, oldest first, each
+/// with when it began: the phone or the app went down during one. A finished
+/// one is a `track-*.gpx` instead.
+pub fn left_behind(dir: &Path, before_ms: i64) -> Vec<(PathBuf, i64)> {
+    let mut left: Vec<(PathBuf, i64)> = std::fs::read_dir(folder(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let began = name
+                .to_str()?
+                .strip_prefix("recording-")?
+                .strip_suffix(".csv")?
+                .parse()
+                .ok()?;
+            (began < before_ms).then(|| (entry.path(), began))
+        })
+        .collect();
+    left.sort_by_key(|(_, began)| *began);
+    left
+}
+
 /// A finished track, written as GPX.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finished {
@@ -103,6 +126,29 @@ mod tests {
         let gpx = std::fs::read_to_string(&done.gpx).unwrap();
         assert!(gpx.contains("<name>Dolomites</name>"));
         assert_eq!(gpx.matches("<trkpt").count(), 2);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The battery died mid-shoot: the recording is found next time, cut-off
+    /// last line and all. One begun since is not touched.
+    #[test]
+    fn a_recording_left_behind_becomes_a_track() {
+        let d = dir("left");
+        let folder = d.join("tracks");
+        std::fs::create_dir_all(&folder).unwrap();
+        let points = "1791019815000,46.5,11.9,4.0,1200.5\n1791019825000,46.5";
+        std::fs::write(folder.join("recording-1791019810000.csv"), points).unwrap();
+        std::fs::write(folder.join("recording-1791019900000.csv"), "").unwrap();
+        std::fs::write(folder.join("track-5.gpx"), "<gpx/>").unwrap();
+
+        let left = left_behind(&d, 1_791_019_900_000);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1, 1_791_019_810_000);
+        let done = finish(&left[0].0, "Found").unwrap().unwrap();
+        assert_eq!(done.points, 1);
+        assert!(done.gpx.exists());
+        assert!(left_behind(&d, 1_791_019_900_000).is_empty());
+        assert!(left_behind(&d.join("nowhere"), i64::MAX).is_empty());
         let _ = std::fs::remove_dir_all(d);
     }
 
