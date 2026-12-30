@@ -720,6 +720,8 @@ mod tests {
         }
         std::fs::write(dir.join("DSC1.JPG"), "camera jpeg").unwrap();
 
+        // Another case is the same file only where the disk says so.
+        #[cfg(any(windows, target_os = "macos"))]
         assert!(refuse_photo_target(&conn, &dir.join("img_0412.jpg"), Some(1)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("DSC1.JPG"), Some(2)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("other.tif"), Some(1)).is_err());
