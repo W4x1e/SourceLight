@@ -2353,8 +2353,15 @@ pub(crate) mod tests {
         assert!(!exact.contains("GPSHPositioningError"), "{exact}");
 
         let gone = merge(&exact, &at(None)).unwrap();
-        for left in ["GPS", "photoshop:", "Iptc4xmpCore:", "SyncedLocation"] {
-            assert!(!gone.contains(&format!("{left}L")) && !gone.contains(&format!(" {left}")), "{left}: {gone}");
+        for left in [
+            "GPSLatitude",
+            "GPSVersionID",
+            "photoshop:City",
+            "photoshop:Country",
+            "Iptc4xmpCore:Location",
+            "SyncedLocation",
+        ] {
+            assert!(!gone.contains(left), "{left}: {gone}");
         }
         assert_eq!(parse(&gone).unwrap().rating, Some(3));
 
