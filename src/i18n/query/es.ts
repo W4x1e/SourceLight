@@ -18,6 +18,18 @@ export default {
     e: "and",
     cerca: "near",
     por: "by",
+    // One side of a date, or from one to another
+    despues: "after",
+    antes: "before",
+    hasta: "until",
+    entre: "between",
+    // What to leave out ("no" is the same word)
+    sin: "without",
+    excepto: "except",
+    salvo: "except",
+    o: "or",
+    u: "or",
+    ni: "nor",
     // About the search, not the photo
     foto: "photos",
     fotos: "photos",
