@@ -4827,6 +4827,120 @@ mod tests {
         );
     }
 
+    /// With distortion corrected, sharpening works around the edges on screen.
+    /// It used to look for them where they were before, and drew a second,
+    /// displaced outline.
+    #[test]
+    fn sharpening_a_corrected_photo_draws_no_ghost() {
+        let Some(gpu) = gpu() else { return };
+        // A bright block well out towards a corner, where distortion moves things.
+        let mut raw = wide_sensor(256, 256);
+        for y in 0..256usize {
+            for x in 0..256usize {
+                if !((196..224).contains(&x) && (196..224).contains(&y)) {
+                    raw.cfa[y * 256 + x] /= 8;
+                }
+            }
+        }
+        let (w, h) = (raw.width, raw.height);
+        let render = |sharpen: f32| {
+            let stack = EditStack {
+                lens: crate::develop::LensCorrection {
+                    distortion: 1.0,
+                    ..Default::default()
+                },
+                detail: crate::develop::Detail {
+                    sharpen,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            render(gpu, &raw, &stack)
+        };
+        let (plain, sharp) = (render(0.0), render(0.6));
+        let at = |px: &[u8], x: u32, y: u32| px[((y * w + x) * 4 + 1) as usize] as i32;
+        let mut ghosts = 0;
+        for y in 8..h - 8 {
+            for x in 8..w - 8 {
+                // Flat for six pixels around: nothing here to sharpen.
+                let flat = (-6i32..=6).all(|d| {
+                    let (dx, dy) = ((x as i32 + d) as u32, (y as i32 + d) as u32);
+                    (at(&plain, dx, y) - at(&plain, x, y)).abs() <= 2
+                        && (at(&plain, x, dy) - at(&plain, x, y)).abs() <= 2
+                });
+                if flat && (at(&sharp, x, y) - at(&plain, x, y)).abs() > 6 {
+                    ghosts += 1;
+                }
+            }
+        }
+        assert_eq!(ghosts, 0, "pixels changed where the photo is flat");
+    }
+
+    /// A corner lifted by the vignetting correction is no brighter for being
+    /// sharpened as well: there is nothing in a flat scene to sharpen.
+    #[test]
+    fn sharpening_does_not_brighten_a_corrected_corner_again() {
+        let Some(gpu) = gpu() else { return };
+        let raw = wide_sensor(128, 128);
+        let corner = |sharpen: f32, texture: f32| {
+            let stack = EditStack {
+                lens: crate::develop::LensCorrection {
+                    vignetting: 0.8,
+                    ..Default::default()
+                },
+                detail: crate::develop::Detail {
+                    sharpen,
+                    texture,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            render(gpu, &raw, &stack)[((4 * 128 + 4) * 4 + 1) as usize] as i32
+        };
+        let plain = corner(0.0, 0.0);
+        assert!((corner(0.8, 0.0) - plain).abs() <= 1, "sharpened");
+        assert!((corner(0.0, 0.8) - plain).abs() <= 1, "with texture");
+    }
+
+    /// Sharpening after a spot is cloned over leaves the blemish gone.
+    #[test]
+    fn sharpening_does_not_bring_a_removed_spot_back() {
+        let Some(gpu) = gpu() else { return };
+        let mut raw = wide_sensor(128, 128);
+        for y in 62..66 {
+            for x in 62..66 {
+                raw.cfa[(y * 128 + x) as usize] /= 8;
+            }
+        }
+        let render = |sharpen: f32| {
+            let stack = EditStack {
+                spots: vec![crate::develop::spot::Spot {
+                    target_x: 0.5,
+                    target_y: 0.5,
+                    source_x: 0.25,
+                    source_y: 0.25,
+                    radius: 0.08,
+                    feather: 0.2,
+                    heal: false,
+                }],
+                detail: crate::develop::Detail {
+                    sharpen,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            render(gpu, &raw, &stack)
+        };
+        let (plain, sharp) = (render(0.0), render(0.8));
+        for y in 58..70u32 {
+            for x in 58..70u32 {
+                let i = ((y * 128 + x) * 4 + 1) as usize;
+                let (a, b) = (plain[i] as i32, sharp[i] as i32);
+                assert!((a - b).abs() <= 2, "at {x},{y}: {a} -> {b}");
+            }
+        }
+    }
+
     /// The proxy exists so slider changes stay cheap; it must not distort the
     /// image or upscale small ones.
     #[test]
