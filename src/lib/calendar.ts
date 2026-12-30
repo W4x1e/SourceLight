@@ -41,14 +41,41 @@ export function firstWeekday(year: number, month0: number): number {
   return new Date(year, month0, 1).getDay();
 }
 
+/** Where the week starts on a Sunday, for a webview without `getWeekInfo`. The
+ *  common ones among the interface's languages; elsewhere it is Monday. */
+const SUNDAY_REGIONS = new Set(["US", "CA", "MX", "BR", "CO", "PE", "ZA", "IN", "IL", "JP", "KR", "TW", "HK"]);
+
 /**
- * A whole-weeks grid for the month: leading/trailing `null`s pad the first and
- * last weeks so the length is always a multiple of 7, and day numbers fill the
- * middle. Feeds a 7-column grid directly.
+ * The weekday (0 = Sunday) the week starts on for an interface in `locale`:
+ * Monday in most of Europe, Sunday in the US and Japan. It goes by region, so
+ * the system's own variety of the language decides (es-MX, de-CH). English is
+ * also what a system in any other language falls back to, and one lists en-US
+ * after its own, so in English the system's first language decides.
  */
-export function monthGrid(year: number, month0: number): (number | null)[] {
+export function weekStart(locale: string, system: readonly string[] = navigator.languages): number {
+  const own = locale === "en" ? system[0] : system.find((tag) => tag.toLowerCase().split("-")[0] === locale);
+  try {
+    const l = new Intl.Locale(own ?? locale) as Intl.Locale & {
+      getWeekInfo?: () => { firstDay: number };
+    };
+    // Intl counts Monday 1 to Sunday 7.
+    if (l.getWeekInfo) return l.getWeekInfo().firstDay % 7;
+    return SUNDAY_REGIONS.has(l.maximize().region ?? "") ? 0 : 1;
+  } catch {
+    return 1; // A tag Intl can't read.
+  }
+}
+
+/**
+ * A whole-weeks grid for the month, its weeks starting on `firstDay`:
+ * leading/trailing `null`s pad the first and last weeks so the length is always
+ * a multiple of 7, and day numbers fill the middle. Feeds a 7-column grid
+ * directly.
+ */
+export function monthGrid(year: number, month0: number, firstDay: number): (number | null)[] {
   const cells: (number | null)[] = [];
-  for (let i = 0; i < firstWeekday(year, month0); i++) cells.push(null);
+  const lead = (firstWeekday(year, month0) - firstDay + 7) % 7;
+  for (let i = 0; i < lead; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth(year, month0); d++) cells.push(d);
   while (cells.length % 7 !== 0) cells.push(null);
   return cells;
