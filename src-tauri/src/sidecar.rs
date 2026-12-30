@@ -29,12 +29,15 @@ fn start(mut cmd: Command, output: Option<std::fs::File>) -> std::io::Result<Chi
             cmd.stdout(Stdio::null()).stderr(Stdio::null());
         }
     }
-    // Don't flash a console window when spawning the CLI on Windows.
+    // Don't flash a console window when spawning the CLI on Windows, and give
+    // way to the window like the app's own analysis does: on a PC with no
+    // usable graphics the server works on the processor.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
     let child = cmd.spawn()?;
     die_with_app(&child);

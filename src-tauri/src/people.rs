@@ -144,15 +144,23 @@ impl Default for Thresholds {
 }
 
 /// How far a face turns from frontal, from its five landmarks: the nose's
-/// sideways offset from the midpoint of the eyes, over the distance between
-/// the eyes. About 0 face-on, 0.3–0.5 three-quarter, 1+ a profile.
+/// offset from the midpoint of the eyes, measured along the line of the eyes,
+/// over the distance between them. About 0 face-on, 0.3–0.5 three-quarter, 1+
+/// a profile. Along that line, not across the image, so a tilted head reads as
+/// it would upright: tilted 30° a profile passed for a three-quarter face, and
+/// voted.
 pub fn pose_offset(landmarks: &[[f32; 2]; 5]) -> f32 {
     let [re, le, nose, _, _] = *landmarks;
-    let eyes = ((le[0] - re[0]).powi(2) + (le[1] - re[1]).powi(2)).sqrt();
-    if eyes < 1e-3 {
+    let line = [le[0] - re[0], le[1] - re[1]];
+    let eyes_squared = line[0].powi(2) + line[1].powi(2);
+    if eyes_squared < 1e-6 {
         return f32::INFINITY;
     }
-    (nose[0] - (re[0] + le[0]) / 2.0).abs() / eyes
+    let off = [
+        nose[0] - (re[0] + le[0]) / 2.0,
+        nose[1] - (re[1] + le[1]) / 2.0,
+    ];
+    (off[0] * line[0] + off[1] * line[1]).abs() / eyes_squared
 }
 
 /// Whether a groupable face may found or merge a group. Stricter than
@@ -916,6 +924,18 @@ mod tests {
         // library, and the old 64px floor rejected all of it.
         assert!(is_groupable(Some(0.9), 48.0, 56.0));
         assert!(is_groupable(Some(0.75), 34.0, 40.0));
+    }
+
+    #[test]
+    fn pose_offset_does_not_change_with_the_tilt_of_the_head() {
+        let (re, le, nose) = ([-20.0f32, 0.0], [20.0f32, 0.0], [36.0f32, 26.0]);
+        for degrees in (-90..=90).step_by(15) {
+            let (s, c) = (degrees as f32).to_radians().sin_cos();
+            let turn = |[x, y]: [f32; 2]| [x * c - y * s + 100.0, x * s + y * c + 100.0];
+            let landmarks = [turn(re), turn(le), turn(nose), [0.0; 2], [0.0; 2]];
+            let pose = pose_offset(&landmarks);
+            assert!((pose - 0.9).abs() < 1e-3, "{degrees}°: {pose}");
+        }
     }
 
     #[test]

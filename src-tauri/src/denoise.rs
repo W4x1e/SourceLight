@@ -198,7 +198,11 @@ fn assemble(rgba: &[f32], acc: &[f32], weight: &[f32], scale: f32) -> Vec<f32> {
         .for_each(|((px, sum), &wgt)| {
             if wgt > 0.0 {
                 for c in 0..3 {
-                    px[c] = decode(sum[c] / wgt, scale);
+                    // The model sees nothing above `scale` (see `encode`), so
+                    // what a light had beyond it is handed back: without it
+                    // tail lights and neon went pale and shifted hue.
+                    let above = (px[c] - scale).max(0.0);
+                    px[c] = decode(sum[c] / wgt, scale) + above;
                 }
             }
         });
@@ -993,5 +997,26 @@ mod tests {
     fn cancelling_stops_it() {
         let img = vec![0.5f32; 4 * 300 * 300];
         assert!(denoise_with(&img, 300, 300, |t| Ok(t.to_vec()), |_, _| {}, || true).is_err());
+    }
+
+    /// A light too small to move the 99.9th percentile keeps its brightness and
+    /// colour: the model is shown it clamped, and the rest is put back.
+    #[test]
+    fn a_small_bright_light_keeps_its_colour() {
+        let (w, h) = (512, 512);
+        let light = [2.0, 0.5, 0.3];
+        let mut rgba = vec![0.02; (w * h * 4) as usize];
+        for y in 250..256u32 {
+            for x in 250..256u32 {
+                let at = ((y * w + x) * 4) as usize;
+                rgba[at..at + 3].copy_from_slice(&light);
+            }
+        }
+        assert_eq!(scale_for(&rgba), 1.0, "the light is outside the percentile");
+        let out = denoise_with(&rgba, w, h, |tile| Ok(tile.to_vec()), |_, _| {}, || false).unwrap();
+        let at = ((253 * w + 253) * 4) as usize;
+        for (got, want) in out[at..at + 3].iter().zip(light) {
+            assert!((got - want).abs() < want * 0.01, "{:?}", &out[at..at + 3]);
+        }
     }
 }

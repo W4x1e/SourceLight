@@ -137,16 +137,19 @@ fn resolve_search_ids(
 
 /// The photos that match a content query by how they look, best first:
 /// ranked within `scope` when there is one, so the relevance cut is relative
-/// to the photos that could be shown, not the whole library. Only what
-/// matches, not the nearest 1,000 whatever they are.
+/// to the photos that could be shown, or to the whole library where that asks
+/// less: a photo the search finds everywhere is found in a filter too. Only
+/// what matches, not the nearest 1,000 whatever they are.
 fn relevant_within(
     mut scores: Vec<(i64, f32)>,
     scope: Option<&std::collections::HashSet<i32>>,
 ) -> Vec<i64> {
+    let mut cut = search::relevance_cut(&scores);
     if let Some(s) = scope {
         scores.retain(|&(id, _)| s.contains(&(id as i32)));
+        cut = cut.min(search::relevance_cut(&scores));
     }
-    search::relevant(scores, SEMANTIC_CANDIDATES)
+    search::best(scores, SEMANTIC_CANDIDATES, cut)
         .into_iter()
         .map(|(id, _)| id)
         .collect()
@@ -637,5 +640,20 @@ mod tests {
         let annas: std::collections::HashSet<i32> = [2001, 2002, 2003, 2004].into();
         let within = relevant_within(scores, Some(&annas));
         assert_eq!(within, vec![2001]);
+    }
+
+    /// A filter never hides a photo the same search finds without it: six
+    /// photos of Anna, all on the beach, are all still beach photos.
+    #[test]
+    fn narrowing_a_content_query_loses_none_of_its_matches() {
+        let mut scores: Vec<(i64, f32)> = (1..=950).map(|id| (id, 0.01)).collect();
+        scores.extend((951..=1000).map(|id| (id, 0.13)));
+        let annas = [0.11, 0.12, 0.13, 0.14, 0.15, 0.16];
+        scores.extend((2001..).zip(annas));
+        let everywhere = relevant_within(scores.clone(), None);
+        let scope: std::collections::HashSet<i32> = (2001..2007).collect();
+        let within = relevant_within(scores, Some(&scope));
+        assert_eq!(within, vec![2006, 2005, 2004, 2003, 2002, 2001]);
+        assert!(within.iter().all(|id| everywhere.contains(id)));
     }
 }
