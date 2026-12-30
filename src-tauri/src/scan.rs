@@ -776,18 +776,18 @@ where
     let mut known = db::known_files(conn)?;
     // Each known file's size and time, looked at once: this is all most of a
     // rescan is, so it is what the progress counts until there is a new file.
-    let mut stamps: std::collections::HashMap<&Path, Option<db::FileStamp>> = Default::default();
+    let mut times: std::collections::HashMap<&Path, Option<db::FileStamp>> = Default::default();
     for path in &files {
         if known.contains_key(path.to_string_lossy().as_ref()) {
-            stamps.insert(path, file_stamp(path));
-            if stamps.len().is_multiple_of(BATCH) {
-                on_progress(stamps.len(), total, "Reading files");
+            times.insert(path, file_stamp(path));
+            if times.len().is_multiple_of(BATCH) {
+                on_progress(times.len(), total, "Reading files");
             }
         }
     }
     let mut hashes: std::collections::HashMap<&Path, String> = Default::default();
     // One that fails leaves every photo where it was, as a scan always did.
-    match follow_names(conn, root, &files, &known, &stamps, &mut hashes) {
+    match follow_names(conn, root, &files, &known, &times, &mut hashes) {
         Ok(0) => {}
         Ok(n) => {
             counts.relinked += n;
@@ -798,7 +798,7 @@ where
     // Files earlier scans couldn't read.
     let attempts = db::scan_attempts(conn)?;
 
-    let mut done = stamps.len();
+    let mut done = times.len();
     for chunk in files.chunks(BATCH) {
         // Cheap pass first: drop anything already indexed, so a re-scan never
         // pays for a full read and JPEG decode — and, when its size and time
@@ -815,7 +815,7 @@ where
         let mut restamped: Vec<(String, String, db::FileStamp)> = Vec::new();
         for path in chunk {
             let path_str = path.to_string_lossy();
-            let stamp = match stamps.get(path.as_path()) {
+            let stamp = match times.get(path.as_path()) {
                 Some(stamp) => *stamp,
                 None => {
                     done += 1;

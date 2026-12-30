@@ -2261,7 +2261,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let merged = merge(existing, &meta).unwrap();
-        assert_eq!(merged.matches("GPSLatitude").count(), 1, "{merged}");
+        assert_eq!(merged.matches("GPSLatitude=\"").count(), 1, "{merged}");
         assert!(
             merged.contains(r#"exif:GPSLatitude="32,18.000000S""#),
             "{merged}"
@@ -2612,15 +2612,21 @@ pub(crate) mod tests {
                 rating: Some(3),
                 label: Some(4),
                 keywords: vec!["fern".into(), "moss".into()],
+                location: found
+                    .location
+                    .iter()
+                    .map(|(p, v)| (*p, fingerprint(std::slice::from_ref(v))))
+                    .collect(),
                 ..Default::default()
             }
         );
+        assert!(found.location.contains_key("exif:GPSLatitude"));
         for once_only in [
             "xmp:Rating".to_string(),
             app(SYNCED_RATING),
             app(SYNCED_KEYWORDS),
             "<dc:subject>".to_string(),
-            "GPSLatitude".to_string(),
+            "exif:GPSLatitude=\"".to_string(),
         ] {
             let expected = if once_only == app(SYNCED_KEYWORDS) {
                 2
