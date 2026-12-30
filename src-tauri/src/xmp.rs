@@ -2347,7 +2347,10 @@ pub(crate) mod tests {
         let first = write(&at(Some(edinburgh.clone())));
         let moved = merge(&first, &at(Some(karoo()))).unwrap();
         assert!(!moved.contains("photoshop:City"), "{moved}");
-        assert!(moved.contains(r#"photoshop:Country="South Africa""#), "{moved}");
+        assert!(
+            moved.contains(r#"photoshop:Country="South Africa""#),
+            "{moved}"
+        );
         assert!(moved.contains("GPSHPositioningError"), "{moved}");
         let exact = merge(&moved, &at(Some(edinburgh))).unwrap();
         assert!(!exact.contains("GPSHPositioningError"), "{exact}");
@@ -2391,11 +2394,20 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let merged = merge(theirs, &placed).unwrap();
-        assert!(merged.contains(r#"exif:GPSLatitude="51,30.5N""#), "{merged}");
+        assert!(
+            merged.contains(r#"exif:GPSLatitude="51,30.5N""#),
+            "{merged}"
+        );
         assert!(merged.contains(r#"photoshop:Country="United Kingdom""#));
         let without = merge(&merged, &XmpMeta::default()).unwrap();
-        assert!(without.contains(r#"exif:GPSLatitude="51,30.5N""#), "{without}");
-        assert!(without.contains(r#"exif:GPSLongitude="0,7,30W""#), "{without}");
+        assert!(
+            without.contains(r#"exif:GPSLatitude="51,30.5N""#),
+            "{without}"
+        );
+        assert!(
+            without.contains(r#"exif:GPSLongitude="0,7,30W""#),
+            "{without}"
+        );
         assert!(!without.contains("photoshop:Country"), "{without}");
     }
 
@@ -3176,7 +3188,11 @@ pub(crate) mod tests {
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">{}{}</rdf:Description></rdf:RDF></x:xmpmeta>"#,
             alt(
                 "dc:title",
-                &[("x-default", "The pier"), ("en-GB", "The pier"), ("de-DE", "Der Steg &amp; das Meer")]
+                &[
+                    ("x-default", "The pier"),
+                    ("en-GB", "The pier"),
+                    ("de-DE", "Der Steg &amp; das Meer")
+                ]
             ),
             alt(
                 "dc:description",
@@ -3205,8 +3221,14 @@ pub(crate) mod tests {
 
         meta.text.title = Some("The old pier".into());
         let renamed = merge(&merged, &meta).unwrap();
-        assert_eq!(parse(&renamed).unwrap().text.title.as_deref(), Some("The old pier"));
-        assert!(renamed.contains(r#"<rdf:li xml:lang="en-GB">The old pier</rdf:li>"#), "{renamed}");
+        assert_eq!(
+            parse(&renamed).unwrap().text.title.as_deref(),
+            Some("The old pier")
+        );
+        assert!(
+            renamed.contains(r#"<rdf:li xml:lang="en-GB">The old pier</rdf:li>"#),
+            "{renamed}"
+        );
         assert!(renamed.contains("Der Steg"), "{renamed}");
         assert!(same_content(&renamed, &merge(&renamed, &meta).unwrap()));
     }

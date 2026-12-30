@@ -153,6 +153,7 @@ export default {
   "transfer.summary.sidecarsWrote": { other: "サイドカーを{count}個書き込みました" },
   "transfer.summary.noSidecars": ".xmpサイドカーが見つかりません",
   "transfer.summary.sidecarsRead": { other: "サイドカーを{count}個読み込みました" },
+  "transfer.summary.sidecarsUnreadable": { other: "{count}個は読み込めませんでした（{first}）" },
   "transfer.summary.namesAdded": { other: "{count}件の名前を人物に追加しました" },
   "transfer.summary.facesKept": {
     other: "{count}個の顔はすでに別の名前が付いているため、そのままにしました",

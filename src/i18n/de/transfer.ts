@@ -155,6 +155,7 @@ export default {
   "transfer.summary.sidecarsWrote": { one: "{count} Sidecar geschrieben", other: "{count} Sidecars geschrieben" },
   "transfer.summary.noSidecars": "Keine .xmp-Sidecars gefunden",
   "transfer.summary.sidecarsRead": { one: "{count} Sidecar gelesen", other: "{count} Sidecars gelesen" },
+  "transfer.summary.sidecarsUnreadable": { one: "{count} konnte nicht gelesen werden ({first})", other: "{count} konnten nicht gelesen werden ({first})" },
   "transfer.summary.namesAdded": { one: "{count} Name zu Personen hinzugefügt", other: "{count} Namen zu Personen hinzugefügt" },
   "transfer.summary.facesKept": {
     one: "{count} Gesicht hat bereits einen anderen Namen, beibehalten",

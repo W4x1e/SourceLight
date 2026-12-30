@@ -526,8 +526,9 @@ export const commands = {
 	/**
 	 *  Reads the sidecars of the given photos (empty = the whole library) into the
 	 *  catalogue — see [`db::import_xmp_meta`] for what each field does. A missing
-	 *  or unreadable sidecar is skipped, not an error — most photos will not have
-	 *  one. A virtual copy reads its original's, which is the file's.
+	 *  sidecar is skipped — most photos will not have one — and one that can't be
+	 *  read is counted and the first named, as writing them does. A virtual copy
+	 *  reads its original's, which is the file's.
 	 * 
 	 *  A sidecar is the authority on rating, label and flag, so reading one
 	 *  overwrites the catalogue's — across a whole library, a month of culling
@@ -3840,6 +3841,10 @@ export type XmpImport = {
 	 *  step of Undo puts them all back.
 	 */
 	verdictsChanged: number,
+	/**  Sidecars that are there and couldn't be read, and left as they were. */
+	unreadable: number,
+	/**  The first of those by name, with why: they tend to share a cause. */
+	firstUnreadable: string | null,
 };
 
 /* Tauri Specta runtime */

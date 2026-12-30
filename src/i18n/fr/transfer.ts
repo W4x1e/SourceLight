@@ -155,6 +155,7 @@ export default {
   "transfer.summary.sidecarsWrote": { one: "{count} fichier annexe écrit", other: "{count} fichiers annexes écrits" },
   "transfer.summary.noSidecars": "Aucun fichier annexe .xmp trouvé",
   "transfer.summary.sidecarsRead": { one: "{count} fichier annexe lu", other: "{count} fichiers annexes lus" },
+  "transfer.summary.sidecarsUnreadable": { one: "{count} n’a pas pu être lu ({first})", other: "{count} n’ont pas pu être lus ({first})" },
   "transfer.summary.namesAdded": { one: "{count} nom ajouté à Personnes", other: "{count} noms ajoutés à Personnes" },
   "transfer.summary.facesKept": {
     one: "{count} visage a déjà un autre nom, conservé",
