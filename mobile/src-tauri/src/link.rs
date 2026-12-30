@@ -53,6 +53,9 @@ pub struct Link {
     /// Edits to library photos go one at a time: a second would carry a
     /// base the first has just changed.
     sending_edits: tokio::sync::Mutex<()>,
+    /// Decisions too: a second batch overtaking the first on its way would
+    /// have the older tap applied last.
+    sending_decisions: tokio::sync::Mutex<()>,
     /// What became of edits sent since the last sync's summary, which says
     /// so: most go straight after they are made, not with a sync.
     edits_unsaid: Mutex<EditsSent>,
@@ -93,6 +96,7 @@ impl Link {
             cache: Cache::new(&dir),
             syncing: tokio::sync::Mutex::new(()),
             sending_edits: tokio::sync::Mutex::new(()),
+            sending_decisions: tokio::sync::Mutex::new(()),
             edits_unsaid: Mutex::default(),
             copies: Mutex::default(),
         };
@@ -637,6 +641,7 @@ impl Link {
     }
 
     async fn send_decisions(&self, session: &Session) -> Result<(), String> {
+        let _one = self.sending_decisions.lock().await;
         let (verdicts, last) = self
             .replica
             .lock()
@@ -1153,6 +1158,88 @@ mod tests {
         assert_eq!(refused(Refusal::UpdateDesktop), "updateComputer");
         let away = link_error(&LinkError::Network("timed out".into()));
         assert_eq!(away, "network: timed out");
+    }
+
+    /// A desktop that takes its time over the first batch of decisions, and
+    /// notes what it has applied, in order.
+    #[derive(Default)]
+    struct Slow {
+        asked: std::sync::atomic::AtomicUsize,
+        applied: Mutex<Vec<Option<i8>>>,
+    }
+    type Later<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
+    struct Desk(std::sync::Arc<Slow>);
+    impl sl_link::Service for Desk {
+        fn handle(&self, _: String, request: Request, _: Vec<u8>) -> Later<(Response, Vec<u8>)> {
+            let slow = self.0.clone();
+            Box::pin(async move {
+                let Request::Verdicts { verdicts } = request else {
+                    return (Response::Pong, Vec::new());
+                };
+                if slow.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+                let applied = verdicts.len() as u32;
+                let flags = verdicts.iter().map(|v| v.flag);
+                slow.applied.lock().unwrap().extend(flags);
+                (Response::Applied { applied }, Vec::new())
+            })
+        }
+    }
+    impl sl_link::PeerStore for Desk {
+        fn is_paired(&self, _: &str) -> bool {
+            true
+        }
+        fn add(&self, _: &sl_link::PairCandidate) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    impl sl_link::Approver for Desk {
+        fn approve(&self, _: sl_link::PairCandidate) -> Later<bool> {
+            Box::pin(async { true })
+        }
+    }
+
+    /// Pick, then Reject before the pick has been answered: the reject is
+    /// what the computer ends with, however slow it was over the pick.
+    #[test]
+    fn quick_taps_arrive_in_order() {
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("sl-taps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        tauri::async_runtime::block_on(async {
+            let slow = Arc::new(Slow::default());
+            let desktop = sl_link::Desktop::start(sl_link::DesktopConfig {
+                secret_key: new_secret_key(),
+                relay: Relay::Off,
+                port: None,
+                name: "PC".into(),
+                peers: Arc::new(Desk(slow.clone())),
+                approver: Arc::new(Desk(slow.clone())),
+                service: Arc::new(Desk(slow.clone())),
+                offer_ttl: sl_link::OFFER_TTL,
+            })
+            .await
+            .unwrap();
+            let phone = Phone::start(new_secret_key(), Relay::Off).await.unwrap();
+            let offer = desktop.offer().await;
+            let paired = phone.pair(&offer, "P", Platform::Other).await.unwrap();
+            let session = phone.connect(&paired).await.unwrap();
+
+            let link = Arc::new(Link::load(dir.clone()).unwrap());
+            let tap = |flag| {
+                link.replica.lock().unwrap().set_flag(1, flag).unwrap();
+                let (link, session) = (link.clone(), session.clone());
+                tauri::async_runtime::spawn(async move { link.send_decisions(&session).await })
+            };
+            let pick = tap(1);
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let reject = tap(-1);
+            pick.await.unwrap().unwrap();
+            reject.await.unwrap().unwrap();
+            assert_eq!(*slow.applied.lock().unwrap(), [Some(1), Some(-1)]);
+        });
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What the desktop sends is a name, and only ever used as one.
