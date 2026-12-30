@@ -37,8 +37,9 @@ import { facetClick } from "../lib/facetClick";
 /** Five stars down to one, then unrated: the order someone looks for them in. */
 const RATING_OPTIONS = [5, 4, 3, 2, 1, 0];
 
-/** How many facets are narrowing the library, for the collapsed rail's badge. */
-function activeFilterCount(f: PhotoFilter): number {
+/** How many choices are narrowing the library, for the collapsed rail's badge:
+ *  everything `isFilterEmpty` looks at, or the badge says "0". */
+export function activeFilterCount(f: PhotoFilter): number {
   return (
     (f.dateFrom || f.dateTo ? 1 : 0) +
     f.genres.length +
@@ -58,7 +59,11 @@ function activeFilterCount(f: PhotoFilter): number {
     gearCount(f) +
     kindCount(f) +
     statusCount(f) +
-    (f.folderIds?.length ?? 0)
+    (f.folderIds?.length ?? 0) +
+    (f.palette?.length ?? 0) +
+    (f.shootId != null ? 1 : 0) +
+    (f.search ? 1 : 0) +
+    (f.semantic ? 1 : 0)
   );
 }
 
@@ -306,6 +311,7 @@ export default function FilterRail() {
   const folders = libraryFolders?.folders ?? [];
   const filter = useStore((s) => s.filter);
   const onChange = useStore((s) => s.setFilter);
+  const replaceFilter = useStore((s) => s.replaceFilter);
   const collections = useStore((s) => s.collections);
   const createCollection = useStore((s) => s.createCollection);
   const deleteCollection = useStore((s) => s.deleteCollection);
@@ -927,7 +933,7 @@ export default function FilterRail() {
               renderItem={(sc) => (
               <div key={sc.id} className="group/smart flex items-center">
                 <button
-                  onClick={() => onChange(normaliseFilter(sc.filter))}
+                  onClick={() => replaceFilter(normaliseFilter(sc.filter))}
                   className="facet-row flex-1"
                   title={t("filters.smart.applyTooltip")}
                 >
