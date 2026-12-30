@@ -109,10 +109,10 @@ pub struct PlannedFile {
     pub hash: String,
     /// Sidecars and the RAW+JPEG JPEG that travel with it.
     pub companions: Vec<PathBuf>,
-    /// For a TIFF or PNG kept beside a raw of its name, that raw's quick hash.
+    /// For a TIFF or PNG kept beside a raw of its name, that raw.
     /// The library shows the raw alone, so its copy is never in the catalogue
     /// and has to be looked for beside the raw's.
-    pub beside: Option<String>,
+    pub beside: Option<PathBuf>,
 }
 
 /// What a source holds, grouped by day for the UI.
@@ -299,11 +299,11 @@ pub fn plan(source: &Path) -> Result<Plan> {
         let stem = p.file_stem().unwrap_or_default().to_string_lossy();
         (p.parent().map(path_key), stem.to_lowercase())
     };
-    let raws: std::collections::HashMap<_, String> = plan
+    let raws: std::collections::HashMap<_, PathBuf> = plan
         .files
         .iter()
         .filter(|f| !crate::raster::is_raster(&f.src))
-        .map(|f| (place(&f.src), f.hash.clone()))
+        .map(|f| (place(&f.src), f.src.clone()))
         .collect();
     for src in beside_a_raw {
         if travelling.contains(&path_key(&src)) {
@@ -400,6 +400,13 @@ fn local(modified: i64) -> chrono::DateTime<chrono::Local> {
 /// Whole hours a card file's time may have moved since it was imported: a
 /// daylight-saving change, or a laptop taken across time zones.
 const CLOCK_SHIFTS: std::ops::RangeInclusive<i64> = -14..=14;
+
+/// The quick hashes `path` may have been catalogued under: its own, and those
+/// with its time whole hours off.
+pub fn hashes_forgiving_the_clock(path: &Path) -> Vec<String> {
+    let shifts: Vec<i64> = CLOCK_SHIFTS.map(|h| h * 3600).collect();
+    crate::scan::quick_hashes(path, &shifts).unwrap_or_default()
+}
 
 /// Whether the catalogue already has `f`: by its quick hash, or — only for a
 /// file that looks new — by the hash it would have had with its time a whole

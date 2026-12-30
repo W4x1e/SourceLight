@@ -229,7 +229,10 @@ fn only_on(open: Option<i32>, wanted: i32) -> Result<(), String> {
     if open == Some(wanted) {
         Ok(())
     } else {
-        Err("Another photo is opening, so that wasn't done.".to_string())
+        Err(
+            "That photo isn't the one open in Develop any more, so the change wasn't made."
+                .to_string(),
+        )
     }
 }
 

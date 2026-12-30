@@ -70,15 +70,16 @@ impl LibraryCopies {
             let (Some(raw), Some(ext)) = (&file.beside, file.src.extension()) else {
                 continue;
             };
-            let copy = self
-                .paths
-                .get(raw)
-                .into_iter()
+            let raws = ingest::hashes_forgiving_the_clock(raw);
+            let own = ingest::hashes_forgiving_the_clock(&file.src);
+            let copy = raws
+                .iter()
+                .filter_map(|hash| self.paths.get(hash))
                 .flatten()
                 .map(|(path, _)| path.with_extension(ext))
                 .find(|copy| {
                     std::fs::metadata(copy).is_ok_and(|md| md.is_file() && md.len() == file.size)
-                        && crate::scan::quick_hash(copy).is_ok_and(|h| h == file.hash)
+                        && crate::scan::quick_hash(copy).is_ok_and(|h| own.contains(&h))
                 });
             if let Some(copy) = copy {
                 self.paths
@@ -420,7 +421,7 @@ mod tests {
             known.beside_raws(&plan);
             plan.files
                 .iter()
-                .map(|f| known.has(&f.hash))
+                .map(|f| ingest::already_have(f, &|h| known.has(h)))
                 .collect::<Vec<_>>()
         };
         assert_eq!(known(), [false, false]);
@@ -428,15 +429,20 @@ mod tests {
         for f in &plan.files {
             let to = library.join(f.src.file_name().unwrap());
             std::fs::copy(&f.src, &to).unwrap();
-            let time = std::fs::metadata(&f.src).unwrap().modified().unwrap();
+            // As a card shows it once the clocks have changed.
+            let time = std::fs::metadata(&f.src).unwrap().modified().unwrap()
+                - std::time::Duration::from_secs(3600);
             let file = std::fs::File::options().write(true).open(&to).unwrap();
             file.set_modified(time).unwrap();
         }
-        let raw = plan.files.iter().find(|f| f.beside.is_none()).unwrap();
+        let copy = library.join("A.ARW");
         conn.execute(
             "INSERT INTO photos (id, path, filename, file_hash, indexed_at, file_size)
              VALUES (1, ?1, 'A.ARW', ?2, 'x', 5)",
-            rusqlite::params![library.join("A.ARW").to_string_lossy(), raw.hash],
+            rusqlite::params![
+                copy.to_string_lossy(),
+                crate::scan::quick_hash(&copy).unwrap()
+            ],
         )
         .unwrap();
         assert_eq!(known(), [true, true]);

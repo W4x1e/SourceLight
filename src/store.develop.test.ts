@@ -223,11 +223,37 @@ describe("the way back to the photo on screen", () => {
   it("keeps an edit made while it is on its way", async () => {
     await lost();
     setDevelopStack.mockClear();
-    const edit = useStore.getState().adjust("Exposure", { exposure: 1 });
+    const patch = { exposure: 1 };
+    const edit = useStore.getState().adjust("Exposure", patch);
     expect(setDevelopStack).not.toHaveBeenCalled();
+    // The stored edit never shows: the page would take the slider back to it,
+    // and save the next change without this one.
+    const shown: unknown[] = [];
+    const stop = useStore.subscribe((s) => shown.push(s.develop));
     pending.get(61)!.resolve(back);
     await edit;
+    stop();
+    expect(shown).not.toContain(back);
+    expect(useStore.getState().develop?.stack).toEqual(patch);
+    expect(useStore.getState().developSaved?.sent).toBe(patch);
     expect(setDevelopStack).toHaveBeenCalledWith(61, "Exposure", { exposure: 1 });
+    await useStore.getState().closeDevelop();
+  });
+
+  it("says so when a change comes after the next photo has opened", async () => {
+    const first = useStore.getState().openDevelop(71);
+    pending.get(71)!.resolve({ photoId: 71, frame: 1, stack: {} });
+    await first;
+    const next = useStore.getState().openDevelop(72);
+    let refuse: (e: unknown) => void = () => {};
+    undoDevelop.mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)));
+    const undo = useStore.getState().undoDevelop();
+    pending.get(72)!.resolve({ photoId: 72, frame: 1, stack: {} });
+    await next;
+    vi.mocked(toast).mockClear();
+    refuse(Object.assign(new Error("refused"), { english: "That photo isn't the one open in Develop any more" }));
+    await undo;
+    expect(toast).toHaveBeenCalledWith("refused", "error");
     await useStore.getState().closeDevelop();
   });
 

@@ -24,9 +24,15 @@ let opens = 0;
 let coreOpen = 0;
 /** The return to the photo on screen under way, if one is — see `realign`. */
 let returning: Promise<void> | null = null;
+/** Changes waiting for it. The page keeps what they made of the edit. */
+let waiting = 0;
 
 /** Whether an open failed only because a later one, or closing, came after it. */
 const wasOvertaken = (e: unknown): boolean => String(e).includes("superseded by a later open");
+
+/** Whether the core refused a change because it no longer has the photo open. */
+const wasRefused = (e: unknown): boolean => 
+  String((e as { english?: string } | null)?.english).includes("isn't the one open");
 
 /** The stack fields the full "Auto" writes — shared by the toggle logic and the
  *  button's active-state check so the two can't disagree about what "on" means. */
@@ -123,7 +129,14 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   const ready = async (): Promise<number | null> => {
     const shown = get().develop?.photoId;
     if (shown === undefined) return null;
-    if (!onScreen()) await realign();
+    if (!onScreen()) {
+      waiting += 1;
+      try {
+        await realign();
+      } finally {
+        waiting -= 1;
+      }
+    }
     const now = get().develop;
     if (now?.photoId !== shown) return null;
     if (onScreen()) return shown;
@@ -148,7 +161,10 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       set({ develop: info, developError: null, developSaved: sent && { info, sent } });
       return info;
     } catch (e) {
-      if (get().develop?.photoId === from) failed(e);
+      // Refused because the next photo opened first. Its banner is about that
+      // photo, so this is said apart, or the change went without a word.
+      if (wasRefused(e)) toast(errorText(e), "error");
+      else if (get().develop?.photoId === from) failed(e);
       return null;
     }
   };
@@ -189,7 +205,10 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
         coreOpen = mine;
         coreOn = shown;
       }
-      if (get().develop?.photoId === shown) set({ develop: back, developSaved: null });
+      // Not over a change made while it was opening: that is about to be saved,
+      // and its answer brings the photo up to date. Showing the edit as stored
+      // took the change off the page, and the next one was saved without it.
+      if (get().develop?.photoId === shown && waiting === 0) set({ develop: back, developSaved: null });
     } catch (e) {
       overtaken = wasOvertaken(e);
       if (!overtaken) console.error("could not return to the photo on screen", e);

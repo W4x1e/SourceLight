@@ -60,7 +60,7 @@ export default {
   "core.msg.lutNoSize": "no LUT_3D_SIZE found — not a 3D .cube",
   "core.msg.tooDark": "That spot is too dark to read. Pick something grey and well lit.",
   "core.msg.selectionLost": "the selection model lost its place — click again",
-  "core.msg.anotherOpening": "Another photo is opening, so that wasn't done.",
+  "core.msg.notTheOneOpen": "That photo isn't the one open in Develop any more, so the change wasn't made.",
   "core.msg.denoiseUnavailable": "AI noise reduction is not available",
   "core.msg.denoiseFailed": "AI noise reduction: {reason}",
   "core.msg.denoiseClosed": "the photo was closed before noise reduction finished",

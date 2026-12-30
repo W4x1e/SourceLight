@@ -53,7 +53,7 @@ export default {
   "core.msg.lutNoSize": "Kein LUT_3D_SIZE gefunden – keine 3D-.cube-Datei",
   "core.msg.tooDark": "Diese Stelle ist zu dunkel. Wählen Sie etwas Graues und gut Beleuchtetes.",
   "core.msg.selectionLost": "Das Auswahlmodell hat den Faden verloren – klicken Sie noch einmal",
-  "core.msg.anotherOpening": "Ein anderes Foto wird gerade geöffnet, daher wurde das nicht ausgeführt.",
+  "core.msg.notTheOneOpen": "Dieses Foto ist in „Entwickeln“ nicht mehr geöffnet, daher wurde die Änderung nicht übernommen.",
   "core.msg.denoiseUnavailable": "KI-Rauschreduzierung ist nicht verfügbar",
   "core.msg.denoiseFailed": "KI-Rauschreduzierung: {reason}",
   "core.msg.denoiseClosed": "Das Foto wurde geschlossen, bevor die Rauschreduzierung fertig war",
