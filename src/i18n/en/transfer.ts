@@ -27,6 +27,7 @@ export default {
   "transfer.preset.deleteMessage": "The settings in the dialog stay as they are.",
   "transfer.export.sizeOther": "Other",
   "transfer.export.sizeOtherLabel": "Another long edge, in pixels",
+  "transfer.export.sizeOutOfRange": "The long edge can be from 16 to 65,535 pixels.",
   "transfer.export.bitDepth": "Bit depth",
   "transfer.export.depth8Hint": "Smaller files that open anywhere.",
   "transfer.export.depth16Hint": "For further editing in another app. Avoids banding under strong adjustments, but files are twice the size.",
@@ -177,6 +178,9 @@ export default {
   "transfer.export.textPlaceholder": "© Your Name",
   "transfer.export.chooseFont": "Choose font…",
   "transfer.export.noFont": "No font chosen (.ttf / .otf)",
+  "transfer.export.needsLogo": "The watermark needs a logo: choose one, or set Watermark to None.",
+  "transfer.export.needsFont": "The watermark needs a font: choose one, or set Watermark to None.",
+  "transfer.export.needsText": "The watermark needs some text: type it, or set Watermark to None.",
   "transfer.export.naming": "Naming · batch export",
   // {name} is a template token the user types; it is shown as it is.
   "transfer.export.renameHint": "Filename pattern for batch export. {name} is the original name.",
