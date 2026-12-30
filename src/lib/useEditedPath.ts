@@ -7,7 +7,8 @@ const asked = new WeakMap<Photo, Promise<string | null>>();
 /** One render at a time: each is an export on the GPU. */
 let queue: Promise<unknown> = Promise.resolve();
 
-function render(p: Photo): Promise<string | null> {
+/** Asks for `p` rendered as edited: the file, or null when it can't be. */
+export function renderEdited(p: Photo): Promise<string | null> {
   let path = asked.get(p);
   if (!path) {
     // A photo that will not render shows its camera preview, as before.
@@ -28,7 +29,7 @@ export function useEditedPath(p: Photo | undefined): string | null {
   useEffect(() => {
     if (!p?.edited || p.editedPath) return;
     let live = true;
-    void render(p).then((path) => live && setRendered({ photo: p, path }));
+    void renderEdited(p).then((path) => live && setRendered({ photo: p, path }));
     return () => {
       live = false;
     };

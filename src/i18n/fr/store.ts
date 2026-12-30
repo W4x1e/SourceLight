@@ -62,6 +62,7 @@ export default {
   "store.types.faces6": "Six ou plus",
   "store.develop.openFailed": "Impossible d’ouvrir {name} : {error}",
   "store.develop.thisPhoto": "cette photo",
+  "store.develop.notMade": "La modification n’a pas été appliquée : {name} n’était pas dans Développement.",
   "store.selection.narrowed": { one: "{count} photo sélectionnée n’est plus affichée et a été désélectionnée.", other: "{count} photos sélectionnées ne sont plus affichées et ont été désélectionnées." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Plus tard",

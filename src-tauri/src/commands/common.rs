@@ -238,6 +238,35 @@ pub(crate) fn ensure_luts_dir(state: &AppState) -> PathBuf {
     dir
 }
 
+/// What a change to the edit is refused with when the photo it was made for is
+/// no longer the one open. The page knows it by this text (store/develop.ts).
+pub(crate) const OTHER_PHOTO_OPEN: &str = "another photo is open in Develop now";
+
+/// Refuses a change made for photo `made_for` unless that is the one `open`.
+/// Ask under the develop lock, in
+/// the same turn as the change: that is where one photo is swapped for the next.
+pub(crate) fn check_open(open: Option<i32>, made_for: i32) -> Result<(), String> {
+    if open == Some(made_for) {
+        Ok(())
+    } else {
+        Err(OTHER_PHOTO_OPEN.to_string())
+    }
+}
+
+/// Changes the open photo's edit with `change` and saves it, refusing a change
+/// made for another photo ([`check_open`]).
+pub(crate) fn edit_open(
+    state: &AppState,
+    made_for: i32,
+    change: impl FnOnce(&mut develop::DevelopState) -> Result<develop::DevelopInfo, String>,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_develop(state, |dev| {
+        check_open(dev.open_photo_id(), made_for)?;
+        change(dev)
+    })?;
+    persist_develop(state, info)
+}
+
 /// Writes the open photo's current edit to the catalogue and passes the info
 /// through.
 ///
@@ -327,5 +356,20 @@ pub(crate) fn wait_while_developing(state: &AppState, cancel: &jobs::CancelToken
         && !cancel.is_cancelled()
     {
         std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The next photo is swapped in while the page still shows the last one.
+    /// A slider let go then belongs to the last one, and is refused rather
+    /// than put, with the whole of that photo's edit, on the next.
+    #[test]
+    fn a_change_made_for_another_photo_is_refused() {
+        assert_eq!(check_open(Some(1), 1), Ok(()));
+        assert_eq!(check_open(Some(2), 1), Err(OTHER_PHOTO_OPEN.to_string()));
+        assert_eq!(check_open(None, 1), Err(OTHER_PHOTO_OPEN.to_string()));
     }
 }

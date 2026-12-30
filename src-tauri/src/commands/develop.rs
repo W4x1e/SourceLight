@@ -3,7 +3,7 @@
 
 use tauri::State;
 
-use super::common::{count, err, persist_develop, push_undo, undo_label, with_develop};
+use super::common::{check_open, count, edit_open, err, push_undo, undo_label, with_develop};
 use super::render::trace_frame;
 #[cfg(feature = "libraw")]
 use crate::raw;
@@ -99,19 +99,25 @@ pub(crate) fn develop_histogram(
     histogram
 }
 
+/// Replaces the open photo's edit with `stack`, as one step in history.
+///
+/// Every command that changes the edit names the photo it was made for, and
+/// is refused once another is open ([`edit_open`]): the next photo is swapped
+/// in while the page still shows the last one, and a slider let go at that
+/// moment put the whole of the last photo's edit on the next, and saved it.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn set_develop_stack(
     state: State<'_, AppState>,
+    photo_id: i32,
     label: String,
     stack: develop::EditStack,
 ) -> Result<develop::DevelopInfo, String> {
     let stack = stack.sanitised();
-    let info = with_develop(&state, |dev| {
+    edit_open(&state, photo_id, |dev| {
         let stack = dev.with_own_erases(stack).map_err(err)?;
         dev.apply(&label, stack).map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
 /// Puts the open photo's edit back to how a new photo opens, erases and all,
@@ -119,12 +125,14 @@ pub(crate) fn set_develop_stack(
 /// photo's erases whatever the page sends.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn reset_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| {
+pub(crate) fn reset_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    edit_open(&state, photo_id, |dev| {
         dev.apply("Reset", develop::EditStack::default())
             .map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
 /// A change of framing — crop, aspect, straighten, turn, flip — with the
@@ -134,22 +142,24 @@ pub(crate) fn reset_develop(state: State<'_, AppState>) -> Result<develop::Devel
 #[specta::specta]
 pub(crate) fn reframe_develop(
     state: State<'_, AppState>,
+    photo_id: i32,
     label: String,
     stack: develop::EditStack,
 ) -> Result<develop::DevelopInfo, String> {
     let stack = stack.sanitised();
-    let info = with_develop(&state, |dev| {
+    edit_open(&state, photo_id, |dev| {
         let stack = dev.with_own_erases(stack).map_err(err)?;
         dev.reframe(&label, stack).map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn undo_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.undo().map_err(err))?;
-    persist_develop(&state, info)
+pub(crate) fn develop_undo(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    edit_open(&state, photo_id, |dev| dev.undo().map_err(err))
 }
 
 /// Auto-tone the open photo: measure the scene and set a balanced
@@ -157,11 +167,11 @@ pub(crate) fn undo_develop(state: State<'_, AppState>) -> Result<develop::Develo
 /// model), so it's instant and needs nothing downloaded.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn auto_tone_develop(
+pub(crate) fn develop_auto_tone(
     state: State<'_, AppState>,
+    photo_id: i32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.auto_tone().map_err(err))?;
-    persist_develop(&state, info)
+    edit_open(&state, photo_id, |dev| dev.auto_tone().map_err(err))
 }
 
 /// White balance from a point the user says is grey, in framed-image UV.
@@ -169,11 +179,11 @@ pub(crate) fn auto_tone_develop(
 #[specta::specta]
 pub(crate) fn pick_wb_develop(
     state: State<'_, AppState>,
+    photo_id: i32,
     x: f32,
     y: f32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.pick_wb(x, y).map_err(err))?;
-    persist_develop(&state, info)
+    edit_open(&state, photo_id, |dev| dev.pick_wb(x, y).map_err(err))
 }
 
 /// Auto white balance the open photo: estimate the cast from its near-neutral
@@ -181,25 +191,31 @@ pub(crate) fn pick_wb_develop(
 /// (gray-world), instant, no model.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn auto_wb_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.auto_wb().map_err(err))?;
-    persist_develop(&state, info)
+pub(crate) fn develop_auto_wb(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    edit_open(&state, photo_id, |dev| dev.auto_wb().map_err(err))
 }
 
 /// Full auto (tone + white balance) in one undoable step. What the toolbar "Auto"
 /// button runs.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn auto_all_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.auto_all().map_err(err))?;
-    persist_develop(&state, info)
+pub(crate) fn develop_auto_all(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    edit_open(&state, photo_id, |dev| dev.auto_all().map_err(err))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn redo_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.redo().map_err(err))?;
-    persist_develop(&state, info)
+pub(crate) fn redo_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    edit_open(&state, photo_id, |dev| dev.redo().map_err(err))
 }
 
 /// Keeps the edits on screen as a **virtual copy**, puts the original back to
@@ -218,12 +234,12 @@ pub(crate) fn redo_develop(state: State<'_, AppState>) -> Result<develop::Develo
 #[specta::specta]
 pub(crate) fn save_develop_as_copy(
     state: State<'_, AppState>,
+    photo_id: i32,
     name: Option<String>,
 ) -> Result<develop::DevelopInfo, String> {
-    let (photo_id, current, baseline) = with_develop(&state, |dev| {
-        let id = dev.open_photo_id().ok_or("no photo is open")?;
+    let (current, baseline) = with_develop(&state, |dev| {
+        check_open(dev.open_photo_id(), photo_id)?;
         Ok((
-            id,
             dev.current_stack().map_err(err)?,
             dev.baseline_stack().map_err(err)?,
         ))
@@ -245,10 +261,14 @@ pub(crate) fn save_develop_as_copy(
 #[specta::specta]
 pub(crate) fn copy_settings_to(
     state: State<'_, AppState>,
+    photo_id: i32,
     photo_ids: Vec<i32>,
     groups: Vec<develop::stack::Group>,
 ) -> Result<u32, String> {
-    let stack = with_develop(&state, |dev| dev.current_stack().map_err(err))?;
+    let stack = with_develop(&state, |dev| {
+        check_open(dev.open_photo_id(), photo_id)?;
+        dev.current_stack().map_err(err)
+    })?;
     let mut conn = state.conn()?;
     // What each photo had, so one Undo puts them all back: a copy to
     // a selection made earlier, and forgotten, overwrote forty careful edits.
@@ -275,38 +295,38 @@ pub(crate) fn copy_settings_to(
 #[specta::specta]
 pub(crate) fn paste_settings(
     state: State<'_, AppState>,
+    photo_id: i32,
     stack: develop::EditStack,
     groups: Vec<develop::stack::Group>,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| {
+    edit_open(&state, photo_id, |dev| {
         let current = dev.current_stack().map_err(err)?;
         dev.apply("Paste settings", stack.take_groups(&current, &groups))
             .map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
-/// Pastes the chosen parts of another photo's saved settings onto the open
+/// Pastes the chosen parts of photo `from`'s saved settings onto the open
 /// one, as one undoable step — "paste from previous".
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn paste_settings_from(
     state: State<'_, AppState>,
     photo_id: i32,
+    from: i32,
     groups: Vec<develop::stack::Group>,
 ) -> Result<develop::DevelopInfo, String> {
     let source = {
         let conn = state.conn()?;
-        db::get_develop_settings(&conn, photo_id)
+        db::get_develop_settings(&conn, from)
             .map_err(err)?
             .unwrap_or_default()
     };
-    let info = with_develop(&state, |dev| {
+    edit_open(&state, photo_id, |dev| {
         let current = dev.current_stack().map_err(err)?;
         dev.apply("Paste settings", source.take_groups(&current, &groups))
             .map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
 /// Jumps to a step in the open photo's history.
@@ -314,10 +334,12 @@ pub(crate) fn paste_settings_from(
 #[specta::specta]
 pub(crate) fn develop_go_to(
     state: State<'_, AppState>,
+    photo_id: i32,
     index: u32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.go_to(index as usize).map_err(err))?;
-    persist_develop(&state, info)
+    edit_open(&state, photo_id, |dev| {
+        dev.go_to(index as usize).map_err(err)
+    })
 }
 
 #[tauri::command]

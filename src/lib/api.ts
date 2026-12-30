@@ -329,8 +329,8 @@ export const api = {
   aiStatus: () => unwrap(commands.aiStatus()),
   /** Runs subject segmentation on the current edit; returns a mask to add. */
   aiSelectSubject: () => unwrap(commands.aiSelectSubject()),
-  developDenoise: (amount: number | null, focus: [number, number] | null) =>
-    unwrap(commands.developDenoise(amount, focus)),
+  developDenoise: (photoId: number, amount: number | null, focus: [number, number] | null) =>
+    unwrap(commands.denoiseDevelop(photoId, amount, focus)),
   /** Click-to-select: points in framed UV -> a mask. Cheap after the first call
    *  on a photo, since the image embedding is cached Rust-side. */
   aiSelectPoints: (points: Parameters<typeof commands.aiSelectPoints>[0]) =>
@@ -451,33 +451,37 @@ export const api = {
   /** `null` clears the override and defers to the eye-open model again. */
   setEyesOverride: (photoIds: number[], value: number | null) =>
     unwrap(commands.setEyesOverride(photoIds, value)),
+  // Everything that changes the open edit names the photo it was made for, and
+  // is refused once another is open (`check_open` in commands/common.rs).
   /** A framing change that keeps masks and spots on the content. */
-  reframeDevelop: (label: string, stack: EditStack) => unwrap(commands.reframeDevelop(label, stack)),
-  setDevelopStack: (label: string, stack: Parameters<typeof commands.setDevelopStack>[1]) =>
-    unwrap(commands.setDevelopStack(label, stack)),
+  reframeDevelop: (photoId: number, label: string, stack: EditStack) =>
+    unwrap(commands.reframeDevelop(photoId, label, stack)),
+  setDevelopStack: (photoId: number, label: string, stack: EditStack) =>
+    unwrap(commands.setDevelopStack(photoId, label, stack)),
   /** Back to how a new photo opens, erases and all. */
-  resetDevelop: () => unwrap(commands.resetDevelop()),
+  resetDevelop: (photoId: number) => unwrap(commands.resetDevelop(photoId)),
   /** Magic erase: takes out what `selection` covers and fills the gap. */
-  eraseDevelop: (selection: Parameters<typeof commands.developErase>[0], label: string) =>
-    unwrap(commands.developErase(selection, label)),
+  eraseDevelop: (photoId: number, selection: Parameters<typeof commands.eraseDevelop>[1], label: string) =>
+    unwrap(commands.eraseDevelop(photoId, selection, label)),
   /** Takes an erase back out, so its object shows again. */
-  removeErase: (index: number) => unwrap(commands.developRemoveErase(index)),
+  removeErase: (photoId: number, index: number) => unwrap(commands.developRemoveErase(photoId, index)),
   /** Gets click to select and the erase model ready for the photo, in the
    *  background, so the first click and the first erase don't wait. */
   prepareErase: () => unwrap(commands.developPrepareErase()),
-  undoDevelop: () => unwrap(commands.undoDevelop()),
-  redoDevelop: () => unwrap(commands.redoDevelop()),
+  undoDevelop: (photoId: number) => unwrap(commands.developUndo(photoId)),
+  redoDevelop: (photoId: number) => unwrap(commands.redoDevelop(photoId)),
   /** Full auto — tone + white balance — returning the new develop state. */
-  autoAllDevelop: () => unwrap(commands.autoAllDevelop()),
+  autoAllDevelop: (photoId: number) => unwrap(commands.developAutoAll(photoId)),
   /** Auto-tone the open photo (heuristic), returning the new develop state. */
-  autoToneDevelop: () => unwrap(commands.autoToneDevelop()),
+  autoToneDevelop: (photoId: number) => unwrap(commands.developAutoTone(photoId)),
   /** Auto white balance the open photo (gray-world), returning the new state. */
-  autoWbDevelop: () => unwrap(commands.autoWbDevelop()),
-  pickWbDevelop: (x: number, y: number) => unwrap(commands.pickWbDevelop(x, y)),
+  autoWbDevelop: (photoId: number) => unwrap(commands.developAutoWb(photoId)),
+  pickWbDevelop: (photoId: number, x: number, y: number) => unwrap(commands.pickWbDevelop(photoId, x, y)),
   highlights: (ids: number[], count: number) => unwrap(commands.highlights(ids, count)),
   /** Saves the current edits as a virtual copy, leaving the original alone.
    *  Returns the new photo's id. */
-  saveDevelopAsCopy: (name: string | null) => unwrap(commands.saveDevelopAsCopy(name)),
+  saveDevelopAsCopy: (photoId: number, name: string | null) =>
+    unwrap(commands.saveDevelopAsCopy(photoId, name)),
   closeDevelop: () => unwrap(commands.closeDevelop()),
   /** Renders at full resolution and writes the file. Returns bytes written. */
   exportDevelop: (path: string, options: Parameters<typeof commands.exportDevelop>[1]) =>
@@ -543,13 +547,17 @@ export const api = {
   /** Live thumbnails of every installed LUT applied to the open photo. */
   lutPreviews: () => unwrap(commands.lutPreviews()),
   deletePreset: (id: number) => unwrap(commands.deletePreset(id)),
-  applyPreset: (id: number) => unwrap(commands.applyPreset(id)),
+  applyPreset: (photoId: number, id: number) => unwrap(commands.applyPreset(photoId, id)),
   /** Copies the open photo's settings onto other photos. */
-  copySettingsTo: (photoIds: number[], groups: Group[]) => unwrap(commands.copySettingsTo(photoIds, groups)),
-  pasteSettingsFrom: (photoId: number, groups: Group[]) => unwrap(commands.pasteSettingsFrom(photoId, groups)),
+  copySettingsTo: (photoId: number, photoIds: number[], groups: Group[]) =>
+    unwrap(commands.copySettingsTo(photoId, photoIds, groups)),
+  /** Pastes parts of photo `from`'s settings onto the open photo. */
+  pasteSettingsFrom: (photoId: number, from: number, groups: Group[]) =>
+    unwrap(commands.pasteSettingsFrom(photoId, from, groups)),
   /** Pastes parts of a copied edit onto the open photo, as copied. */
-  pasteSettings: (stack: EditStack, groups: Group[]) => unwrap(commands.pasteSettings(stack, groups)),
-  developGoTo: (index: number) => unwrap(commands.developGoTo(index)),
+  pasteSettings: (photoId: number, stack: EditStack, groups: Group[]) =>
+    unwrap(commands.pasteSettings(photoId, stack, groups)),
+  developGoTo: (photoId: number, index: number) => unwrap(commands.developGoTo(photoId, index)),
 };
 
 /**

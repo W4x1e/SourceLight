@@ -6,7 +6,9 @@ use tauri::{AppHandle, Emitter, State};
 
 #[cfg(feature = "ai")]
 use super::common::count;
-use super::common::{ai_models_dir, err, persist_develop, with_develop};
+use super::common::{ai_models_dir, edit_open, err, with_develop};
+#[cfg(feature = "ai")]
+use super::common::{check_open, persist_develop};
 #[cfg(feature = "ai")]
 use crate::models::ScanProgress;
 #[cfg(feature = "ai")]
@@ -126,20 +128,22 @@ pub(crate) fn ai_select_subject(
 /// `denoise`; a long run shows its result so far as `denoise-preview` events.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn develop_denoise(
+pub(crate) fn denoise_develop(
     app: AppHandle,
     state: State<'_, AppState>,
+    photo_id: i32,
     amount: Option<f32>,
     focus: Option<(f32, f32)>,
 ) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_denoise(&app, &state, amount, focus, true, &|_| Ok(()))?;
+        let may = |open| check_open(open, photo_id);
+        let info = run_denoise(&app, &state, amount, focus, true, &may)?;
         persist_develop(&state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (app, state, amount, focus);
+        let _ = (app, state, photo_id, amount, focus);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -149,7 +153,7 @@ pub(crate) fn develop_denoise(
 /// opened a moment before is noticed.
 pub(crate) type MayEdit<'a> = &'a dyn Fn(Option<i32>) -> Result<(), String>;
 
-/// [`develop_denoise`] for the editing server, on the photo `may` allows.
+/// [`denoise_develop`] for the editing server, on the photo `may` allows.
 pub(crate) fn denoise_if(
     app: &AppHandle,
     state: &AppState,
@@ -175,16 +179,19 @@ pub(crate) fn denoise_if(
 /// progress comes as `erase-progress`, and it is cancellable as `erase`.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn develop_erase(
+pub(crate) fn erase_develop(
     app: AppHandle,
     state: State<'_, AppState>,
+    photo_id: i32,
     selection: develop::mask::Mask,
     label: String,
 ) -> Result<develop::DevelopInfo, String> {
-    erase_if(&app, &state, &selection, &label, &|_| Ok(()))
+    erase_if(&app, &state, &selection, &label, &|open| {
+        check_open(open, photo_id)
+    })
 }
 
-/// [`develop_erase`], on the photo `may` allows.
+/// [`erase_develop`], on the photo `may` allows.
 pub(crate) fn erase_if(
     app: &AppHandle,
     state: &AppState,
@@ -209,10 +216,12 @@ pub(crate) fn erase_if(
 #[specta::specta]
 pub(crate) fn develop_remove_erase(
     state: State<'_, AppState>,
+    photo_id: i32,
     index: u32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.remove_erase(index as usize).map_err(err))?;
-    persist_develop(&state, info)
+    edit_open(&state, photo_id, |dev| {
+        dev.remove_erase(index as usize).map_err(err)
+    })
 }
 
 /// LaMa, loaded once from `<models>/erase`.

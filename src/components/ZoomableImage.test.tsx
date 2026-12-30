@@ -123,6 +123,18 @@ describe("ZoomableImage full-resolution source", () => {
     expect(FakeImage.made).toHaveLength(1);
   });
 
+  it("asks again on the way back to a photo zoomed before", () => {
+    const { rerender } = render(rig(1, []));
+    zoomIn();
+    act(() => FakeImage.made[0]!.load(6000));
+    zoomIn(); // out again
+    rerender(rig(2, []));
+    rerender(rig(1, []));
+    zoomIn();
+    act(() => FakeImage.made.at(-1)!.load(6000));
+    expect(shown()).toBe("full-1");
+  });
+
   it("ignores a load that lands after the photo changed", () => {
     const sources: ZoomSource[] = [];
     const { rerender } = render(rig(1, sources));

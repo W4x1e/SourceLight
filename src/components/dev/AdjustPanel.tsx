@@ -39,7 +39,7 @@ interface Props {
   commit: (label: string) => void;
   /** Changes and commits in one step. */
   apply: (patch: Partial<Stack>, label: string) => void;
-  adjust: (label: string, patch: Partial<Stack>) => Promise<void>;
+  adjust: (label: string, next: Stack) => Promise<void>;
   isOpen: (id: string) => boolean;
   toggle: (id: string) => void;
   /** Which groups hold edits, for their dots and resets. */

@@ -78,9 +78,9 @@ export default function AiDenoise({ amount, ready, width, height, focus, onChang
     try {
       if (!(await ensureAi("denoise", { inline: true }))) return;
       // Another photo opened during the download: not this one's to denoise.
-      if (useStore.getState().develop?.photoId !== photo) return;
+      if (photo === undefined || useStore.getState().develop?.photoId !== photo) return;
       const startedAt = Date.now();
-      setDevelopInfo(await api.developDenoise(setAmount, focus ? [focus.x, focus.y] : null));
+      setDevelopInfo(await api.developDenoise(photo, setAmount, focus ? [focus.x, focus.y] : null));
       writePace(paceOf((Date.now() - startedAt) / 1000, width, height));
     } catch (e) {
       if (!isCancelled(e)) setError(String(e));

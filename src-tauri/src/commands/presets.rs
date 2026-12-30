@@ -2,7 +2,7 @@
 
 use tauri::State;
 
-use super::common::{count, ensure_luts_dir, err, luts_dir, persist_develop, with_develop};
+use super::common::{count, edit_open, ensure_luts_dir, err, luts_dir, with_develop};
 use crate::{db, develop, fsutil, AppState};
 
 /// One installed LUT, as the picker lists it.
@@ -269,6 +269,7 @@ pub(crate) fn delete_preset(state: State<'_, AppState>, id: i32) -> Result<(), S
 #[specta::specta]
 pub(crate) fn apply_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     id: i32,
 ) -> Result<develop::DevelopInfo, String> {
     let conn = state.conn()?;
@@ -278,11 +279,10 @@ pub(crate) fn apply_preset(
         .find(|p| p.id == id)
         .ok_or_else(|| format!("preset {id} not found"))?;
 
-    let info = with_develop(&state, |dev| {
+    edit_open(&state, photo_id, |dev| {
         let applied = preset.applied_to(&dev.current_stack().map_err(err)?);
         dev.apply(&preset.name, applied).map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
 /// The built-in presets, by group, in display order.
