@@ -463,7 +463,7 @@ npx tauri build --no-bundle --features dev-tools
 WEBVIEW2_USER_DATA_FOLDER=$SOURCELIGHT_DATA_DIR/webview \
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 \
     src-tauri/target/release/sourcelight.exe &
-# A fresh catalogue asks for the licence first: accept it in the window.
+# A fresh catalogue shows the guided tour first: press Escape in the window.
 node scripts/bench-webview.mjs
 ```
 

@@ -19,9 +19,10 @@
 // installed font actually renders each role of text, which a stylesheet cannot
 // tell you.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { transformWithEsbuild } from "vite";
+import { build } from "vite";
 
 const out = process.argv[2] ?? "docs/type-baseline";
 const port = process.argv[3] ?? process.env.CDP_PORT ?? "9222";
@@ -30,11 +31,20 @@ const SIZES = [
   [1500, 940],
 ];
 
-const source = await readFile(new URL("../src/dev/clipAudit.ts", import.meta.url), "utf8");
-const { code } = await transformWithEsbuild(source, "clipAudit.ts", {
-  format: "iife",
-  globalName: "__clip",
+const [{ output }] = await build({
+  configFile: false,
+  logLevel: "error",
+  build: {
+    write: false,
+    minify: false,
+    lib: {
+      entry: fileURLToPath(new URL("../src/dev/clipAudit.ts", import.meta.url)),
+      formats: ["iife"],
+      name: "__clip",
+    },
+  },
 });
+const { code } = output[0];
 
 const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
 const page = browser.contexts()[0]?.pages()[0];
@@ -85,7 +95,7 @@ const SURFACES = [
     async () => {
       await button("Cull").click();
       await settle();
-      await button("loupe").click();
+      await button("Loupe").click();
     },
     async () => button("Browse").click(),
   ],
@@ -95,10 +105,10 @@ const SURFACES = [
     async () => {
       await button("Cull").click();
       await settle();
-      await button("survey").click();
+      await button("Survey").click();
     },
     async () => {
-      await button("loupe").click();
+      await button("Loupe").click();
       await button("Browse").click();
     },
   ],
@@ -127,8 +137,9 @@ const SURFACES = [
       await leaveDevelop();
     },
   ],
-  ...["AI", "Advanced", "Export", "About"].map((tab) => [
-    `settings-${tab.toLowerCase()}`,
+  // Library was Advanced; its screenshots keep that name.
+  ...["AI", "Library", "Export", "About"].map((tab) => [
+    `settings-${tab === "Library" ? "advanced" : tab.toLowerCase()}`,
     `Settings: ${tab}`,
     async () => {
       await button("Settings").click();

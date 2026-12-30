@@ -24,7 +24,9 @@ time.
   grouped by trip.
 - **Export:** JPEG, PNG, TIFF or WebP in sRGB, Display P3 or Adobe RGB, with metadata kept
   or stripped. XMP sidecars carry ratings, labels and keywords.
-- **Phone app:** browse, cull and edit away from the desk ([docs/MOBILE.md](docs/MOBILE.md)).
+
+A phone app, to browse, cull and edit away from the desk, is in development and not in
+releases yet ([docs/MOBILE.md](docs/MOBILE.md)).
 
 Raw files are decoded with [LibRaw](https://www.libraw.org/). ARW, CR3, NEF, RAF, ORF, RW2
 and DNG are tested against real files. Other formats LibRaw reads should work but aren't
@@ -37,14 +39,14 @@ works but builds aren't signed yet ([docs/MACOS.md](docs/MACOS.md)).
 
 ## Building
 
-You need Node.js 20+, Rust 1.91+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+You need Node.js 22 (22.22.2 or newer) or 24, Rust 1.91+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 On Windows you also need LLVM (for `libclang`) and Git for Windows.
 
 ```bash
 npm ci
 npm run tauri dev       # without AI
 npm run tauri:ai        # with on-device AI (run ./scripts/fetch-ort.sh first on Windows)
-npm run tauri:build:ai  # installer
+npm run tauri:build:ai  # installer (on a Mac: npm run tauri:build:ai:mac)
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the full setup and the checks to run before a pull

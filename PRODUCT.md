@@ -127,8 +127,9 @@ Three things a neighbouring product could not truthfully copy as stated:
   JSON in `photos.develop_settings`, versioned, with `#[serde(default)]` on every field so
   older stacks keep loading as the module grows.
 - Export to JPEG, PNG, TIFF or WebP with ICC handling; batch export.
-- Rendering is a `wgpu` GPU pipeline (DirectX 12 or Metal). Frames are read back and shown
-  in the page's canvas; a direct GPU surface is built for Windows but not yet used.
+- Rendering is a `wgpu` GPU pipeline (DirectX 12 or Metal). On a Mac, Develop
+  draws straight to a GPU surface beneath the page; on Windows, frames are read back and
+  shown in the page's canvas (a direct surface is built there but not yet used).
 
 **Constraints**
 
@@ -166,16 +167,16 @@ not product truth, and lives with the incumbent implementation.
 
 ## Evidence on Hand
 
-- `README.md` — user-facing feature description, keyboard reference, architecture sketch,
-  and the reasoning behind the tag schema order and the preview-over-demosaic decision.
+- `README.md` — user-facing feature description, status and build commands.
 - `CONTRIBUTING.md` — build requirements per platform, the check gate, licence policy.
-- `docs/ARCHITECTURE.md` and `docs/CODEBASE-GUIDE.md` — how the system is built.
+- `docs/ARCHITECTURE.md` and `docs/CODEBASE-GUIDE.md` — how the system is built, including
+  the reasoning behind the tag schema order and the preview-over-demosaic decision.
 - The running application itself is the strongest evidence: a mature, heavily
   commented implementation with a coherent existing visual system.
 - **No user evidence exists.** There are no users, testimonials, case studies, reviews,
-  press, benchmarks, download counts or performance claims beyond the two figures
-  measured in `CONTRIBUTING.md` (~250ms debug vs ~50ms release per preview frame) and the
-  ~1s-per-photo tagging figure in `README.md`. Future work must not invent any of these.
+  press, download counts or performance claims beyond the figures measured in
+  `CONTRIBUTING.md` (~250ms debug vs ~50ms release per preview frame), `docs/BENCHMARKS.md`,
+  `docs/MACOS.md` and `docs/AI-MODEL-SPIKES.md`. Future work must not invent any of these.
 - There is no launch date and no availability claim yet.
 
 ## Product Principles

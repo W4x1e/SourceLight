@@ -21,15 +21,8 @@ choice: MIT), whose text follows the list.
   - @tanstack/react-virtual, @tanstack/virtual-core — Copyright (c) 2021-present Tanner Linsley
   - @tauri-apps/api — Copyright (c) 2019-2022 The Tauri Programme in the
     Commons Conservancy
-
-MIT License (the Tauri packages under MIT or
-Apache-2.0, at our choice: MIT), whose text follows the list.
-
-  - react, react-dom, scheduler — Copyright (c) Meta Platforms, Inc. and affiliates.
-  - zustand — Copyright (c) 2019 Paul Henschel
-  - @tanstack/react-virtual, @tanstack/virtual-core — Copyright (c) 2021-present Tanner Linsley
-  - @tauri-apps/api, @tauri-apps/plugin-dialog — Copyright (c) 2019-2022 The
-    Tauri Programme in the Commons Conservancy
+  - tailwindcss (the base styles and utilities in the stylesheet) — Copyright
+    (c) Tailwind Labs, Inc.
 
 MIT License
 
@@ -7039,7 +7032,7 @@ MIT License (MIT)
 ================================================================================
 
 Used by:
-  - ctutils 0.4.2
+  - ctutils 0.4.4
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
 
@@ -8860,7 +8853,7 @@ MIT License (MIT)
 Used by:
   - tokio-stream 0.1.19
   - tokio-util 0.7.19
-  - tokio 1.53.1
+  - tokio 1.53.3
 
 MIT License
 

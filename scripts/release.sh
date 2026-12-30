@@ -45,7 +45,8 @@ say "preflight"
 # About box from Cargo.toml, and the frontend from package.json; a release
 # where they disagree reports different numbers in different places.
 conf_version=$(grep -m1 '"version"' src-tauri/tauri.conf.json | sed 's/.*"version": *"\([^"]*\)".*/\1/')
-cargo_version=$(grep -m1 '^version' src-tauri/Cargo.toml | sed 's/version *= *"\([^"]*\)"/\1/')
+# The tr drops the carriage return a CRLF checkout adds.
+cargo_version=$(grep -m1 '^version' src-tauri/Cargo.toml | tr -d '\r' | sed 's/version *= *"\([^"]*\)"/\1/')
 npm_version=$(grep -m1 '"version"' package.json | sed 's/.*"version": *"\([^"]*\)".*/\1/')
 for pair in "tauri.conf.json:$conf_version" "Cargo.toml:$cargo_version" "package.json:$npm_version"; do
   [ "${pair#*:}" = "$version" ] || die "${pair%%:*} says ${pair#*:}, not $version — bump all three together"
@@ -122,21 +123,24 @@ fi
 out="release/$tag"
 rm -rf "$out"
 mkdir -p "$out"
-stem=$(grep -m1 '"productName"' src-tauri/tauri.conf.json | sed 's/.*"productName": *"\([^"]*\)".*/\1/' | tr ' ' '-')
-built="src-tauri/target/release/bundle/nsis"
+product=$(grep -m1 '"productName"' src-tauri/tauri.conf.json | sed 's/.*"productName": *"\([^"]*\)".*/\1/')
+stem=$(printf '%s' "$product" | tr ' ' '-')
+# Named in full, not globbed: the test variant (`npm run tauri:build:test`)
+# leaves its installer in the same folder, under its own product name.
+built="src-tauri/target/release/bundle/nsis/${product}_${version}_x64-setup.exe"
 
 # Both configurations write the same bundle path, so each installer is
 # verified and copied out before the next build overwrites it.
 say "base installer"
 npm run tauri build
 ./scripts/verify-installer.sh
-cp "$built"/*_"$version"_x64-setup.exe "$out/${stem}_${version}_x64-setup.exe"
+cp "$built" "$out/${stem}_${version}_x64-setup.exe"
 
 say "AI installer (the one most people install)"
 npm run tauri:build:ai
 ./scripts/verify-installer.sh --ai
 ai_installer="${stem}_${version}_x64-ai-setup.exe"
-cp "$built"/*_"$version"_x64-setup.exe "$out/$ai_installer"
+cp "$built" "$out/$ai_installer"
 
 # The manifest installed copies poll. It points only at the AI installer: that
 # is the build most people install, and so the one updates move people onto. Signed
@@ -144,9 +148,13 @@ cp "$built"/*_"$version"_x64-setup.exe "$out/$ai_installer"
 if [ -n "$signing_key" ]; then
   say "sign the AI installer for the updater"
   TAURI_SIGNING_PRIVATE_KEY="$signing_key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$signing_password" \
-    npx tauri signer sign "$out/$ai_installer"
+    npx tauri signer sign --app-version "$version" "$out/$ai_installer"
   unset signing_key signing_password
   [ -f "$out/$ai_installer.sig" ] || die "signing wrote no $ai_installer.sig"
+  # An app with `requireSignedVersion` refuses an update whose signature does
+  # not name its version, so an unnamed one must not leave this machine.
+  signed_for=$(base64 -d < "$out/$ai_installer.sig" | tr '\t' '\n' | sed -n 's/^version://p' | tr -d '\r')
+  [ "$signed_for" = "$version" ] || die "the signature names version '${signed_for:-none}', not $version"
   NOTES="$notes" SIG="$out/$ai_installer.sig" OUT="$out/latest.json" \
     VERSION="$version" URL="${SOURCELIGHT_RELEASE_URL%/}/$ai_installer" node -e '
     const fs = require("fs");

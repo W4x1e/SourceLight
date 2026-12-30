@@ -66,6 +66,8 @@ Apache-2.0, at our choice: MIT), whose text follows the list.
   - @tanstack/react-virtual, @tanstack/virtual-core — Copyright (c) 2021-present Tanner Linsley
   - @tauri-apps/api, @tauri-apps/plugin-dialog — Copyright (c) 2019-2022 The
     Tauri Programme in the Commons Conservancy
+  - tailwindcss (the base styles and utilities in the stylesheet) — Copyright
+    (c) Tailwind Labs, Inc.
 
 MIT License
 
@@ -188,7 +190,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-  MIT License: 430
+  MIT License: 432
   Apache License 2.0: 25
   ISC License: 21
   Unicode License v3: 19
@@ -9086,6 +9088,8 @@ Used by:
   - windows-strings 0.1.0
   - windows-strings 0.4.2
   - windows-strings 0.5.1
+  - windows-sys 0.52.0
+  - windows-sys 0.59.0
   - windows-sys 0.60.2
   - windows-sys 0.61.2
   - windows-targets 0.52.6
@@ -9127,7 +9131,7 @@ MIT License (MIT)
 Used by:
   - tokio-stream 0.1.19
   - tokio-util 0.7.19
-  - tokio 1.53.3
+  - tokio 1.54.1
 
 MIT License
 
@@ -9417,7 +9421,7 @@ Used by:
   - serde_core 1.0.229
   - serde_derive 1.0.229
   - serde_derive_internals 0.29.1
-  - serde_json 1.0.151
+  - serde_json 1.0.154
   - serde_path_to_error 0.1.20
   - serde_repr 0.1.21
   - servo_arc 0.4.3
