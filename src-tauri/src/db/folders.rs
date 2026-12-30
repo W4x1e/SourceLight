@@ -193,7 +193,7 @@ fn forget_photos_where(
     Ok(files as usize)
 }
 
-/// The thumbnails and previews of the photos `condition` selects, to delete
+/// The thumbnails, previews and edited previews of the photos `condition` selects, to delete
 /// once they are gone.
 pub(super) fn derivatives_where(
     tx: &Connection,
@@ -201,12 +201,13 @@ pub(super) fn derivatives_where(
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<Vec<String>> {
     let mut stmt = tx.prepare(&format!(
-        "SELECT thumb_path, preview_path FROM photos WHERE {condition}"
+        "SELECT thumb_path, preview_path, edited_path FROM photos WHERE {condition}"
     ))?;
     let rows = stmt.query_map(params, |r| {
         Ok([
             r.get::<_, Option<String>>(0)?,
             r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
         ])
     })?;
     let mut out = Vec::new();
@@ -328,12 +329,28 @@ fn move_folder(conn: &mut Connection, id: i32, old: &str, new_path: &str) -> Res
         .collect::<rusqlite::Result<_>>()?;
     {
         let mut update = tx.prepare("UPDATE photos SET path = ?2 WHERE id = ?1")?;
+        let mut shoots =
+            tx.prepare("UPDATE OR IGNORE shoot_files SET path = ?2 WHERE path = ?1")?;
         for (photo, path) in &paths {
             // A row filed here but not under the path is left; the rescan
             // finds its file again by hash.
             if let Some(moved) = moved_path(path, old, new_path) {
                 update.execute(params![photo, moved])?;
+                shoots.execute(params![path, moved])?;
             }
+        }
+    }
+    // Where a shoot was imported to, which finishing its backup works from.
+    let destinations: Vec<(i32, String)> = tx
+        .prepare("SELECT id, destination FROM shoots")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (shoot, destination) in &destinations {
+        if let Some(moved) = moved_path(destination, old, new_path) {
+            tx.execute(
+                "UPDATE shoots SET destination = ?2 WHERE id = ?1",
+                params![shoot, moved],
+            )?;
         }
     }
     tx.execute(
@@ -385,6 +402,17 @@ fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
     Some(root)
 }
 
+/// Whether `new` is `old` with only its case changed, and still one file.
+///
+/// Windows and macOS keep a name's case but ignore it, so after `italy` is
+/// renamed `Italy` the old path still opens, and the photo looked like a second
+/// file: the grid showed it again with none of its work, and binning
+/// the row left "missing" binned the real photo. Where case matters, two such
+/// paths are two files, which `same_file` says.
+fn is_respelling(old: &str, new: &str, same_file: impl Fn(&str, &str) -> bool) -> bool {
+    old != new && old.to_lowercase() == new.to_lowercase() && same_file(old, new)
+}
+
 pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result<Option<i32>> {
     let taken: i64 = conn.query_row(
         "SELECT COUNT(*) FROM photos WHERE path = ?1",
@@ -413,7 +441,9 @@ pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result
         })?
         .filter_map(|r| r.ok())
         .filter(|(_, path, folder)| {
-            !Path::new(path).exists() && where_it_was_is_online(path, folder.as_deref())
+            is_respelling(path, new_path, |a, b| {
+                same_file::is_same_file(a, b).unwrap_or(false)
+            }) || (!Path::new(path).exists() && where_it_was_is_online(path, folder.as_deref()))
         })
         .map(|(id, _, _)| id)
         .collect();
@@ -426,7 +456,14 @@ pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result
 /// Points a master row — and every virtual copy of it, which shares its file —
 /// at the file's new location, keeping everything else: rating, flag, label,
 /// tags, place, faces, edits, collections. Clears the missing mark.
+///
+/// A shoot lists its files by path, so its list follows too.
 pub fn relink(conn: &Connection, id: i32, new_path: &str, new_filename: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE OR IGNORE shoot_files SET path = ?2
+         WHERE path = (SELECT path FROM photos WHERE id = ?1)",
+        params![id, new_path],
+    )?;
     conn.execute(
         "UPDATE photos SET path = ?2, filename = ?3, missing = 0
          WHERE id = ?1 OR variant_of = ?1",
@@ -655,7 +692,19 @@ mod tests {
         assert!(err.to_string().contains("choose the folder"), "{err}");
         assert_eq!(get_photo(&conn, 1).unwrap().unwrap().path, path(&old_file));
 
+        let shoot = create_shoot(
+            &mut conn,
+            "Karoo",
+            "E:/DCIM",
+            &path(&old.join("Karoo")),
+            &[path(&old_file)],
+        )
+        .unwrap();
+
         relocate_library_folder(&mut conn, id, &path(&moved)).unwrap();
+        let (destination, _, files) = shoot_backup_plan(&conn, shoot).unwrap();
+        assert_eq!(destination, path(&moved.join("Karoo")));
+        assert_eq!(files, [path(&moved.join("Karoo").join("1.arw"))]);
         let p = get_photo(&conn, 1).unwrap().unwrap();
         assert_eq!(p.path, path(&moved.join("Karoo").join("1.arw")));
         assert_eq!(p.rating, 5);
@@ -829,5 +878,16 @@ mod tests {
             .unwrap()
             .join(" | ");
         assert!(plan.contains("idx_photos_hash"), "{plan}");
+    }
+
+    #[test]
+    fn only_a_change_of_case_on_one_file_is_a_respelling() {
+        let (old, new) = ("D:/italy/1.arw", "D:/Italy/1.arw");
+        assert!(is_respelling(old, new, |_, _| true));
+        // Where case matters these are two files.
+        assert!(!is_respelling(old, new, |_, _| false));
+        assert!(!is_respelling(old, old, |_, _| true));
+        // One file by another name, such as a hard link, is not a rename.
+        assert!(!is_respelling(old, "D:/spain/1.arw", |_, _| true));
     }
 }

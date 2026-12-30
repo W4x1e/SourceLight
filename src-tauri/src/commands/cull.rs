@@ -289,7 +289,7 @@ async fn bin(
     // still have moved some of them.
     let gone: Vec<String> = going
         .into_iter()
-        .filter(|p| !Path::new(p).exists())
+        .filter(|p| left_the_disk(Path::new(p)))
         .collect();
     outcome.files = gone.len() as u32;
     outcome.rows += db::remove_photos_at(&mut conn, &gone).map_err(err)? as u32;
@@ -297,6 +297,14 @@ async fn bin(
     photos_removed(state, label);
     result.map_err(err)?;
     Ok(outcome)
+}
+
+/// Whether a file has gone from a folder that is still there to look in. A
+/// drive that drops out while photos are being binned takes every path on it
+/// with it, and forgetting those lost the ratings and edits of photos that were
+/// never binned.
+fn left_the_disk(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false)) && path.parent().is_some_and(Path::is_dir)
 }
 
 /// Number of photos still needing a focus/sharpness score — a status line for

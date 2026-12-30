@@ -226,4 +226,25 @@ mod tests {
         assert!(list_shoots(&conn, 10).unwrap().is_empty());
         assert!(get_photo(&conn, 1).unwrap().is_some(), "the photos stay");
     }
+
+    /// A shoot's photos stay in it through a rename, a moved folder and a cull.
+    #[test]
+    fn a_shoot_keeps_its_photos_wherever_they_go() {
+        let mut conn = open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at)
+             VALUES (1, 'D:/Shoot/a.arw', 'a.arw', 'h1', 'now'),
+                    (2, 'D:/Shoot/b.arw', 'b.arw', 'h2', 'now');",
+        )
+        .unwrap();
+        let paths = ["D:/Shoot/a.arw".to_string(), "D:/Shoot/b.arw".to_string()];
+        let id = create_shoot(&mut conn, "Wedding", "E:/", "D:/Shoot", &paths).unwrap();
+
+        relink(&conn, 1, "D:/Smith/a.arw", "a.arw").unwrap();
+        assert_eq!(list_shoots(&conn, 1).unwrap()[0].photos, 2);
+
+        remove_photos_at(&mut conn, &["D:/Shoot/b.arw".to_string()]).unwrap();
+        let (_, _, files) = shoot_backup_plan(&conn, id).unwrap();
+        assert_eq!(files, ["D:/Smith/a.arw"], "nothing left to fail on");
+    }
 }
