@@ -139,15 +139,11 @@ fn preview_stack(
         }));
     }
     if uncropped {
-        let mut framed = match draft {
+        let framed = match draft {
             Some(draft) => draft,
             None => dev.current_stack().map_err(err)?,
         };
-        framed.geometry = develop::geometry::Geometry {
-            crop: Default::default(),
-            ..framed.geometry
-        };
-        return Ok(Some(framed));
+        return Ok(Some(dev.uncropped(framed)));
     }
     Ok(draft)
 }
@@ -237,15 +233,13 @@ pub(crate) fn render_direct(app: AppHandle, frame: DirectFrame) -> Result<(), St
         // The before view is the unedited photo, whatever is being dragged.
         let stack = match frame.draft {
             Some(draft) if !frame.before => {
-                let mut draft = draft;
-                if frame.uncropped {
+                let draft = dev.placed(draft);
+                Some(if frame.uncropped {
                     // The crop released, the turn and straighten kept.
-                    draft.geometry = develop::geometry::Geometry {
-                        crop: Default::default(),
-                        ..draft.geometry
-                    };
-                }
-                Some(draft)
+                    dev.uncropped(draft)
+                } else {
+                    draft
+                })
             }
             _ => preview_stack(dev, frame.before, frame.uncropped, false)?,
         };
@@ -442,6 +436,59 @@ fn serve_develop_inner(state: &AppState, uri: &tauri::http::Uri) -> tauri::http:
             None => reply(204, "rendered directly to a surface"),
         },
         Err(e) => reply(500, &e),
+    }
+}
+
+#[cfg(test)]
+mod crop_tool_tests {
+    use super::*;
+    use crate::raster::{Pixels, RenderedImage, Source};
+
+    /// Develop with a small grey photo open under `stack`, on any adapter,
+    /// software included; `None` where there is none.
+    fn open(stack: develop::EditStack) -> Option<develop::DevelopState> {
+        let presenter = Box::new(present::readback::ReadbackPresenter::new());
+        let Ok(mut dev) = develop::DevelopState::new(presenter) else {
+            crate::test_support::skip(crate::test_support::Needs::Gpu, "no adapter at all");
+            return None;
+        };
+        let grey = image::RgbImage::from_pixel(60, 40, image::Rgb([128; 3]));
+        let source = Source::Rendered(RenderedImage::new(Pixels::Eight(grey), 1, None));
+        dev.open_source(1, &source, Some(stack)).unwrap();
+        Some(dev)
+    }
+
+    /// Opening Crop on a cropped photo shows the whole frame with a healed
+    /// spot where it is on the photo, not at its old place in the crop.
+    #[test]
+    fn the_crop_tool_keeps_spots_on_the_content() {
+        let mut stack = develop::EditStack::default();
+        stack.geometry.crop = develop::geometry::CropRect {
+            x: 0.2,
+            y: 0.2,
+            width: 0.5,
+            height: 0.5,
+        };
+        stack.spots = vec![develop::spot::Spot {
+            target_x: 0.2,
+            target_y: 0.2,
+            source_x: 0.4,
+            source_y: 0.2,
+            radius: 0.02,
+            feather: 0.5,
+            heal: true,
+        }];
+        let Some(dev) = open(stack) else {
+            return;
+        };
+        let shown = preview_stack(&dev, false, true, false).unwrap().unwrap();
+        assert!(shown.geometry.crop.is_full_frame());
+        let s = &shown.spots[0];
+        assert!(
+            (s.target_x - 0.3).abs() < 1e-4 && (s.target_y - 0.3).abs() < 1e-4,
+            "{s:?}"
+        );
+        assert!((s.radius - 0.01).abs() < 1e-4, "{s:?}");
     }
 }
 

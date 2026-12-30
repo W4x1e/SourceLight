@@ -280,8 +280,8 @@ pub(crate) fn paste_settings(
 ) -> Result<develop::DevelopInfo, String> {
     let info = with_develop(&state, |dev| {
         let current = dev.current_stack().map_err(err)?;
-        dev.apply("Paste settings", stack.take_groups(&current, &groups))
-            .map_err(err)
+        let pasted = dev.keep_on_content(stack.take_groups(&current, &groups), &groups);
+        dev.apply("Paste settings", pasted).map_err(err)
     })?;
     persist_develop(&state, info)
 }
@@ -303,8 +303,8 @@ pub(crate) fn paste_settings_from(
     };
     let info = with_develop(&state, |dev| {
         let current = dev.current_stack().map_err(err)?;
-        dev.apply("Paste settings", source.take_groups(&current, &groups))
-            .map_err(err)
+        let pasted = dev.keep_on_content(source.take_groups(&current, &groups), &groups);
+        dev.apply("Paste settings", pasted).map_err(err)
     })?;
     persist_develop(&state, info)
 }
