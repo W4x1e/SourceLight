@@ -41,12 +41,34 @@ pub struct IngestedPhoto {
     pub stamp: Option<db::FileStamp>,
 }
 
+/// Whether a walk leaves this entry, and what is in it, alone: the OS's bins,
+/// where a library on a whole drive found the rejects just binned and took them
+/// for new photos, and the `._` files a Mac leaves beside each photo on an
+/// exFAT or network drive, named like the photo and holding none. Not every
+/// hidden folder, as an import does: photos catalogued from one would all be
+/// marked missing.
+fn is_litter(entry: &walkdir::DirEntry) -> bool {
+    let name = entry.file_name().to_string_lossy();
+    entry.depth() > 0
+        && (name.starts_with("._")
+            || name.starts_with(".Trash-")
+            || [
+                "$RECYCLE.BIN",
+                "System Volume Information",
+                ".Trash",
+                ".Trashes",
+            ]
+            .iter()
+            .any(|s| name.eq_ignore_ascii_case(s)))
+}
+
 /// Every photo under `root`: raws, and rendered files other than the
 /// JPEG half of a RAW+JPEG pair.
 pub fn find_photo_files(root: &Path) -> Vec<PathBuf> {
     let files = walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|e| !is_litter(e))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .filter(|e| is_photo_file(e.path()))
@@ -887,6 +909,36 @@ mod tests {
             ],
             "only the JPEG beside a raw of its own name goes"
         );
+    }
+
+    /// A library on a whole drive has the drive's bin in it: what was binned
+    /// must not come back as new photos. Nor is a Mac's `._` file a photo.
+    #[test]
+    fn a_scan_leaves_the_bins_and_resource_forks_alone() {
+        let root = scratch("litter");
+        for f in [
+            "Karoo/DSC1.ARW",
+            "Karoo/._DSC1.ARW",
+            ".hidden/DSC2.ARW",
+            "$RECYCLE.BIN/S-1-5-21/$RAB12CD.ARW",
+            "System Volume Information/x.jpg",
+            ".Trash-1000/files/DSC3.ARW",
+            ".Trashes/501/DSC4.ARW",
+        ] {
+            fake_raw(&root.join(f));
+        }
+        let mut found: Vec<PathBuf> = find_photo_files(&root);
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                root.join(".hidden").join("DSC2.ARW"),
+                root.join("Karoo").join("DSC1.ARW")
+            ]
+        );
+        // A folder chosen by the user is walked whatever its name.
+        let bin = root.join(".Trash-1000");
+        assert_eq!(find_photo_files(&bin).len(), 1);
     }
 
     /// Real files end to end: a JPEG with EXIF, a PNG with none, and a 16-bit
