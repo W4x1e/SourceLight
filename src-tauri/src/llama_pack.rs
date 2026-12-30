@@ -323,9 +323,7 @@ async fn download_and_unpack(
         .user_agent("SourceLight")
         .build()
         .context("building the download client")?;
-    let mut resp = client
-        .get(&pack.url)
-        .send()
+    let mut resp = crate::ai_models::send(client.get(&pack.url), cancel)
         .await
         .with_context(|| format!("requesting {}", pack.url))?
         .error_for_status()

@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::common::{count, err, push_undo};
 use crate::models::{ScanProgress, XmpImport};
+use crate::sync::lock_recover;
 use crate::{
     backup, db, export, fsutil, jobs, models, shell, xmp, AppState, UndoStep, VerdictChange,
 };
@@ -87,7 +88,13 @@ pub(crate) fn import_xmp(
 ) -> Result<XmpImport, String> {
     let mut conn = state.conn()?;
     let run = |total| SidecarRun::start(&app, &state, total);
-    let (out, change) = read_sidecars(&mut conn, &state.db_path, &photo_ids, run)?;
+    let (out, change) = read_sidecars(
+        &mut conn,
+        &state.db_path,
+        &photo_ids,
+        &state.people_edit,
+        run,
+    )?;
     if let Some(change) = change {
         push_undo(&state, UndoStep::Verdicts(change));
     }
@@ -179,10 +186,14 @@ impl Drop for SidecarRun {
 
 /// [`import_xmp`]'s work, with the catalogue it backs up named by `db_path`:
 /// what was read, and the verdicts it replaced as one undoable change.
+/// `people_edit` is held for each photo's names and for the regroup, not
+/// throughout: a library's worth takes minutes, and an edit in People waits
+/// for it.
 fn read_sidecars(
     conn: &mut rusqlite::Connection,
     db_path: &Path,
     photo_ids: &[i32],
+    people_edit: &std::sync::Mutex<()>,
     run: impl FnOnce(usize) -> Result<SidecarRun, String>,
 ) -> Result<(XmpImport, Option<VerdictChange>), String> {
     let ids = db::sidecar_photos(conn, photo_ids).map_err(err)?;
@@ -215,7 +226,10 @@ fn read_sidecars(
             .and_then(|text| xmp::read(&text));
         match sidecar {
             Ok(sidecar) => {
-                let people = db::import_xmp_meta(conn, id, &sidecar).map_err(err)?;
+                let people = {
+                    let _no_regroup = lock_recover(people_edit);
+                    db::import_xmp_meta(conn, id, &sidecar).map_err(err)?
+                };
                 if let Some(t) = db::sidecar_time_offer(conn, &photo, &sidecar).map_err(err)? {
                     out.times.push(t);
                 }
@@ -235,6 +249,7 @@ fn read_sidecars(
     // Faces linked to someone by name join them on a regroup — one, however
     // many there were.
     if regroup {
+        let _no_edits = lock_recover(people_edit);
         db::regroup_people(conn).map_err(err)?;
     }
     // What the sidecars replaced, as one undoable change.
@@ -485,8 +500,11 @@ mod tests {
             std::fs::write(dir.join(name), xmp::write(&meta)).unwrap();
         }
 
-        let (read, change) =
-            read_sidecars(&mut conn, &db_path, &[1, 2], |_| Ok(SidecarRun::quiet())).unwrap();
+        let people_edit = std::sync::Mutex::new(());
+        let (read, change) = read_sidecars(&mut conn, &db_path, &[1, 2], &people_edit, |_| {
+            Ok(SidecarRun::quiet())
+        })
+        .unwrap();
         assert_eq!((read.read, read.verdicts_changed), (2, 1));
         let change = change.expect("an undoable change");
         assert_eq!(change.before.len(), 1);

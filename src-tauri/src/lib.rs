@@ -129,14 +129,18 @@ pub struct AppState {
     /// while magic erase is readying one waits for it rather than encoding too.
     #[cfg(feature = "ai")]
     sam2_encoding: std::sync::Mutex<()>,
+    /// Photos the vision model could not describe this session, though it was
+    /// working: automatic descriptions pass over them, or the same few at the
+    /// head of the queue would stop every batch.
+    undescribed: std::sync::Mutex<std::collections::HashSet<i32>>,
     /// Held for the whole of a face pass or a regroup, so they queue rather
     /// than overlap. People, the Settings row and automatic analysis can each
     /// start one. Overlapping, a second pass re-did the first one's queue, and
     /// a regroup's long write held the catalogue past the busy timeout so face
     /// rows failed to store ("database is locked").
     people_work: std::sync::Mutex<()>,
-    /// Held while people are regrouped or edited — merged, "Not them", named
-    /// into someone, taken out of photos — so an edit never lands in the
+    /// Held while people are regrouped or edited — merged, "Not them", named,
+    /// hidden, put in or taken out of photos, by hand or by a sidecar — so an edit never lands in the
     /// middle of a regroup and is overwritten by it. Separate from
     /// `people_work`, which a face pass holds for minutes.
     people_edit: std::sync::Mutex<()>,
@@ -801,6 +805,7 @@ pub fn run() {
             eraser: std::sync::Mutex::new(None),
             #[cfg(feature = "ai")]
             sam2_encoding: std::sync::Mutex::new(()),
+            undescribed: std::sync::Mutex::new(std::collections::HashSet::new()),
             people_work: std::sync::Mutex::new(()),
             people_edit: std::sync::Mutex::new(()),
             last_merge: std::sync::Mutex::new(None),

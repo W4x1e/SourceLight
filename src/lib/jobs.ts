@@ -26,7 +26,8 @@ export function canCancel(id: string): boolean {
 }
 
 /** Whether a job is a download — a model, the local AI runtime, the vision
- *  model — which a cancel or a quit starts again from the beginning. */
+ *  model — which a cancel or a quit starts again, keeping only the files of
+ *  it that had finished. */
 export function isDownload(id: string): boolean {
   return /^(model:.+|vision-runtime|vlm-model)$/.test(id);
 }

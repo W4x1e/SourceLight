@@ -258,7 +258,9 @@ async function runAnalysis(
   if (analysisStopped) return false;
 
   if (toIndex > 0 && (await preparedFor("search"))) {
-    if (!(await step("search", () => api.indexForSearch()))) return false;
+    // A search model that won't load fails its own step, not the ones after it.
+    await step("search", () => api.indexForSearch());
+    if (analysisStopped) return false;
   }
 
   // Tags only under a provider the user has already chosen: asking the backend

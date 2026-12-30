@@ -1,14 +1,29 @@
 //! People: finding faces, grouping them into people, and naming and
 //! editing them.
 
+use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::common::{ai_models_dir, count, err, wait_while_developing};
 use crate::models::ScanProgress;
 use crate::sync::lock_recover;
 use crate::{ai_models, backup, db, faces, gpu_gate, hardware, jobs, models, AppState};
+
+/// Runs one edit of who is who, once no regroup is under way: a regroup reads
+/// the people before it clusters and writes them after, so a name, a hiding or
+/// a person added in between was overwritten by it, or deleted.
+fn edit_people<T>(
+    people_edit: &Mutex<()>,
+    db_path: &Path,
+    edit: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
+) -> Result<T, String> {
+    let _no_regroup = lock_recover(people_edit);
+    let mut conn = db::connect(db_path).map_err(err)?;
+    edit(&mut conn).map_err(err)
+}
 
 /// Lazily loads the face models (YuNet, the eye models) from `<models>/faces`, then runs
 /// `f`. Mirrors [`with_embedder`].
@@ -28,8 +43,8 @@ fn with_face_engine<T>(
     f(engine)
 }
 
-/// How much of the face pass is left: photos never analysed, and photos whose
-/// faces still have no identity.
+/// How much of the face pass is left: photos never analysed, and, with People
+/// on, photos whose faces still have no identity.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn faces_status(
@@ -42,7 +57,7 @@ pub(crate) fn faces_status(
         // as work for the face pass, so it runs for them too.
         to_detect: db::unanalysed_count(&conn).map_err(err)?
             + db::eyes_pending_count(&conn).map_err(err)?,
-        to_recognise: db::unembedded_count(&conn).map_err(err)?,
+        to_recognise: db::to_recognise_count(&conn).map_err(err)?,
         recogniser_installed: people_model_installed(&app),
     })
 }
@@ -516,16 +531,18 @@ pub(crate) fn name_face(
         .map_err(err)
 }
 
-/// Rename a person (blank clears it back to unnamed).
-#[tauri::command]
+/// Rename a person (blank clears it back to unnamed). Async, as every edit
+/// here is: it may wait for a regroup to finish.
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn set_person_name(
     state: State<'_, AppState>,
     id: i32,
     name: String,
 ) -> Result<(), String> {
-    let conn = state.conn()?;
-    db::set_person_name(&conn, id, &name).map_err(err)
+    edit_people(&state.people_edit, &state.db_path, |conn| {
+        db::set_person_name(conn, id, &name)
+    })
 }
 
 /// Detects every photo's faces again, keeping merges, names and the faces
@@ -686,12 +703,14 @@ pub(crate) fn people_suggestions(
         .collect())
 }
 
-/// The user's "not the same person": never suggest these two again.
-#[tauri::command]
+/// The user's "not the same person": never suggest these two again, and never
+/// group them together.
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn keep_people_apart(state: State<'_, AppState>, a: i32, b: i32) -> Result<(), String> {
-    let conn = state.conn()?;
-    db::keep_people_apart(&conn, a, b).map_err(err)
+    edit_people(&state.people_edit, &state.db_path, |conn| {
+        db::keep_people_apart(conn, a, b)
+    })
 }
 
 /// Pulls one face out of the person it was grouped into, and keeps it out.
@@ -745,15 +764,16 @@ pub(crate) fn dismiss_face(state: State<'_, AppState>, face_id: i32) -> Result<(
 }
 
 /// Hides people the user does not care about, or shows them again.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn set_people_hidden(
     state: State<'_, AppState>,
     ids: Vec<i32>,
     hidden: bool,
 ) -> Result<(), String> {
-    let conn = state.conn()?;
-    db::set_people_hidden(&conn, &ids, hidden).map_err(err)
+    edit_people(&state.people_edit, &state.db_path, |conn| {
+        db::set_people_hidden(conn, &ids, hidden)
+    })
 }
 
 /// Puts a person in these photos by hand, without asking the detector.
@@ -766,10 +786,9 @@ pub(crate) fn add_photos_to_person(
     photo_ids: Vec<i32>,
     person_id: i32,
 ) -> Result<u32, String> {
-    let mut conn = state.conn()?;
-    db::add_photos_to_person(&mut conn, &photo_ids, person_id)
-        .map(count)
-        .map_err(err)
+    edit_people(&state.people_edit, &state.db_path, |conn| {
+        db::add_photos_to_person(conn, &photo_ids, person_id).map(count)
+    })
 }
 
 /// A new person, in these photos by hand: someone the detector never found.
@@ -781,8 +800,9 @@ pub(crate) fn add_photos_to_new_person(
     photo_ids: Vec<i32>,
     name: String,
 ) -> Result<i32, String> {
-    let mut conn = state.conn()?;
-    db::add_photos_to_new_person(&mut conn, &photo_ids, &name).map_err(err)
+    edit_people(&state.people_edit, &state.db_path, |conn| {
+        db::add_photos_to_new_person(conn, &photo_ids, &name)
+    })
 }
 
 /// Takes a person out of these photos.
@@ -822,4 +842,38 @@ pub(crate) fn set_eyes_override(
     db::set_eyes_override(&conn, &photo_ids, value)
         .map(count)
         .map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name typed while people are regrouped waits for the regroup, which
+    /// would otherwise write the old one back over it.
+    #[test]
+    fn an_edit_of_people_waits_for_the_regroup_under_way() {
+        let dir = crate::test_support::Scratch::new("people-edit");
+        let db_path = dir.join("library.db");
+        let conn = db::open(&db_path).unwrap();
+        conn.execute(
+            "INSERT INTO people (id, name, size) VALUES (1, 'Ada', 1)",
+            [],
+        )
+        .unwrap();
+        let name = || -> String {
+            conn.query_row("SELECT name FROM people WHERE id = 1", [], |r| r.get(0))
+                .unwrap()
+        };
+        let lock = Mutex::new(());
+        std::thread::scope(|s| {
+            let regrouping = lock.lock().unwrap();
+            let edit =
+                s.spawn(|| edit_people(&lock, &db_path, |c| db::set_person_name(c, 1, "Bea")));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(name(), "Ada", "nothing is written while it runs");
+            drop(regrouping);
+            edit.join().unwrap().unwrap();
+        });
+        assert_eq!(name(), "Bea");
+    }
 }

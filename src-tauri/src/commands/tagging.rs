@@ -2,12 +2,13 @@
 //! tags.
 
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tauri::{AppHandle, Emitter, State};
 
 use super::ai::{ai_config, warm_engine, UnloadWhenDone};
 use super::common::{count, err};
 use crate::models::{ScanProgress, TagResult};
+use crate::sync::lock_recover;
 use crate::{backup, db, search, tagger, AppState};
 
 /// Re-queues every photo for tagging — needed after the prompt or model changes,
@@ -47,7 +48,7 @@ pub(crate) fn cancel_tagging(state: State<'_, AppState>) {
 /// returns `false`; jobs already running finish and are still reported, so no
 /// completed work is thrown away.
 async fn run_bounded<I, T, Fut>(
-    items: Vec<I>,
+    items: impl IntoIterator<Item = I>,
     limit: usize,
     cancelled: impl Fn() -> bool,
     work: impl Fn(I) -> Fut,
@@ -82,6 +83,98 @@ async fn run_bounded<I, T, Fut>(
             None => break,
         }
     }
+}
+
+/// How many photos in a row a model may fail on before it is itself suspect.
+const MAX_CONSECUTIVE_FAILURES: usize = 5;
+
+/// How one photo of a batch ended, for [`run_batch`].
+#[derive(Debug, PartialEq)]
+enum Landed {
+    Done,
+    /// Not the model's doing: a preview that could not be read.
+    Unread,
+    Failed(String),
+}
+
+/// [`run_bounded`], stopping when the model is broken but not when photos are.
+///
+/// A model that cannot run fails on every photo, and without a stop a
+/// 5000-photo batch would send 5000 doomed requests before anyone noticed. But
+/// five photos in a row can fail for reasons of their own (pages of text whose
+/// description overruns the reply), and stopping there left every photo behind
+/// them waiting for good, since each run starts from the same ones. So after
+/// [`MAX_CONSECUTIVE_FAILURES`] the model is asked for `works`, a picture known
+/// to be fine: an answer means carry on, none is the reason returned.
+async fn run_batch<I, T, Fut, Probe>(
+    items: Vec<I>,
+    limit: usize,
+    cancelled: impl Fn() -> bool,
+    work: impl Fn(I) -> Fut,
+    mut on_done: impl FnMut(T) -> Landed,
+    works: impl Fn() -> Probe,
+) -> Option<String>
+where
+    T: Send + 'static,
+    Fut: std::future::Future<Output = T> + Send + 'static,
+    Probe: std::future::Future<Output = bool>,
+{
+    let mut items = items.into_iter();
+    loop {
+        let mut consecutive_failures = 0usize;
+        let mut suspect: Option<String> = None;
+        run_bounded(&mut items, limit, &cancelled, &work, |result| {
+            match on_done(result) {
+                Landed::Done => consecutive_failures = 0,
+                Landed::Unread => {}
+                Landed::Failed(e) => {
+                    consecutive_failures += 1;
+                    if consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                        suspect.get_or_insert(e);
+                    }
+                }
+            }
+            suspect.is_none()
+        })
+        .await;
+        let e = suspect?;
+        if cancelled() {
+            return None;
+        }
+        if !works().await {
+            return Some(format!(
+                "Stopped after {consecutive_failures} consecutive failures: {e}"
+            ));
+        }
+        eprintln!("batch: the model works, so the photos are at fault; carrying on");
+    }
+}
+
+/// A plain picture any working model can answer for, at the size photos are
+/// sent, so one too big for the graphics card's memory still counts as broken.
+fn known_good_image() -> Vec<u8> {
+    let img = image::RgbImage::from_fn(1280, 960, |x, y| {
+        image::Rgb([(x / 5) as u8, (y / 4) as u8, 160])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    if let Err(e) = img.write_to(&mut out, image::ImageFormat::Jpeg) {
+        eprintln!("batch: cannot make the test picture: {e}");
+    }
+    out.into_inner()
+}
+
+/// The photos a describing run takes, in order. An automatic one leaves out
+/// those the model failed on earlier this session (`failed`), which would
+/// otherwise head every batch; asked for by hand, everything is tried again.
+fn to_describe(
+    queue: Vec<(i32, String)>,
+    failed: &std::collections::HashSet<i32>,
+    automatic: bool,
+) -> Vec<(i32, String)> {
+    queue
+        .into_iter()
+        .filter(|(id, _)| !automatic || !failed.contains(id))
+        .collect()
 }
 
 /// What tagging one photo came back with.
@@ -243,15 +336,9 @@ pub(crate) async fn start_tagging(
     // one the search index already stored instead of looking at the image.
     let use_stored = cfg.provider == tagger::Provider::Builtin;
     let mut done = 0usize;
-    // A revoked key or a wrong model id fails on every photo. Without this, a
-    // 5000-photo batch would fire 5000 doomed (and, on cloud providers,
-    // billable) requests before anyone noticed.
-    let mut consecutive_failures = 0usize;
-    const MAX_CONSECUTIVE_FAILURES: usize = 5;
-    let mut aborted: Option<String> = None;
     let mut indexed_any = false;
 
-    run_bounded(
+    let aborted = run_batch(
         queue,
         engine.max_concurrency(),
         || state.cancel_tagging.load(Ordering::Relaxed),
@@ -265,10 +352,12 @@ pub(crate) async fn start_tagging(
             }
         },
         |(photo_id, outcome)| {
-            match outcome {
-                TagOutcome::Unreadable(e) => eprintln!("tag: {e}"),
+            let landed = match outcome {
+                TagOutcome::Unreadable(e) => {
+                    eprintln!("tag: {e}");
+                    Landed::Unread
+                }
                 TagOutcome::Tagged(result, embedding) => {
-                    consecutive_failures = 0;
                     match db::connect(&db_path) {
                         Ok(mut conn) => {
                             if let Err(e) = db::apply_ai_tags(&mut conn, photo_id, &result) {
@@ -288,17 +377,13 @@ pub(crate) async fn start_tagging(
                         }
                         Err(e) => eprintln!("tag: cannot open the catalogue: {e}"),
                     }
+                    Landed::Done
                 }
                 TagOutcome::Failed(e) => {
                     eprintln!("tag: model failed on {photo_id}: {e}");
-                    consecutive_failures += 1;
-                    if consecutive_failures >= MAX_CONSECUTIVE_FAILURES && aborted.is_none() {
-                        aborted = Some(format!(
-                            "Stopped after {consecutive_failures} consecutive failures: {e}"
-                        ));
-                    }
+                    Landed::Failed(e)
                 }
-            }
+            };
 
             done += 1;
             let _ = app.emit(
@@ -310,7 +395,11 @@ pub(crate) async fn start_tagging(
                     message: "Tagging".into(),
                 },
             );
-            aborted.is_none()
+            landed
+        },
+        || {
+            let engine = engine.clone();
+            async move { engine.tag(&known_good_image()).await.is_ok() }
         },
     )
     .await;
@@ -338,7 +427,7 @@ pub(crate) async fn start_tagging(
         "tag-progress",
         ScanProgress {
             phase: "done".into(),
-            current: count(done),
+            current: count(done.min(total)),
             total: count(total),
             message: aborted.clone().unwrap_or_else(|| "Finished".into()),
         },
@@ -375,7 +464,8 @@ pub(crate) fn cancel_captioning(state: State<'_, AppState>) {
 /// `start_tagging`; only the per-photo call and the store differ. A photo not
 /// yet tagged is tagged in the same request, as tagging describes a photo not
 /// yet described, so neither pass sends a photo the other will send again.
-/// `limit` caps the batch (the rest stays queued); `None` is every photo.
+/// `limit` ends the batch once that many are described (the rest stays queued),
+/// and passes over photos that failed earlier; `None` is every photo.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn start_captioning(
@@ -403,12 +493,14 @@ pub(crate) async fn start_captioning(
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        // A limit is automatic analysis asking for a batch at a time, so new
-        // photos' quicker passes are not stuck behind a library's worth.
-        let limit = limit.map_or(100_000, |n| n.clamp(1, 100_000) as i32);
-        (db::uncaptioned_photos(&conn, limit).map_err(err)?, untagged)
+        let queue = db::uncaptioned_photos(&conn, 100_000).map_err(err)?;
+        let failed = lock_recover(&state.undescribed);
+        (to_describe(queue, &failed, limit.is_some()), untagged)
     };
-    let total = queue.len();
+    // A limit is automatic analysis asking for a batch at a time, so new
+    // photos' quicker passes are not stuck behind a library's worth.
+    let limit = limit.map_or(usize::MAX, |n| n.max(1) as usize);
+    let total = queue.len().min(limit);
     eprintln!(
         "describing: {total} photos with {:?} {}",
         cfg.provider, cfg.model
@@ -417,14 +509,18 @@ pub(crate) async fn start_captioning(
     let engine: std::sync::Arc<dyn tagger::Tagger> = engine.into();
     let mut done = 0usize;
     let mut tagged_any = false;
-    let mut consecutive_failures = 0usize;
-    const MAX_CONSECUTIVE_FAILURES: usize = 5;
-    let mut aborted: Option<String> = None;
+    let described = AtomicUsize::new(0);
+    let mut failed: Vec<i32> = Vec::new();
+    // Whether the last photo that failed was asked for tags as well.
+    let failed_tagging = AtomicBool::new(false);
 
-    run_bounded(
+    let aborted = run_batch(
         queue,
         engine.max_concurrency(),
-        || state.cancel_captioning.load(Ordering::Relaxed),
+        || {
+            state.cancel_captioning.load(Ordering::Relaxed)
+                || described.load(Ordering::Relaxed) >= limit
+        },
         |(photo_id, image_path)| {
             let engine = engine.clone();
             // A photo with no tags yet is tagged in the same request: the
@@ -448,10 +544,14 @@ pub(crate) async fn start_captioning(
             }
         },
         |(photo_id, outcome)| {
-            match outcome {
-                Err(unreadable) => eprintln!("caption: {unreadable}"),
+            let landed = match outcome {
+                Err(unreadable) => {
+                    eprintln!("caption: {unreadable}");
+                    failed.push(photo_id);
+                    Landed::Unread
+                }
                 Ok(Ok((caption, tags))) => {
-                    consecutive_failures = 0;
+                    described.fetch_add(1, Ordering::Relaxed);
                     match db::connect(&db_path) {
                         Ok(mut conn) => {
                             if let Err(e) = db::set_caption(&conn, photo_id, Some(&caption)) {
@@ -468,32 +568,49 @@ pub(crate) async fn start_captioning(
                         }
                         Err(e) => eprintln!("caption: cannot open the catalogue: {e}"),
                     }
+                    Landed::Done
                 }
                 Ok(Err(e)) => {
                     eprintln!("caption: model failed on {photo_id}: {e}");
-                    consecutive_failures += 1;
-                    if consecutive_failures >= MAX_CONSECUTIVE_FAILURES && aborted.is_none() {
-                        aborted = Some(format!(
-                            "Stopped after {consecutive_failures} consecutive failures: {e}"
-                        ));
-                    }
+                    failed.push(photo_id);
+                    failed_tagging.store(untagged.contains(&photo_id), Ordering::Relaxed);
+                    Landed::Failed(e)
                 }
-            }
+            };
 
             done += 1;
             let _ = app.emit(
                 "caption-progress",
                 ScanProgress {
                     phase: "caption".into(),
-                    current: count(done),
+                    // Failures and the last few in flight can run past a limit.
+                    current: count(done.min(total)),
                     total: count(total),
                     message: "Captioning".into(),
                 },
             );
-            aborted.is_none()
+            landed
+        },
+        || {
+            // Asked for what the photos were.
+            let (engine, tag_too) = (engine.clone(), failed_tagging.load(Ordering::Relaxed));
+            async move {
+                let image = known_good_image();
+                if tag_too {
+                    engine.tag_and_caption(&image).await.is_ok()
+                } else {
+                    engine.caption(&image).await.is_ok()
+                }
+            }
         },
     )
     .await;
+    // Only of a model known to work: one that is broken says nothing about them.
+    if aborted.is_none()
+        && (described.load(Ordering::Relaxed) > 0 || failed.len() >= MAX_CONSECUTIVE_FAILURES)
+    {
+        lock_recover(&state.undescribed).extend(failed);
+    }
     eprintln!("describing: ended after {done} of {total}");
 
     drop(engine);
@@ -513,7 +630,7 @@ pub(crate) async fn start_captioning(
         "caption-progress",
         ScanProgress {
             phase: "done".into(),
-            current: count(done),
+            current: count(done.min(total)),
             total: count(total),
             message: aborted.clone().unwrap_or_else(|| "Finished".into()),
         },
@@ -528,19 +645,17 @@ pub(crate) async fn start_captioning(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
 
     /// Keeps up to `limit` jobs running at once, never more, and delivers every
     /// result.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn run_bounded_overlaps_jobs_up_to_the_limit() {
-        use std::sync::atomic::AtomicUsize;
         use std::sync::Arc;
         let running = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
         let mut seen = Vec::new();
         run_bounded(
-            (0..12).collect(),
+            0..12,
             3,
             || false,
             |i: usize| {
@@ -564,13 +679,84 @@ mod tests {
         assert_eq!(peak.load(Ordering::SeqCst), 3, "ran three at a time");
     }
 
+    /// Runs `items` through [`run_batch`] one at a time: the ones `fails`
+    /// picks out fail, and the model answers for the test picture if `works`.
+    async fn batch_of(
+        items: Vec<i32>,
+        fails: impl Fn(i32) -> bool,
+        works: bool,
+    ) -> (Vec<i32>, Option<String>) {
+        let mut done = Vec::new();
+        let ended = run_batch(
+            items,
+            1,
+            || false,
+            |id| async move { id },
+            |id| {
+                if fails(id) {
+                    return Landed::Failed("cut short".into());
+                }
+                done.push(id);
+                Landed::Done
+            },
+            || async { works },
+        )
+        .await;
+        (done, ended)
+    }
+
+    /// Five photos the model cannot answer for, at the head of the queue, do
+    /// not keep the ones behind them from it; a model that answers for
+    /// nothing is stopped after five.
+    #[tokio::test]
+    async fn photos_that_fail_do_not_stop_the_ones_behind_them() {
+        let (done, ended) = batch_of((1..=25).collect(), |id| id <= 5, true).await;
+        assert_eq!(done, (6..=25).collect::<Vec<_>>());
+        assert_eq!(ended, None);
+
+        let asked = std::cell::Cell::new(0);
+        let every = |_| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let (done, ended) = batch_of((1..=25).collect(), every, false).await;
+        assert!(done.is_empty());
+        assert_eq!(asked.get(), 5);
+        assert_eq!(
+            ended.as_deref(),
+            Some("Stopped after 5 consecutive failures: cut short")
+        );
+    }
+
+    /// An automatic batch passes over what failed before; Describe, pressed,
+    /// tries everything.
+    #[test]
+    fn automatic_describing_passes_over_what_failed_before() {
+        let queue: Vec<(i32, String)> = (1..=4).map(|id| (id, format!("{id}.jpg"))).collect();
+        let failed = [1, 2].into();
+        let ids = |automatic| -> Vec<i32> {
+            to_describe(queue.clone(), &failed, automatic)
+                .iter()
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        assert_eq!(ids(true), [3, 4]);
+        assert_eq!(ids(false), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn the_test_picture_is_a_picture() {
+        let img = image::load_from_memory(&known_good_image()).unwrap();
+        assert_eq!((img.width(), img.height()), (1280, 960));
+    }
+
     /// Stopping (a cancel, or `on_done` saying so) starts nothing new, but
     /// every job already running is still reported.
     #[tokio::test]
     async fn run_bounded_stops_scheduling_but_reports_what_was_running() {
         let mut seen = 0;
         run_bounded(
-            (0..100).collect(),
+            0..100,
             4,
             || false,
             |i: usize| async move { i },
@@ -588,7 +774,7 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let mut ran = 0;
         run_bounded(
-            (0..10).collect(),
+            0..10,
             2,
             || cancel.load(Ordering::Relaxed),
             |i: usize| async move { i },
