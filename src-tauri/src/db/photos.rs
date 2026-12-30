@@ -124,7 +124,8 @@ pub fn begin_scan_attempts(conn: &mut Connection, files: &[(String, FileStamp)])
 }
 
 /// Ends reads, `(path, failure)`, in one transaction: a file read cleanly is
-/// forgotten here; one that failed keeps why, and is skipped until it changes.
+/// forgotten here; one that failed keeps why, and is skipped until it changes
+/// or the person asks for a rescan.
 pub fn end_scan_attempts(conn: &mut Connection, ended: &[(String, Option<String>)]) -> Result<()> {
     if ended.is_empty() {
         return Ok(());
@@ -132,7 +133,9 @@ pub fn end_scan_attempts(conn: &mut Connection, ended: &[(String, Option<String>
     let tx = conn.transaction()?;
     {
         let mut forget = tx.prepare("DELETE FROM scan_attempts WHERE path = ?1")?;
-        let mut fail = tx.prepare("UPDATE scan_attempts SET reason = ?2 WHERE path = ?1")?;
+        // The read ended, so it no longer counts towards one the app went down on.
+        let mut fail =
+            tx.prepare("UPDATE scan_attempts SET reason = ?2, attempts = 0 WHERE path = ?1")?;
         for (path, failure) in ended {
             match failure {
                 None => forget.execute(params![path])?,
@@ -549,6 +552,9 @@ pub fn remove_photos_at(conn: &mut Connection, paths: &[String]) -> Result<usize
             |r| r.get(0),
         )?;
         tx.execute("DELETE FROM photos WHERE path = ?1", params![path])?;
+        // Off its shoot's list too, or finishing the shoot's backup fails on it
+        // for good.
+        tx.execute("DELETE FROM shoot_files WHERE path = ?1", params![path])?;
         removed += rows as usize;
     }
     recount_people(&tx)?;
@@ -818,19 +824,21 @@ mod tests {
             p.to_string_lossy().to_string()
         };
         let (own, shared) = (file("own_p.jpg"), file("shared_p.jpg"));
+        let edited = file("1_h1_tag.jpg");
         let portrait = dir.join("faces").join("own_p_1_2_3_4.jpg");
         std::fs::write(&portrait, b"jpeg").unwrap();
         let mut conn = open_memory().unwrap();
         conn.execute_batch(&format!(
-            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, preview_path)
-             VALUES (1, 'D:/a.arw', 'a.arw', 'h1', 'x', '{own}'),
-                    (2, 'D:/b.arw', 'b.arw', 'h2', 'x', '{shared}'),
-                    (3, 'E:/b.arw', 'b.arw', 'h2', 'x', '{shared}');"
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, preview_path, edited_path)
+             VALUES (1, 'D:/a.arw', 'a.arw', 'h1', 'x', '{own}', '{edited}'),
+                    (2, 'D:/b.arw', 'b.arw', 'h2', 'x', '{shared}', NULL),
+                    (3, 'E:/b.arw', 'b.arw', 'h2', 'x', '{shared}', NULL);"
         ))
         .unwrap();
         remove_photos_at(&mut conn, &["D:/a.arw".into(), "D:/b.arw".into()]).unwrap();
         assert!(!Path::new(&own).exists());
         assert!(!portrait.exists());
+        assert!(!Path::new(&edited).exists(), "its edited preview too");
         assert!(Path::new(&shared).exists(), "photo 3 still shows it");
     }
 

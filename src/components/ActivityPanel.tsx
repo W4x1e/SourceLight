@@ -263,7 +263,7 @@ export default function ActivityPanel() {
               )}
             </div>
             <button
-              onClick={() => void runScan()}
+              onClick={() => void runScan(undefined, true)}
               className="btn-solid w-full justify-center"
               disabled={busy || folders.length === 0}
             >

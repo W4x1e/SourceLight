@@ -147,7 +147,8 @@ export const api = {
   /** Deletes photos whatever their flag — only ever after the confirmation in
    *  `store.deletePhotos`. */
   deletePhotos: (photoIds: number[]) => unwrap(commands.deletePhotos(photoIds)),
-  scanLibrary: (path: string) => unwrap(commands.scanLibrary(path)),
+  scanLibrary: (path: string, retryFailed: boolean) =>
+    unwrap(commands.scanLibrary(path, retryFailed)),
 
   /** `request` marks a grid load, which the catalogue stops working on once a
    *  newer one is asked for. */
@@ -452,9 +453,11 @@ export const api = {
   setEyesOverride: (photoIds: number[], value: number | null) =>
     unwrap(commands.setEyesOverride(photoIds, value)),
   /** A framing change that keeps masks and spots on the content. */
-  reframeDevelop: (label: string, stack: EditStack) => unwrap(commands.reframeDevelop(label, stack)),
-  setDevelopStack: (label: string, stack: Parameters<typeof commands.setDevelopStack>[1]) =>
-    unwrap(commands.setDevelopStack(label, stack)),
+  reframeDevelop: (photoId: number, label: string, stack: EditStack) =>
+    unwrap(commands.reframeDevelop(photoId, label, stack)),
+  /** The whole edit of `photoId`, refused if another photo is the one open. */
+  setDevelopStack: (photoId: number, label: string, stack: EditStack) =>
+    unwrap(commands.setDevelopStack(photoId, label, stack)),
   /** Back to how a new photo opens, erases and all. */
   resetDevelop: () => unwrap(commands.resetDevelop()),
   /** Magic erase: takes out what `selection` covers and fills the gap. */

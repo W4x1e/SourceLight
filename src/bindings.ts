@@ -272,7 +272,7 @@ export const commands = {
 	 *  now. The caller rescans it.
 	 */
 	relocateLibraryFolder: (id: number, path: string) => typedError<null, string>(__TAURI_INVOKE("relocate_library_folder", { id, path })),
-	scanLibrary: (path: string) => typedError<ScanResult, string>(__TAURI_INVOKE("scan_library", { path })),
+	scanLibrary: (path: string, retryFailed: boolean) => typedError<ScanResult, string>(__TAURI_INVOKE("scan_library", { path, retryFailed })),
 	getPhotos: (filter: PhotoFilter, limit: number, offset: number, request: {
 	page: number,
 	seq: number,
@@ -1257,13 +1257,13 @@ export const commands = {
 	 *  keeper. Async, because the exact check touches the disk.
 	 */
 	duplicateGroups: (threshold: number | null, within: number[] | null) => typedError<number[][], string>(__TAURI_INVOKE("duplicate_groups", { threshold, within })),
-	setDevelopStack: (label: string, stack: EditStack) => typedError<DevelopInfo, string>(__TAURI_INVOKE("set_develop_stack", { label, stack })),
+	setDevelopStack: (photoId: number, label: string, stack: EditStack) => typedError<DevelopInfo, string>(__TAURI_INVOKE("set_develop_stack", { photoId, label, stack })),
 	/**
 	 *  A change of framing — crop, aspect, straighten, turn, flip — with the
 	 *  masks and spots kept on the content rather than the frame.
 	 *  Async: an AI mask is resampled, which is work for a pool thread.
 	 */
-	reframeDevelop: (label: string, stack: EditStack) => typedError<DevelopInfo, string>(__TAURI_INVOKE("reframe_develop", { label, stack })),
+	reframeDevelop: (photoId: number, label: string, stack: EditStack) => typedError<DevelopInfo, string>(__TAURI_INVOKE("reframe_develop", { photoId, label, stack })),
 	undoDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("undo_develop")),
 	redoDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("redo_develop")),
 	/**
