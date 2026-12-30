@@ -467,7 +467,9 @@ pub fn face_sources(
 pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>> {
     let mut stmt = conn.prepare(
         "SELECT f.id, f.photo_id, COALESCE(ph.thumb_path, ph.preview_path),
-                f.x, f.y, f.w, f.h, f.img_w, f.img_h, f.score, f.detached, f.manual
+                f.x, f.y, f.w, f.h, f.img_w, f.img_h, f.score,
+                f.detached AND NOT EXISTS (SELECT 1 FROM face_links l WHERE l.a = f.id),
+                f.manual
          FROM faces f JOIN photos ph ON ph.id = f.photo_id
          WHERE f.person_id = ?1
          ORDER BY f.manual, f.w * f.h DESC",
@@ -494,6 +496,7 @@ pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>
 }
 
 /// Detected faces no person holds: too small, too turned away or too
+        // Pulled out and not since merged into anyone.
 /// faint for grouping to place, so until now nothing showed them. Largest and
 /// sharpest first, the ones worth naming; what the user has said is not a
 /// face stays out.

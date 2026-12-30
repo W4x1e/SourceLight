@@ -106,7 +106,8 @@ pub fn named_people_by_photo(
 /// its faces — so naming survives a regroup after new photos are analysed.
 /// Returns the number of people found.
 ///
-/// Three things the clustering itself does not know about are applied here:
+/// Pairs of people the user said are not the same are kept apart by the
+/// clustering itself. Three things it does not know about are applied here:
 /// faces too small or too weakly detected to trust are kept out of the vote
 /// entirely; faces the user has detached stay their own person; and the user's
 /// own "same person" links are forced on afterwards, so a merge done by hand
@@ -117,7 +118,7 @@ pub fn regroup_people(conn: &mut Connection) -> Result<usize> {
 
 /// [`regroup_people`], stoppable while it clusters; `None` if stopped.
 /// Nothing is written until clustering is done, so a stopped regroup leaves
-/// the people exactly as they were. `progress` is [`crate::people::cluster_with`]'s.
+/// the people exactly as they were. `progress` is [`crate::people::cluster_apart`]'s.
 pub fn regroup_people_with(
     conn: &mut Connection,
     stop: &dyn Fn() -> bool,
@@ -247,20 +248,27 @@ pub fn regroup_people_with(
             .collect()
     };
 
-    // The user's own merges, as index pairs into `rows`. Links naming a face
-    // that no longer exists (its photo was removed) are simply dropped.
-    let links: Vec<(usize, usize)> = {
-        let index: std::collections::HashMap<i64, usize> =
-            rows.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
-        all_links
-            .iter()
+    // The user's own decisions, as index pairs into `rows`: merges, and "not
+    // the same" answers. Ones naming a face that no longer exists (its photo
+    // was removed) are simply dropped.
+    let index: std::collections::HashMap<i64, usize> =
+        rows.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+    let pairs = |of: &[(i64, i64)]| -> Vec<(usize, usize)> {
+        of.iter()
             .filter_map(|(a, b)| Some((*index.get(a)?, *index.get(b)?)))
             .collect()
+    };
+    let links = pairs(&all_links);
+    let apart = {
+        let mut stmt = conn.prepare("SELECT a, b FROM people_apart")?;
+        let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        pairs(&mapped.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?)
     };
 
     let thresholds = crate::people::Thresholds::default();
     let embs: Vec<Vec<f32>> = rows.iter().map(|r| r.emb.clone()).collect();
-    let Some(labels) = crate::people::cluster_with(&embs, thresholds, stop, progress) else {
+    let Some(labels) = crate::people::cluster_apart(&embs, thresholds, &apart, stop, progress)
+    else {
         return Ok(None);
     };
     let labels = crate::people::apply_links(&labels, &links);
