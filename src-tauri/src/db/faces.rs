@@ -152,6 +152,16 @@ pub fn unembedded_count(conn: &Connection) -> Result<i32> {
     )?)
 }
 
+/// [`unembedded_count`] as work to do: none while People is off, when no face
+/// pass recognises anyone.
+pub fn to_recognise_count(conn: &Connection) -> Result<i32> {
+    if people_enabled(conn)? {
+        unembedded_count(conn)
+    } else {
+        Ok(0)
+    }
+}
+
 /// Records a photo's face-analysis result: replaces its `faces` rows, stamps
 /// `faces_at`, and caches the per-photo aggregates the cull UI reads. Runs in one
 /// transaction so a photo is never left half-analysed. `faces` empty is a valid
@@ -189,6 +199,8 @@ pub fn store_faces(
                 r.get::<_, i64>(6)?,
                 r.get::<_, f64>(7)?,
                 r.get::<_, f64>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
@@ -199,8 +211,6 @@ pub fn store_faces(
     // every merge it was part of.
     let old_links: Vec<(i64, i64)> = {
         let mut stmt = tx.prepare(
-                r.get::<_, i64>(9)?,
-                r.get::<_, i64>(10)?,
             "SELECT a, b FROM face_links
               WHERE a IN (SELECT id FROM faces WHERE photo_id = ?1 AND manual = 0)
                  OR b IN (SELECT id FROM faces WHERE photo_id = ?1 AND manual = 0)",
@@ -282,6 +292,8 @@ pub fn store_faces(
                 person,
                 detached,
                 i64::from(f.eyes_read),
+                cover_pick,
+                dismissed,
             ])?;
             let id = tx.last_insert_rowid();
             if let Some(blob) = &blob {
@@ -292,8 +304,6 @@ pub fn store_faces(
             }
             let (iw, ih) = (image_size.0.max(1) as f32, image_size.1.max(1) as f32);
             let pose = crate::people::pose_offset(&f.landmarks);
-                cover_pick,
-                dismissed,
             let free = person.is_none()
                 && blob.is_some()
                 && crate::people::votes(Some(f.score), f.w, f.h, Some(pose));
@@ -486,6 +496,7 @@ pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>
         let (w, h): (f64, f64) = (r.get(5)?, r.get(6)?);
         let dims: (Option<f64>, Option<f64>) = (r.get(7)?, r.get(8)?);
         let score: Option<f64> = r.get(9)?;
+        // Pulled out and not since merged into anyone.
         let detached: i64 = r.get(10)?;
         let manual = r.get::<_, i64>(11)? != 0;
         Ok(PersonFace {
@@ -496,7 +507,6 @@ pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>
             portrait_path: None,
             ungrouped: !manual
                 && (detached != 0
-        // Pulled out and not since merged into anyone.
                     || !crate::people::is_groupable(score.map(|s| s as f32), w as f32, h as f32)),
             manual,
         })
@@ -754,6 +764,11 @@ mod tests {
             unembedded_photos(&conn).unwrap(),
             vec![(1, "p.jpg".to_string())]
         );
+
+        // Work to do only once People is on.
+        assert_eq!(to_recognise_count(&conn).unwrap(), 0);
+        set_people_enabled(&conn, true).unwrap();
+        assert_eq!(to_recognise_count(&conn).unwrap(), 1);
 
         store_faces(
             &mut conn,

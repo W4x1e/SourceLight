@@ -28,8 +28,8 @@ fn with_face_engine<T>(
     f(engine)
 }
 
-/// How much of the face pass is left: photos never analysed, and photos whose
-/// faces still have no identity.
+/// How much of the face pass is left: photos never analysed, and, with People
+/// on, photos whose faces still have no identity.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn faces_status(
@@ -42,7 +42,7 @@ pub(crate) fn faces_status(
         // as work for the face pass, so it runs for them too.
         to_detect: db::unanalysed_count(&conn).map_err(err)?
             + db::eyes_pending_count(&conn).map_err(err)?,
-        to_recognise: db::unembedded_count(&conn).map_err(err)?,
+        to_recognise: db::to_recognise_count(&conn).map_err(err)?,
         recogniser_installed: people_model_installed(&app),
     })
 }

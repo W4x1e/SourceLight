@@ -1071,8 +1071,8 @@ export const commands = {
 	 */
 	scoreQuality: () => typedError<number, string>(__TAURI_INVOKE("score_quality")),
 	/**
-	 *  How much of the face pass is left: photos never analysed, and photos whose
-	 *  faces still have no identity.
+	 *  How much of the face pass is left: photos never analysed, and, with People
+	 *  on, photos whose faces still have no identity.
 	 */
 	facesStatus: () => typedError<FacesStatus, string>(__TAURI_INVOKE("faces_status")),
 	/**
