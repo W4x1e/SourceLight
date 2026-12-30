@@ -161,6 +161,7 @@ export default function Develop() {
     return n;
   });
   const setDevelop = useStore((s) => s.setDevelopInfo);
+  const changeDevelop = useStore((s) => s.changeDevelop);
   // Choosing the parts of an edit to copy, paste or keep as a preset.
   const [groupsAsk, setGroupsAsk] = useState<GroupsAsk | null>(null);
   const askGroups = (q: Omit<GroupsAsk, "resolve">) =>
@@ -211,7 +212,10 @@ export default function Develop() {
   /** Puts built-in preset `id` on at full amount, or takes it off with "": one step. */
   const useBuiltin = (id: string) =>
     attempt(async () => {
+      const photo = photoIdRef.current;
       const next = withStackDefaults(await api.presetStack(draftRef.current, id, 1));
+      // Worked out on the photo before this one: not this one's edit.
+      if (photoIdRef.current !== photo) return;
       apply(
         next,
         id
@@ -227,10 +231,11 @@ export default function Develop() {
     const id = draftRef.current.preset.id;
     if (!id) return;
     const seq = ++amountSeq.current;
+    const photo = photoIdRef.current;
     amountPending.current = api
       .presetStack(draftRef.current, id, amount)
       .then((next) => {
-        if (seq === amountSeq.current) set(withStackDefaults(next));
+        if (seq === amountSeq.current && photoIdRef.current === photo) set(withStackDefaults(next));
       })
       .catch(() => undefined);
   };
@@ -255,7 +260,7 @@ export default function Develop() {
     }
   }, []);
   const applySuggestion = async (s: Suggestion) => {
-    if (s.kind === "auto") setDevelop(await api.autoAllDevelop());
+    if (s.kind === "auto") await changeDevelop(api.autoAllDevelop);
     else await useBuiltin(s.id);
   };
 
@@ -411,7 +416,9 @@ export default function Develop() {
       withName: true,
     });
     if (!answer) return;
-    if (!(await attempt(() => api.savePreset(answer.name, answer.groups)))) return;
+    const photo = photoIdRef.current;
+    if (photo === null) return;
+    if (!(await attempt(() => api.savePreset(photo, answer.name, answer.groups)))) return;
     refreshPresets();
     void loadPresetPreviews(); // the list changed — refresh its thumbnails
   };
@@ -431,7 +438,7 @@ export default function Develop() {
 
   // Applying a preset lands in history as one step, so it can be undone as a
   // single action rather than slider by slider.
-  const usePreset = (id: number) => attempt(async () => setDevelop(await api.applyPreset(id)));
+  const usePreset = (id: number) => changeDevelop((photo) => api.applyPreset(photo, id));
 
   const pasteToSelection = async () => {
     const st = useStore.getState();
@@ -443,7 +450,9 @@ export default function Develop() {
       confirmLabel: t("develop.copy.confirm"),
     });
     if (!answer) return;
-    const n = await attempt(() => api.copySettingsTo(ids, answer.groups));
+    const from = st.develop?.photoId;
+    if (from === undefined) return;
+    const n = await attempt(() => api.copySettingsTo(from, ids, answer.groups));
     if (n === undefined) return;
     toast(t("develop.copy.toSelectedDone", { count: n }), "success");
   };
@@ -465,15 +474,16 @@ export default function Develop() {
       toast(t("develop.copy.nothingCopied", { copy }), "info");
       return;
     }
-    await attempt(async () => setDevelop(await api.pasteSettings(from.stack, from.groups)));
+    await changeDevelop((photo) => api.pasteSettings(photo, from.stack, from.groups));
   };
   // "Previous", as photographers know it: the last photo's settings, less what
   // fits only it.
   const pastePrevious = async () => {
     if (previousId == null) return;
-    await attempt(async () => setDevelop(await api.pasteSettingsFrom(previousId, COPIED_BY_DEFAULT)));
+    await changeDevelop((photo) => api.pasteSettingsFrom(photo, previousId, COPIED_BY_DEFAULT));
   };
-  const goToStep = async (index: number) => setDevelop(await api.developGoTo(index));
+  const goToStep = async (index: number) =>
+    void (await changeDevelop((photo) => api.developGoTo(photo, index)));
 
   // Verdicts and stepping through the shoot, as everywhere else.
   const verdict = (patch: { rating?: number; flag?: number; colorLabel?: number }) => {
@@ -1378,10 +1388,11 @@ export default function Develop() {
       const first = pickPoints.length === 0;
       if (first && !(await ensureAi("clickSelect", { inline: true }))) return;
       if (!stillHere()) return;
+      if (photo === undefined) return;
       const next = [...pickPoints, p];
       setPickPoints(next);
       setPickRedo([]);
-      const mask = await api.aiSelectPoints(next);
+      const mask = await api.aiSelectPoints(photo, next);
       // Another photo opened meanwhile: the selection was this one's.
       if (!stillHere()) return;
       pickedPoints.current.set(aiRle(mask), next);
@@ -1413,7 +1424,8 @@ export default function Develop() {
     const stillHere = () => useStore.getState().develop?.photoId === photo;
     try {
       if (!(await ensureAi("selectSubject", { inline: true })) || !stillHere()) return;
-      const mask = await api.aiSelectSubject();
+      if (photo === undefined) return;
+      const mask = await api.aiSelectSubject(photo);
       // Another photo opened meanwhile: its masks are its own, and
       // this subject is the last photo's.
       if (stillHere()) addMask(mask);
@@ -1455,10 +1467,10 @@ export default function Develop() {
     const stillHere = () => useStore.getState().develop?.photoId === photo;
     try {
       if (eraseSel.points.length === 0 && !(await ensureAi("clickSelect", { inline: true }))) return;
-      if (!stillHere()) return;
+      if (!stillHere() || photo === undefined) return;
       const points = [...eraseSel.points, p];
       setEraseSel((s) => ({ ...s, points }));
-      const picked = await api.aiSelectPoints(points);
+      const picked = await api.aiSelectPoints(photo, points);
       if (stillHere()) setEraseSel((s) => ({ ...s, picked }));
     } catch (e) {
       setEraseError(String(e));
@@ -1476,7 +1488,8 @@ export default function Develop() {
     try {
       // The first erase downloads the model, shown in the panel with Cancel.
       if (!(await ensureAi("erase", { inline: true })) || !stillHere()) return;
-      const info = await api.eraseDevelop(selection, eraseSel.picked ? "Selection" : "Brushed");
+      if (photo === undefined) return;
+      const info = await api.eraseDevelop(photo, selection, eraseSel.picked ? "Selection" : "Brushed");
       if (!stillHere()) return;
       setDevelop(info);
       setEraseSel(NO_SELECTION);
@@ -1487,8 +1500,10 @@ export default function Develop() {
     }
   };
   const removeErase = async (i: number) => {
+    const photo = photoIdRef.current;
+    if (photo === null) return;
     try {
-      setDevelop(await api.removeErase(i));
+      setDevelop(await api.removeErase(photo, i));
     } catch (e) {
       setEraseError(String(e));
     }

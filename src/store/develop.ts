@@ -22,6 +22,11 @@ let opening = 0;
 /** Opens are numbered, since their answers can arrive out of order. */
 let opens = 0;
 let coreOpen = 0;
+/** The return to the photo on screen under way, if one is — see `realign`. */
+let returning: Promise<void> | null = null;
+
+/** Whether an open failed only because a later one, or closing, came after it. */
+const wasOvertaken = (e: unknown): boolean => String(e).includes("superseded by a later open");
 
 /** The stack fields the full "Auto" writes — shared by the toggle logic and the
  *  button's active-state check so the two can't disagree about what "on" means. */
@@ -78,6 +83,10 @@ export interface DevelopSlice {
   /** The set Develop was opened from, when it isn't the grid's. */
   developSet: Photo[] | null;
   closeDevelop: () => Promise<void>;
+  /** Makes a change with one of the core's own commands, on the photo on screen,
+   *  and shows the answer. Every command that changes the open edit goes
+   *  through here, or through `adjust`. */
+  changeDevelop: (work: (photoId: number) => Promise<DevelopInfo>) => Promise<DevelopInfo | null>;
   adjust: (label: string, patch: Partial<EditStack>) => Promise<void>;
   undoDevelop: () => Promise<void>;
   redoDevelop: () => Promise<void>;
@@ -108,20 +117,35 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     return shown !== null && (coreOn === null || coreOn === shown.photoId);
   };
 
+  /** The photo on screen, once the core has it open. Null when it hasn't and
+   *  can't be brought back to it, which is said, with what is on screen put
+   *  back to what is saved: the slider moved, and nothing kept it. */
+  const ready = async (): Promise<number | null> => {
+    const shown = get().develop?.photoId;
+    if (shown === undefined) return null;
+    if (!onScreen()) await realign();
+    const now = get().develop;
+    if (now?.photoId !== shown) return null;
+    if (onScreen()) return shown;
+    set({ develop: { ...now }, developSaved: null, developError: t("store.develop.notKept") });
+    return null;
+  };
+
   /** Makes a change to the open edit and shows the answer, unless Develop has
    *  closed or gone on to another photo since: Escape straight after Undo
    *  used to bring Develop back with nothing open in it. */
   const change = async (
-    work: () => Promise<DevelopInfo>,
+    work: (photoId: number) => Promise<DevelopInfo>,
     failed: (e: unknown) => void = (e) => set({ developError: errorText(e) }),
     sent: object | null = null,
   ): Promise<DevelopInfo | null> => {
-    const from = get().develop?.photoId;
-    if (from === undefined || !onScreen()) return null;
+    // Straight away when the core is on it, so changes go in the order made.
+    const from = onScreen() ? get().develop!.photoId : await ready();
+    if (from === null) return null;
     try {
-      const info = await work();
+      const info = await work(from);
       if (get().develop?.photoId !== from) return null;
-      set({ develop: info, developSaved: sent && { info, sent } });
+      set({ develop: info, developError: null, developSaved: sent && { info, sent } });
       return info;
     } catch (e) {
       if (get().develop?.photoId === from) failed(e);
@@ -144,23 +168,36 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   /** Brings the core back to the photo on screen once nothing is opening. The
    *  photo after it was passed over and the one after that wouldn't open, so
    *  the core was left on a photo nobody can see, taking its edits. */
-  const realign = async (): Promise<void> => {
+  const realign = (): Promise<void> => {
+    returning ??= goBack().finally(() => (returning = null));
+    return returning;
+  };
+  const goBack = async (): Promise<void> => {
     const shown = get().develop?.photoId;
     if (opening > 0 || shown === undefined || coreOn === null || coreOn === shown) return;
     opening += 1;
     const mine = ++opens;
+    let overtaken = false;
     try {
       const back = await api.openDevelop(shown);
+      if (!developShown(get())) {
+        // Closed while it was opening.
+        void api.closeDevelop();
+        return;
+      }
       if (mine > coreOpen) {
         coreOpen = mine;
         coreOn = shown;
       }
-      if (get().develop?.photoId === shown) set({ develop: back });
+      if (get().develop?.photoId === shown) set({ develop: back, developSaved: null });
     } catch (e) {
-      console.error("could not return to the photo on screen", e);
+      overtaken = wasOvertaken(e);
+      if (!overtaken) console.error("could not return to the photo on screen", e);
     } finally {
       opening -= 1;
     }
+    // Overtaken by a photo that then wouldn't open either.
+    if (overtaken) await goBack();
   };
 
   return {
@@ -173,6 +210,8 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
   developSaved: null,
   developError: null,
   autoActive: null,
+
+  changeDevelop: (work) => change(work),
 
   setDevelopInfo: (info) => {
     if (get().develop?.photoId === info.photoId) set({ develop: info });
@@ -203,14 +242,17 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       if (get().developWanted !== photoId) {
         // Left while it was opening: the core has it open all the same,
         // and holds automatic analysis back while it is.
-        if (get().developWanted === null && get().develop === null) void api.closeDevelop();
+        if (!developShown(get())) {
+          coreOn = null;
+          void api.closeDevelop();
+        }
         return;
       }
       developTouched.add(photoId);
-      set({ develop: opened, lightboxIndex: null });
+      set({ develop: opened, developError: null, lightboxIndex: null });
       void nameStray(photoId);
     } catch (e) {
-      if (get().developWanted !== photoId || String(e).includes("superseded by a later open")) return;
+      if (get().developWanted !== photoId || wasOvertaken(e)) return;
       // Said, and the photo already open stays. Stepping onto one
       // that would not open — a reader unplugged, a damaged file, a body
       // LibRaw doesn't know — closed Develop for the grid with nothing
@@ -266,12 +308,12 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     const save = reframed ? api.reframeDevelop : api.setDevelopStack;
     // A reframed edit comes back with its masks moved, so it replaces whatever
     // the page has.
-    await change(() => save(current.photoId, label, next), undefined, reframed ? null : patch);
+    await change((id) => save(id, label, next), undefined, reframed ? null : patch);
   },
 
-  undoDevelop: async () => void (await change(() => api.undoDevelop())),
+  undoDevelop: async () => void (await change(api.undoDevelop)),
 
-  redoDevelop: async () => void (await change(() => api.redoDevelop())),
+  redoDevelop: async () => void (await change(api.redoDevelop)),
 
   toggleAuto: async () => {
     const dev = get().develop;
@@ -286,25 +328,25 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       const dst = restored as Record<string, number>;
       const src = active.before as unknown as Record<string, number>;
       for (const f of AUTO_FIELDS) dst[f] = src[f]!;
-      if (await change(() => api.setDevelopStack(dev.photoId, "Auto off", restored))) set({ autoActive: null });
+      if (await change((id) => api.setDevelopStack(id, "Auto off", restored))) set({ autoActive: null });
       return;
     }
     // Otherwise apply (fresh, snapshotting whatever's current — so a manual
     // edit since the last Auto is never discarded, just re-based).
     const before = dev.stack;
-    const info = await change(() => api.autoAllDevelop());
+    const info = await change(api.autoAllDevelop);
     if (info) set({ autoActive: { before, after: info.stack } });
   },
 
   autoWb: async () => {
     // A plain apply; also clears any toggle state since warmth/tint changed.
-    if (await change(() => api.autoWbDevelop())) set({ autoActive: null });
+    if (await change(api.autoWbDevelop)) set({ autoActive: null });
   },
 
   pickWb: async (x, y) => {
     // "Too dark to read": a hint, not a failure.
     const picked = await change(
-      () => api.pickWbDevelop(x, y),
+      (id) => api.pickWbDevelop(id, x, y),
       (e) => toast(String(e), "info"),
     );
     if (picked) set({ autoActive: null });
@@ -315,17 +357,17 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     // erases, which a stack sent from here never changes. The version
     // too: reset means "as a new photo opens", and an old stack opens
     // where it was edited, not at the camera's own brightness.
-    await change(() => api.resetDevelop());
+    await change(api.resetDevelop);
   },
 
   saveDevelopAsCopy: async (name) => {
-    if (!onScreen()) return;
-    const original = get().develop?.photoId;
+    const original = await ready();
+    if (original === null) return;
     try {
       // The session now follows the copy, so the info that comes back is
       // the copy's — its id is what the filmstrip and grid should mark.
       // `developWanted` follows too, or "Opening <original>…" stays up.
-      const copy = await api.saveDevelopAsCopy(name);
+      const copy = await api.saveDevelopAsCopy(original, name);
       coreOn = copy.photoId;
       developTouched.add(copy.photoId);
       set({ develop: copy, developWanted: copy.photoId });

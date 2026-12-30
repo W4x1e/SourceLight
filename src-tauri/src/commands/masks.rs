@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, State};
 
 #[cfg(feature = "ai")]
 use super::common::count;
-use super::common::{ai_models_dir, err, persist_develop, with_develop};
+use super::common::{ai_models_dir, err, persist_develop, with_develop, with_photo};
 #[cfg(feature = "ai")]
 use crate::models::ScanProgress;
 #[cfg(feature = "ai")]
@@ -90,6 +90,7 @@ fn ai_mask_turn(app: &tauri::AppHandle, what: &str) -> gpu_gate::LocalTurn<'stat
 pub(crate) fn ai_select_subject(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    photo_id: i32,
 ) -> Result<develop::mask::Mask, String> {
     // The app downloads this model itself (catalogue id "subject", landing on
     // the `birefnet.onnx` that `ai_model_file` prefers), so point at that rather
@@ -98,7 +99,7 @@ pub(crate) fn ai_select_subject(
         "The “Select Subject” model isn’t downloaded yet — get it in Settings → On-device models."
             .to_string()
     })?;
-    let input = with_develop(&state, |dev| {
+    let input = with_photo(&state, photo_id, |dev| {
         dev.selection_input(develop::ai::BIREFNET.size).map_err(err)
     })?;
     eprintln!(
@@ -129,17 +130,18 @@ pub(crate) fn ai_select_subject(
 pub(crate) fn develop_denoise(
     app: AppHandle,
     state: State<'_, AppState>,
+    photo_id: i32,
     amount: Option<f32>,
     focus: Option<(f32, f32)>,
 ) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_denoise(&app, &state, amount, focus, true)?;
+        let info = run_denoise(&app, &state, photo_id, amount, focus, true)?;
         persist_develop(&state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (app, state, amount, focus);
+        let _ = (app, state, photo_id, amount, focus);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -154,17 +156,18 @@ pub(crate) fn develop_denoise(
 pub(crate) fn develop_erase(
     app: AppHandle,
     state: State<'_, AppState>,
+    photo_id: i32,
     selection: develop::mask::Mask,
     label: String,
 ) -> Result<develop::DevelopInfo, String> {
     #[cfg(feature = "ai")]
     {
-        let info = run_erase(&app, &state, &selection, label.trim())?;
+        let info = run_erase(&app, &state, photo_id, &selection, label.trim())?;
         persist_develop(&state, info)
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (app, state, selection, label);
+        let _ = (app, state, photo_id, selection, label);
         Err("This build was compiled without AI features.".to_string())
     }
 }
@@ -174,9 +177,12 @@ pub(crate) fn develop_erase(
 #[specta::specta]
 pub(crate) fn develop_remove_erase(
     state: State<'_, AppState>,
+    photo_id: i32,
     index: u32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.remove_erase(index as usize).map_err(err))?;
+    let info = with_photo(&state, photo_id, |dev| {
+        dev.remove_erase(index as usize).map_err(err)
+    })?;
     persist_develop(&state, info)
 }
 
@@ -202,11 +208,14 @@ fn eraser(
 fn run_erase(
     app: &AppHandle,
     state: &AppState,
+    photo_id: i32,
     selection: &develop::mask::Mask,
     label: &str,
 ) -> Result<develop::DevelopInfo, String> {
     let engine = eraser(app, state)?;
-    let mut input = with_develop(state, |dev| dev.erase_selection(selection).map_err(err))?;
+    let mut input = with_photo(state, photo_id, |dev| {
+        dev.erase_selection(selection).map_err(err)
+    })?;
     let cancel = state.jobs.start("erase");
     let emit = |current: usize, total: usize| {
         let _ = app.emit(
@@ -285,20 +294,23 @@ pub(crate) fn denoise_engine(
 fn run_denoise(
     app: &AppHandle,
     state: &AppState,
+    photo_id: i32,
     amount: Option<f32>,
     focus: Option<(f32, f32)>,
     looks: bool,
 ) -> Result<develop::DevelopInfo, String> {
     let Some(develop::session::LinearImage {
-        photo_id,
+        photo_id: _,
         pixels: original,
         width: w,
         height: h,
         focus: stored_focus,
-    }) = with_develop(state, |dev| dev.linear_for_denoise(focus).map_err(err))?
+    }) = with_photo(state, photo_id, |dev| {
+        dev.linear_for_denoise(focus).map_err(err)
+    })?
     else {
         // It has run on this photo already: only the Amount changes.
-        return with_develop(state, |dev| {
+        return with_photo(state, photo_id, |dev| {
             let info = dev.info().map_err(err)?;
             match amount {
                 Some(a) => {
@@ -398,8 +410,12 @@ fn run_denoise(
 /// Runs AI noise reduction before an export from Develop if the edit asks for
 /// it and it has not run this session, so the file matches what the edit says
 /// rather than the undenoised image a reopened photo shows until it is run.
-pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let info = with_develop(state, |dev| dev.info().map_err(err))?;
+pub(crate) fn ensure_denoised(
+    app: &AppHandle,
+    state: &AppState,
+    photo_id: i32,
+) -> Result<(), String> {
+    let info = with_photo(state, photo_id, |dev| dev.info().map_err(err))?;
     if info.stack.detail.ai_denoise <= 0.0 || info.denoise_ready {
         return Ok(());
     }
@@ -407,7 +423,7 @@ pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), S
     {
         // Develop hears of it, or its panel would still offer "Run now" over
         // a result the export just made.
-        let info = run_denoise(app, state, None, None, false)?;
+        let info = run_denoise(app, state, photo_id, None, None, false)?;
         let _ = app.emit("develop-updated", info);
         Ok(())
     }
@@ -429,6 +445,7 @@ pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), S
 pub(crate) fn ai_select_points(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    photo_id: i32,
     points: Vec<develop::sam2::Point>,
 ) -> Result<develop::mask::Mask, String> {
     let dir = ai_models_dir(&app).map_err(err)?.join("sam2");
@@ -442,17 +459,21 @@ pub(crate) fn ai_select_points(
     }
     #[cfg(feature = "ai")]
     {
-        if let Some(mask) = with_develop(&state, |dev| dev.sam2_decode(&points).map_err(err))? {
+        if let Some(mask) = with_photo(&state, photo_id, |dev| {
+            dev.sam2_decode(&points).map_err(err)
+        })? {
             return Ok(mask);
         }
         // Not encoded yet, or encoded for another photo or framing: encode it
         // again, after an encode already under way, which may be this one.
         let _turn = lock_recover(&state.sam2_encoding);
-        if let Some(mask) = with_develop(&state, |dev| dev.sam2_decode(&points).map_err(err))? {
+        if let Some(mask) = with_photo(&state, photo_id, |dev| {
+            dev.sam2_decode(&points).map_err(err)
+        })? {
             return Ok(mask);
         }
         encode_for_click(&app, &state, &dir)?;
-        with_develop(&state, |dev| {
+        with_photo(&state, photo_id, |dev| {
             dev.sam2_decode(&points)
                 .map_err(err)?
                 .ok_or_else(|| "the selection model lost its place — click again".to_string())
@@ -460,7 +481,7 @@ pub(crate) fn ai_select_points(
     }
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (state, points);
+        let _ = (state, photo_id, points);
         Err("this build was compiled without AI — rebuild with `--features ai`".to_string())
     }
 }

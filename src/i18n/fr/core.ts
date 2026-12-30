@@ -55,6 +55,7 @@ export default {
   "core.msg.lutNoSize": "LUT_3D_SIZE introuvable : ce n’est pas un .cube 3D",
   "core.msg.tooDark": "Cet endroit est trop sombre pour être lu. Choisissez quelque chose de gris et bien éclairé.",
   "core.msg.selectionLost": "Le modèle de sélection a perdu le fil : cliquez à nouveau",
+  "core.msg.anotherOpening": "Une autre photo est en cours d’ouverture : l’action n’a pas été effectuée.",
   "core.msg.denoiseUnavailable": "La réduction du bruit par IA n’est pas disponible",
   "core.msg.denoiseFailed": "Réduction du bruit par IA : {reason}",
   "core.msg.denoiseClosed": "La photo a été fermée avant la fin de la réduction du bruit",

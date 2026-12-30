@@ -590,15 +590,15 @@ export const commands = {
 	 *  Pastes the chosen parts of another photo's saved settings onto the open
 	 *  one, as one undoable step — "paste from previous".
 	 */
-	pasteSettingsFrom: (photoId: number, groups: Group[]) => typedError<DevelopInfo, string>(__TAURI_INVOKE("paste_settings_from", { photoId, groups })),
+	pasteSettingsFrom: (photoId: number, from: number, groups: Group[]) => typedError<DevelopInfo, string>(__TAURI_INVOKE("paste_settings_from", { photoId, from, groups })),
 	/**
 	 *  Pastes the chosen parts of `stack` onto the open photo as one undoable
 	 *  step: the settings as they were copied, not as their photo has
 	 *  them now — an experiment made on it since doesn't come along.
 	 */
-	pasteSettings: (stack: EditStack, groups: Group[]) => typedError<DevelopInfo, string>(__TAURI_INVOKE("paste_settings", { stack, groups })),
+	pasteSettings: (photoId: number, stack: EditStack, groups: Group[]) => typedError<DevelopInfo, string>(__TAURI_INVOKE("paste_settings", { photoId, stack, groups })),
 	/**  Jumps to a step in the open photo's history. */
-	developGoTo: (index: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_go_to", { index })),
+	developGoTo: (photoId: number, index: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_go_to", { photoId, index })),
 	/**  The most recent card imports, with how far along each is. */
 	listShoots: () => typedError<Shoot[], string>(__TAURI_INVOKE("list_shoots")),
 	/**  Forgets a shoot; its photos stay in the library. */
@@ -912,7 +912,7 @@ export const commands = {
 	 *  waited for the lock on the main thread. The photo is rendered for it under
 	 *  the lock, and checked afterwards to be the one still open.
 	 */
-	aiSelectSubject: () => typedError<Mask, string>(__TAURI_INVOKE("ai_select_subject")),
+	aiSelectSubject: (photoId: number) => typedError<Mask, string>(__TAURI_INVOKE("ai_select_subject", { photoId })),
 	/**
 	 *  AI noise reduction on the photo open in Develop. `amount` sets the
 	 *  Amount as a step in history, running the model first if it has not run on
@@ -921,7 +921,7 @@ export const commands = {
 	 *  in framed UV when zoomed in: the model starts there. Cancellable as
 	 *  `denoise`; a long run shows its result so far as `denoise-preview` events.
 	 */
-	developDenoise: (amount: number | null, focus: [number | null, number | null] | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_denoise", { amount, focus })),
+	developDenoise: (photoId: number, amount: number | null, focus: [number | null, number | null] | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_denoise", { photoId, amount, focus })),
 	/**
 	 *  Magic erase on the photo open in Develop: what `selection` covers (a mask
 	 *  from the masking tools, over the photo as framed now) is taken out and
@@ -929,9 +929,9 @@ export const commands = {
 	 *  LaMa runs with the develop lock released, a few seconds a window;
 	 *  progress comes as `erase-progress`, and it is cancellable as `erase`.
 	 */
-	developErase: (selection: Mask, label: string) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_erase", { selection, label })),
+	developErase: (photoId: number, selection: Mask, label: string) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_erase", { photoId, selection, label })),
 	/**  Takes erase `index` out of the open photo's edit: the object shows again. */
-	developRemoveErase: (index: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_remove_erase", { index })),
+	developRemoveErase: (photoId: number, index: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("develop_remove_erase", { photoId, index })),
 	/**
 	 *  Readies magic erase while a selection is being made: click to select's
 	 *  encoding of the photo, then LaMa, loaded and run once, so neither the
@@ -945,7 +945,7 @@ export const commands = {
 	 *  as one step in history. Not through [`set_develop_stack`], which keeps the
 	 *  photo's erases whatever the page sends.
 	 */
-	resetDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("reset_develop")),
+	resetDevelop: (photoId: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("reset_develop", { photoId })),
 	/**
 	 *  Click-to-select. `points` are in framed-image UV, each flagged include or
 	 *  exclude. Returns a mask the frontend swaps in as the user keeps clicking —
@@ -954,7 +954,7 @@ export const commands = {
 	 *  Off the main thread, and that first encoding — about two seconds — runs
 	 *  with the develop lock released, as [`ai_select_subject`]'s model does.
 	 */
-	aiSelectPoints: (points: Point[]) => typedError<Mask, string>(__TAURI_INVOKE("ai_select_points", { points })),
+	aiSelectPoints: (photoId: number, points: Point[]) => typedError<Mask, string>(__TAURI_INVOKE("ai_select_points", { photoId, points })),
 	/**
 	 *  The AI model catalogue with per-model installed status, for the settings
 	 *  list. Works in any build — the models are just files — so a plain build can
@@ -1264,27 +1264,27 @@ export const commands = {
 	 *  Async: an AI mask is resampled, which is work for a pool thread.
 	 */
 	reframeDevelop: (photoId: number, label: string, stack: EditStack) => typedError<DevelopInfo, string>(__TAURI_INVOKE("reframe_develop", { photoId, label, stack })),
-	undoDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("undo_develop")),
-	redoDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("redo_develop")),
+	undoDevelop: (photoId: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("undo_develop", { photoId })),
+	redoDevelop: (photoId: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("redo_develop", { photoId })),
 	/**
 	 *  Auto-tone the open photo: measure the scene and set a balanced
 	 *  exposure/whites/blacks/highlights/shadows in one undoable step. Heuristic (no
 	 *  model), so it's instant and needs nothing downloaded.
 	 */
-	autoToneDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("auto_tone_develop")),
+	autoToneDevelop: (photoId: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("auto_tone_develop", { photoId })),
 	/**
 	 *  Auto white balance the open photo: estimate the cast from its near-neutral
 	 *  midtones and set warmth/tint to counter it, in one undoable step. Heuristic
 	 *  (gray-world), instant, no model.
 	 */
-	autoWbDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("auto_wb_develop")),
+	autoWbDevelop: (photoId: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("auto_wb_develop", { photoId })),
 	/**  White balance from a point the user says is grey, in framed-image UV. */
-	pickWbDevelop: (x: number | null, y: number | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("pick_wb_develop", { x, y })),
+	pickWbDevelop: (photoId: number, x: number | null, y: number | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("pick_wb_develop", { photoId, x, y })),
 	/**
 	 *  Full auto (tone + white balance) in one undoable step. What the toolbar "Auto"
 	 *  button runs.
 	 */
-	autoAllDevelop: () => typedError<DevelopInfo, string>(__TAURI_INVOKE("auto_all_develop")),
+	autoAllDevelop: (photoId: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("auto_all_develop", { photoId })),
 	/**
 	 *  Imports a `.cube` file: validates it parses, then copies it into the LUTs
 	 *  folder under its base filename, numbered if another LUT has that name.
@@ -1353,7 +1353,7 @@ export const commands = {
 	 *  and the session follows the copy so that further edits land on it rather
 	 *  than quietly re-editing the original the user just asked to keep.
 	 */
-	saveDevelopAsCopy: (name: string | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("save_develop_as_copy", { name })),
+	saveDevelopAsCopy: (photoId: number, name: string | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("save_develop_as_copy", { photoId, name })),
 	/**
 	 *  Renders the open photo at full resolution and writes it to `path`.
 	 * 
@@ -1361,7 +1361,7 @@ export const commands = {
 	 *  hundreds of milliseconds to seconds, and holding the async runtime for that
 	 *  would freeze every other command.
 	 */
-	exportDevelop: (path: string, options: ExportOptions) => typedError<number, string>(__TAURI_INVOKE("export_develop", { path, options })),
+	exportDevelop: (photoId: number, path: string, options: ExportOptions) => typedError<number, string>(__TAURI_INVOKE("export_develop", { photoId, path, options })),
 	getExportRights: () => typedError<ExportRights, string>(__TAURI_INVOKE("get_export_rights")),
 	setExportRights: (rights: ExportRights) => typedError<null, string>(__TAURI_INVOKE("set_export_rights", { rights })),
 	/**
@@ -1419,10 +1419,10 @@ export const commands = {
 	 *  Saves the open photo's current settings as a named preset — only the
 	 *  chosen parts of it, or all of it when `groups` is empty.
 	 */
-	savePreset: (name: string, groups: Group[]) => typedError<number, string>(__TAURI_INVOKE("save_preset", { name, groups })),
+	savePreset: (photoId: number, name: string, groups: Group[]) => typedError<number, string>(__TAURI_INVOKE("save_preset", { photoId, name, groups })),
 	deletePreset: (id: number) => typedError<null, string>(__TAURI_INVOKE("delete_preset", { id })),
 	/**  Applies a preset to the open photo, as a single undoable step. */
-	applyPreset: (id: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("apply_preset", { id })),
+	applyPreset: (photoId: number, id: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("apply_preset", { photoId, id })),
 	/**
 	 *  Copies the chosen parts of the open photo's settings onto a selection,
 	 *  and persists them; the rest of each photo's own edit is kept.
@@ -1431,7 +1431,7 @@ export const commands = {
 	 *  photos are not open, and decoding each one just to re-serialise a stack that
 	 *  is already in hand would make a hundred-photo paste unusable.
 	 */
-	copySettingsTo: (photoIds: number[], groups: Group[]) => typedError<number, string>(__TAURI_INVOKE("copy_settings_to", { photoIds, groups })),
+	copySettingsTo: (photoId: number, photoIds: number[], groups: Group[]) => typedError<number, string>(__TAURI_INVOKE("copy_settings_to", { photoId, photoIds, groups })),
 };
 
 /* Types */

@@ -62,6 +62,33 @@ impl LibraryCopies {
         })
     }
 
+    /// Adds the copies the catalogue doesn't list: a TIFF or PNG beside a raw
+    /// of its name, found beside the raw's own copy. Without it, every import
+    /// of the same source called the file new and copied it again.
+    fn beside_raws(&mut self, plan: &ingest::Plan) {
+        for file in &plan.files {
+            let (Some(raw), Some(ext)) = (&file.beside, file.src.extension()) else {
+                continue;
+            };
+            let copy = self
+                .paths
+                .get(raw)
+                .into_iter()
+                .flatten()
+                .map(|(path, _)| path.with_extension(ext))
+                .find(|copy| {
+                    std::fs::metadata(copy).is_ok_and(|md| md.is_file() && md.len() == file.size)
+                        && crate::scan::quick_hash(copy).is_ok_and(|h| h == file.hash)
+                });
+            if let Some(copy) = copy {
+                self.paths
+                    .entry(file.hash.clone())
+                    .or_default()
+                    .push((copy, None));
+            }
+        }
+    }
+
     /// Whether the library holds a file with this hash, on disk now.
     fn has(&self, hash: &str) -> bool {
         let Some(paths) = self.paths.get(hash) else {
@@ -93,9 +120,10 @@ pub(crate) async fn import_preview(
     state: State<'_, AppState>,
     source: String,
 ) -> Result<ingest::ImportPreview, String> {
-    let known = LibraryCopies::read(&state.conn()?, Path::new(&source))?;
+    let mut known = LibraryCopies::read(&state.conn()?, Path::new(&source))?;
     tauri::async_runtime::spawn_blocking(move || {
         let plan = ingest::plan(Path::new(&source)).map_err(err)?;
+        known.beside_raws(&plan);
         Ok(ingest::preview(&plan, &|h| known.has(h)))
     })
     .await
@@ -122,9 +150,10 @@ pub(crate) async fn import_run(
             db::add_library_folder(&mut conn, &options.destination).map_err(err)?;
         }
     }
-    let known = LibraryCopies::read(&state.conn()?, Path::new(&options.source))?;
+    let mut known = LibraryCopies::read(&state.conn()?, Path::new(&options.source))?;
     let dest = options.destination.clone();
     let plan = ingest::plan(Path::new(&options.source)).map_err(err)?;
+    known.beside_raws(&plan);
     let (bytes, backup_bytes) = {
         let only: Option<std::collections::HashSet<&str>> = options
             .only
@@ -370,5 +399,49 @@ mod tests {
         // The card's own files are no copy of themselves.
         let known = LibraryCopies::read(&conn, &dir).unwrap();
         assert!(!known.has("here"));
+    }
+
+    /// A TIFF beside a raw is hidden behind it, so the catalogue never lists
+    /// it. It is known by lying beside the raw's copy, unchanged.
+    #[test]
+    fn a_tiff_beside_a_raw_is_imported_once() {
+        let dir = crate::test_support::Scratch::new("import-beside");
+        let (card, library) = (dir.join("card"), dir.join("library"));
+        for d in [&card, &library] {
+            std::fs::create_dir(d).unwrap();
+        }
+        for name in ["A.ARW", "A.tif"] {
+            std::fs::write(card.join(name), name).unwrap();
+        }
+        let plan = ingest::plan(&card).unwrap();
+        let conn = db::open_memory().unwrap();
+        let known = || {
+            let mut known = LibraryCopies::read(&conn, &card).unwrap();
+            known.beside_raws(&plan);
+            plan.files
+                .iter()
+                .map(|f| known.has(&f.hash))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(known(), [false, false]);
+
+        for f in &plan.files {
+            let to = library.join(f.src.file_name().unwrap());
+            std::fs::copy(&f.src, &to).unwrap();
+            let time = std::fs::metadata(&f.src).unwrap().modified().unwrap();
+            let file = std::fs::File::options().write(true).open(&to).unwrap();
+            file.set_modified(time).unwrap();
+        }
+        let raw = plan.files.iter().find(|f| f.beside.is_none()).unwrap();
+        conn.execute(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, file_size)
+             VALUES (1, ?1, 'A.ARW', ?2, 'x', 5)",
+            rusqlite::params![library.join("A.ARW").to_string_lossy(), raw.hash],
+        )
+        .unwrap();
+        assert_eq!(known(), [true, true]);
+
+        std::fs::remove_file(library.join("A.tif")).unwrap();
+        assert_eq!(known().iter().filter(|k| **k).count(), 1);
     }
 }

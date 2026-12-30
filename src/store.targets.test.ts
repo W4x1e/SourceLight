@@ -14,8 +14,13 @@ vi.mock("./lib/api", () => ({
     openDevelop: (id: number) => openDevelop(id),
     closeDevelop: () => Promise.resolve(),
     undoDevelop: () => new Promise((resolve) => (undo = resolve)),
+    indexForSearch: () => Promise.resolve(),
     duplicateGroups: (threshold: number, within: number[] | null) => duplicateGroups(threshold, within),
   },
+}));
+vi.mock("./lib/aiReady", async (real) => ({
+  ...(await real<typeof import("./lib/aiReady")>()),
+  ensureAi: () => Promise.resolve(true),
 }));
 vi.mock("./lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));
 
@@ -195,10 +200,10 @@ describe("a rating that fails", () => {
 });
 
 describe("burst stacks", () => {
-  it("cover the whole library, and are found again when photos arrive", async () => {
+  it("cover the whole library, and are found again when photos are indexed", async () => {
     await st().toggleStacking();
     expect(duplicateGroups).toHaveBeenLastCalledWith(expect.anything(), null);
-    await st().refreshStacks();
+    await st().runIndexing();
     expect(duplicateGroups).toHaveBeenCalledTimes(2);
     await st().toggleStacking();
     await st().refreshStacks();

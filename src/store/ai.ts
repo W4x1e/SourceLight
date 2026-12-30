@@ -267,6 +267,7 @@ async function runAnalysis(
 
   if (toIndex > 0 && (await preparedFor("search"))) {
     if (!(await step("search", () => api.indexForSearch()))) return false;
+    void get().refreshStacks();
   }
 
   // Tags only under a provider the user has already chosen: asking the backend
@@ -503,6 +504,7 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     set({ error: null });
     try {
       await api.indexForSearch();
+      void get().refreshStacks();
     } catch (e) {
       set({ error: String(e) });
     }

@@ -152,10 +152,11 @@ impl ViewPort {
             (self.width as f32 / zoom / framed.0.max(1) as f32).min(1.0),
             (self.height as f32 / zoom / framed.1.max(1) as f32).min(1.0),
         ];
-        // At a whole-number zoom the view starts on a whole pixel of the photo.
-        // Between two, a 1:1 view is every pixel averaged with its neighbour, so
-        // the photo went soft and sharp by turns as it was panned.
-        let whole = zoom >= 1.0 && (zoom - zoom.round()).abs() < 1e-4;
+        // At 1:1 the view starts on a whole pixel of the photo. Between two, it
+        // is every pixel averaged with its neighbour, so the photo went soft and
+        // sharp by turns as it was panned. Closer in that doesn't show, and
+        // panning would go in steps of the zoom.
+        let whole = (zoom - 1.0).abs() < 1e-4;
         let along = |centre: f32, extent: f32, framed: u32| {
             let centre = centre.clamp(extent / 2.0, 1.0 - extent / 2.0);
             if !whole || extent >= 1.0 {
@@ -211,6 +212,32 @@ impl Geometry {
         self.quarter_turns % 4
     }
 
+    /// The crop on whole pixels of the oriented frame. A crop drawn by hand
+    /// starts between two, and every pixel of its export was then an average of
+    /// two or four: up to half the finest detail gone, and by a different amount
+    /// from one side of the frame to the other. A straightened photo is resampled
+    /// whatever the crop, so its crop stays as drawn.
+    fn crop_on(&self, width: u32, height: u32) -> CropRect {
+        let crop = self.crop.sanitised();
+        if self.straighten != 0.0 {
+            return crop;
+        }
+        let along = |start: f32, extent: f32, frame: u32| {
+            let frame = frame.max(1) as f32;
+            let extent = (extent * frame).round().clamp(1.0, frame);
+            let start = (start * frame).round().min(frame - extent);
+            (start / frame, extent / frame)
+        };
+        let (x, width_) = along(crop.x, crop.width, width);
+        let (y, height_) = along(crop.y, crop.height, height);
+        CropRect {
+            x,
+            y,
+            width: width_,
+            height: height_,
+        }
+    }
+
     /// Output size in pixels for an oriented frame of `width` x `height`.
     ///
     /// An odd number of quarter turns swaps the axes; the straighten angle does
@@ -234,7 +261,7 @@ impl Geometry {
     /// rotation in normalised coordinates shears unless the aspect ratio is
     /// undone first and reapplied after.
     pub fn transform(&self, width: u32, height: u32) -> CropTransform {
-        let crop = self.crop.sanitised();
+        let crop = self.crop_on(width, height);
         let (w, h) = (width.max(1) as f32, height.max(1) as f32);
 
         // Output extent in oriented-frame *pixels*, before rotation. An odd
@@ -280,9 +307,14 @@ impl Geometry {
         let reach_y = 0.5 * (m2.abs() + m3.abs());
         let avail_x = cx.min(1.0 - cx).max(1e-4);
         let avail_y = cy.min(1.0 - cy).max(1e-4);
-        let s = 1.0_f32
-            .min(avail_x / reach_x.max(1e-6))
-            .min(avail_y / reach_y.max(1e-6));
+        let s = if self.straighten == 0.0 {
+            // Exactly 1, not a rounding error under it.
+            1.0
+        } else {
+            1.0_f32
+                .min(avail_x / reach_x.max(1e-6))
+                .min(avail_y / reach_y.max(1e-6))
+        };
 
         CropTransform {
             matrix: [m0 * s, m1 * s, m2 * s, m3 * s],

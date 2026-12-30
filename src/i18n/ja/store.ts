@@ -61,6 +61,7 @@ export default {
   "store.types.faces6": "6人以上",
   "store.develop.openFailed": "{name} を開けませんでした：{error}",
   "store.develop.thisPhoto": "この写真",
+  "store.develop.notKept": "写真が開かれていないため、変更は保存されませんでした。少し待ってからもう一度お試しください。",
   "store.selection.narrowed": { other: "選択していた {count} 枚が表示されなくなったため、選択を解除しました。" },
   // Shared by more than one dialog
   "store.dialog.notNow": "今はしない",

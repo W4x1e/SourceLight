@@ -606,17 +606,14 @@ pub struct ScanCounts {
 }
 
 /// Whether a photo failed to read for a reason that is not in the photo: the
-/// drive dropped out, the disk holding the previews filled up, another
-/// program had the file open, or Windows lacks a codec the person can install.
-/// Remembered as the file's fault, any of these kept it out of the library
-/// until it changed, which a photo never does.
+/// drive dropped out, the disk holding the previews filled up, or another
+/// program had the file open. Remembered as the file's fault, any of these
+/// kept it out of the library until it changed, which a photo never does.
+///
+/// Not a missing HEIC codec, though that can be put right too: every launch
+/// would read every HEIC again and say the same thing. Installing the codec
+/// is followed by a Rescan, which tries them all ([`Failures::Retry`]).
 fn may_read_later(e: &anyhow::Error) -> bool {
-    #[cfg(windows)]
-    if e.chain()
-        .any(|c| c.to_string() == crate::raster::wic::MISSING_CODEC)
-    {
-        return true;
-    }
     use std::io::ErrorKind::*;
     // Windows: locked or in use, a network name gone, and a cloud file that
     // can't be fetched, which have no `ErrorKind` of their own.

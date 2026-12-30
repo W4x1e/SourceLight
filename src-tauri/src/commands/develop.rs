@@ -3,7 +3,7 @@
 
 use tauri::State;
 
-use super::common::{count, err, persist_develop, push_undo, undo_label, with_develop};
+use super::common::{count, err, persist_develop, push_undo, undo_label, with_develop, with_photo};
 use super::render::trace_frame;
 #[cfg(feature = "libraw")]
 use crate::raw;
@@ -58,15 +58,17 @@ pub(crate) fn open_develop(
             {
                 return Err(OPEN_SUPERSEDED.to_string());
             }
-            dev.open_source(photo_id, &source, stored).map_err(err)
+            let info = dev.open_source(photo_id, &source, stored).map_err(err)?;
+            // Open now, so automatic analysis waits between photos until it
+            // closes (`wait_while_developing`). Only once it is: a photo that
+            // will not open, with none open before it, leaves the interface
+            // out of Develop, and nothing would close it again. Set with the
+            // lock held, so a close waiting for it comes after.
+            state
+                .develop_open
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(info)
         })?;
-        // Open now, so automatic analysis waits between photos until it
-        // closes (`wait_while_developing`). Only once it is: a photo that
-        // will not open, with none open before it, leaves the interface
-        // out of Develop, and nothing would close it again.
-        state
-            .develop_open
-            .store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(info)
     }
     #[cfg(not(feature = "libraw"))]
@@ -80,17 +82,6 @@ pub(crate) fn open_develop(
 /// page drops it quietly, since the photo it now wants is on its way.
 #[cfg(feature = "libraw")]
 const OPEN_SUPERSEDED: &str = "superseded by a later open";
-
-/// Refuses an edit meant for `wanted` when another photo is open. The page sends
-/// the whole edit of the photo it shows, and while the next one is opening the
-/// core may already be past it: one photo's edit was saved over another's.
-fn only_on(open: Option<i32>, wanted: i32) -> Result<(), String> {
-    if open == Some(wanted) {
-        Ok(())
-    } else {
-        Err("Another photo is opening, so that change wasn't made.".to_string())
-    }
-}
 
 /// What to say when a photo's file is not where the catalogue has it:
 /// what happened, and the way back — not a decoder's "file not found".
@@ -129,8 +120,7 @@ pub(crate) fn set_develop_stack(
     stack: develop::EditStack,
 ) -> Result<develop::DevelopInfo, String> {
     let stack = stack.sanitised();
-    let info = with_develop(&state, |dev| {
-        only_on(dev.open_photo_id(), photo_id)?;
+    let info = with_photo(&state, photo_id, |dev| {
         let stack = dev.with_own_erases(stack).map_err(err)?;
         dev.apply(&label, stack).map_err(err)
     })?;
@@ -142,8 +132,11 @@ pub(crate) fn set_develop_stack(
 /// photo's erases whatever the page sends.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn reset_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| {
+pub(crate) fn reset_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_photo(&state, photo_id, |dev| {
         dev.apply("Reset", develop::EditStack::default())
             .map_err(err)
     })?;
@@ -162,8 +155,7 @@ pub(crate) fn reframe_develop(
     stack: develop::EditStack,
 ) -> Result<develop::DevelopInfo, String> {
     let stack = stack.sanitised();
-    let info = with_develop(&state, |dev| {
-        only_on(dev.open_photo_id(), photo_id)?;
+    let info = with_photo(&state, photo_id, |dev| {
         let stack = dev.with_own_erases(stack).map_err(err)?;
         dev.reframe(&label, stack).map_err(err)
     })?;
@@ -172,8 +164,11 @@ pub(crate) fn reframe_develop(
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn undo_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.undo().map_err(err))?;
+pub(crate) fn undo_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_photo(&state, photo_id, |dev| dev.undo().map_err(err))?;
     persist_develop(&state, info)
 }
 
@@ -184,8 +179,9 @@ pub(crate) fn undo_develop(state: State<'_, AppState>) -> Result<develop::Develo
 #[specta::specta]
 pub(crate) fn auto_tone_develop(
     state: State<'_, AppState>,
+    photo_id: i32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.auto_tone().map_err(err))?;
+    let info = with_photo(&state, photo_id, |dev| dev.auto_tone().map_err(err))?;
     persist_develop(&state, info)
 }
 
@@ -194,10 +190,11 @@ pub(crate) fn auto_tone_develop(
 #[specta::specta]
 pub(crate) fn pick_wb_develop(
     state: State<'_, AppState>,
+    photo_id: i32,
     x: f32,
     y: f32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.pick_wb(x, y).map_err(err))?;
+    let info = with_photo(&state, photo_id, |dev| dev.pick_wb(x, y).map_err(err))?;
     persist_develop(&state, info)
 }
 
@@ -206,8 +203,11 @@ pub(crate) fn pick_wb_develop(
 /// (gray-world), instant, no model.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn auto_wb_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.auto_wb().map_err(err))?;
+pub(crate) fn auto_wb_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_photo(&state, photo_id, |dev| dev.auto_wb().map_err(err))?;
     persist_develop(&state, info)
 }
 
@@ -215,15 +215,21 @@ pub(crate) fn auto_wb_develop(state: State<'_, AppState>) -> Result<develop::Dev
 /// button runs.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn auto_all_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.auto_all().map_err(err))?;
+pub(crate) fn auto_all_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_photo(&state, photo_id, |dev| dev.auto_all().map_err(err))?;
     persist_develop(&state, info)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn redo_develop(state: State<'_, AppState>) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.redo().map_err(err))?;
+pub(crate) fn redo_develop(
+    state: State<'_, AppState>,
+    photo_id: i32,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_photo(&state, photo_id, |dev| dev.redo().map_err(err))?;
     persist_develop(&state, info)
 }
 
@@ -243,12 +249,11 @@ pub(crate) fn redo_develop(state: State<'_, AppState>) -> Result<develop::Develo
 #[specta::specta]
 pub(crate) fn save_develop_as_copy(
     state: State<'_, AppState>,
+    photo_id: i32,
     name: Option<String>,
 ) -> Result<develop::DevelopInfo, String> {
-    let (photo_id, current, baseline) = with_develop(&state, |dev| {
-        let id = dev.open_photo_id().ok_or("no photo is open")?;
+    let (current, baseline) = with_photo(&state, photo_id, |dev| {
         Ok((
-            id,
             dev.current_stack().map_err(err)?,
             dev.baseline_stack().map_err(err)?,
         ))
@@ -257,7 +262,7 @@ pub(crate) fn save_develop_as_copy(
     let mut conn = state.conn()?;
     let copy =
         db::save_as_copy(&mut conn, photo_id, &current, &baseline, name.as_deref()).map_err(err)?;
-    with_develop(&state, |dev| dev.rebind(copy).map_err(err))
+    with_photo(&state, photo_id, |dev| dev.rebind(copy).map_err(err))
 }
 
 /// Copies the chosen parts of the open photo's settings onto a selection,
@@ -270,10 +275,11 @@ pub(crate) fn save_develop_as_copy(
 #[specta::specta]
 pub(crate) fn copy_settings_to(
     state: State<'_, AppState>,
+    photo_id: i32,
     photo_ids: Vec<i32>,
     groups: Vec<develop::stack::Group>,
 ) -> Result<u32, String> {
-    let stack = with_develop(&state, |dev| dev.current_stack().map_err(err))?;
+    let stack = with_photo(&state, photo_id, |dev| dev.current_stack().map_err(err))?;
     let mut conn = state.conn()?;
     // What each photo had, so one Undo puts them all back: a copy to
     // a selection made earlier, and forgotten, overwrote forty careful edits.
@@ -300,10 +306,11 @@ pub(crate) fn copy_settings_to(
 #[specta::specta]
 pub(crate) fn paste_settings(
     state: State<'_, AppState>,
+    photo_id: i32,
     stack: develop::EditStack,
     groups: Vec<develop::stack::Group>,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| {
+    let info = with_photo(&state, photo_id, |dev| {
         let current = dev.current_stack().map_err(err)?;
         dev.apply("Paste settings", stack.take_groups(&current, &groups))
             .map_err(err)
@@ -318,15 +325,16 @@ pub(crate) fn paste_settings(
 pub(crate) fn paste_settings_from(
     state: State<'_, AppState>,
     photo_id: i32,
+    from: i32,
     groups: Vec<develop::stack::Group>,
 ) -> Result<develop::DevelopInfo, String> {
     let source = {
         let conn = state.conn()?;
-        db::get_develop_settings(&conn, photo_id)
+        db::get_develop_settings(&conn, from)
             .map_err(err)?
             .unwrap_or_default()
     };
-    let info = with_develop(&state, |dev| {
+    let info = with_photo(&state, photo_id, |dev| {
         let current = dev.current_stack().map_err(err)?;
         dev.apply("Paste settings", source.take_groups(&current, &groups))
             .map_err(err)
@@ -339,20 +347,34 @@ pub(crate) fn paste_settings_from(
 #[specta::specta]
 pub(crate) fn develop_go_to(
     state: State<'_, AppState>,
+    photo_id: i32,
     index: u32,
 ) -> Result<develop::DevelopInfo, String> {
-    let info = with_develop(&state, |dev| dev.go_to(index as usize).map_err(err))?;
+    let info = with_photo(&state, photo_id, |dev| {
+        dev.go_to(index as usize).map_err(err)
+    })?;
     persist_develop(&state, info)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn close_develop(state: State<'_, AppState>) -> Result<(), String> {
+    // A photo still decoding is overtaken too, or it would open after this with
+    // nobody to close it, and automatic analysis would wait for good.
     state
-        .develop_open
-        .store(false, std::sync::atomic::Ordering::Relaxed);
+        .develop_opens
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let closed = || {
+        state
+            .develop_open
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    };
+    closed();
     with_develop(&state, |dev| {
         dev.close();
+        // Again with the lock held: an open that had it already has said it is
+        // open since.
+        closed();
         Ok(())
     })?;
     // The models only Develop uses go with it: Select Subject's,
@@ -423,15 +445,5 @@ mod tests {
         };
         let changed = dev.open(1, &path, &decoder, Some(other)).unwrap();
         assert!(!changed.can_undo);
-    }
-
-    #[test]
-    fn an_edit_lands_only_on_the_photo_it_was_made_for() {
-        assert!(only_on(Some(3), 3).is_ok());
-        assert!(
-            only_on(Some(4), 3).is_err(),
-            "the next photo is open already"
-        );
-        assert!(only_on(None, 3).is_err());
     }
 }

@@ -2,7 +2,9 @@
 
 use tauri::State;
 
-use super::common::{count, ensure_luts_dir, err, luts_dir, persist_develop, with_develop};
+use super::common::{
+    count, ensure_luts_dir, err, luts_dir, persist_develop, with_develop, with_photo,
+};
 use crate::{db, develop, fsutil, AppState};
 
 /// One installed LUT, as the picker lists it.
@@ -248,10 +250,11 @@ pub(crate) fn list_presets(state: State<'_, AppState>) -> Result<Vec<db::Preset>
 #[specta::specta]
 pub(crate) fn save_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     name: String,
     groups: Vec<develop::stack::Group>,
 ) -> Result<i32, String> {
-    let stack = with_develop(&state, |dev| dev.current_stack().map_err(err))?;
+    let stack = with_photo(&state, photo_id, |dev| dev.current_stack().map_err(err))?;
     let conn = state.conn()?;
     let groups = (!groups.is_empty()).then_some(groups.as_slice());
     db::save_preset(&conn, &name, &stack, groups).map_err(err)
@@ -269,6 +272,7 @@ pub(crate) fn delete_preset(state: State<'_, AppState>, id: i32) -> Result<(), S
 #[specta::specta]
 pub(crate) fn apply_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     id: i32,
 ) -> Result<develop::DevelopInfo, String> {
     let conn = state.conn()?;
@@ -278,7 +282,7 @@ pub(crate) fn apply_preset(
         .find(|p| p.id == id)
         .ok_or_else(|| format!("preset {id} not found"))?;
 
-    let info = with_develop(&state, |dev| {
+    let info = with_photo(&state, photo_id, |dev| {
         let applied = preset.applied_to(&dev.current_stack().map_err(err)?);
         dev.apply(&preset.name, applied).map_err(err)
     })?;

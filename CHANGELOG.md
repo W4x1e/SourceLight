@@ -17,7 +17,8 @@ and refuses to draft a release without one.
 ### Changed
 - **Photos are sharper at full size.** Every full-size export, and the view at
   1:1, was very slightly blurred by the step that keeps the reduced view clean.
-  Fine detail now comes out as it went in. An edit you sharpened to make up for
+  Fine detail now comes out as it went in, cropped or not; a straightened
+  photo is still resampled, as it has to be. An edit you sharpened to make up for
   it will look a little sharper than before.
 - **Sliders stay quick on photos with a lot of brushwork.** Masks are drawn when
   they change, not again for every movement of any slider.
@@ -129,8 +130,11 @@ and refuses to draft a release without one.
   PNG kept beside a raw of the same name was left behind without a word; it is
   imported now.
 - **An edit can no longer land on another photo.** Stepping quickly through
-  photos in Develop and moving a slider could save one photo's edit onto the
-  next.
+  photos in Develop and moving a slider, pressing Undo or Reset, or pasting
+  settings could change the next photo instead of the one on screen. The
+  assistant's edits are held to the photo they were worked out on too.
+- **An edit that couldn't be kept says so**, and the sliders go back to what is
+  saved. With the photo's drive gone, they went on moving with nothing written.
 - **Quick dabs with a mask brush are all kept.** On a slower PC, a dab made while
   the last was being saved could vanish.
 - **Rescanning tries again what couldn't be read before.** Photos that failed for

@@ -5078,6 +5078,23 @@ mod tests {
             let worst = off_by(&px, 32, 32, 0).min(off_by(&px, 32, 32, 1));
             assert!(worst <= 2, "centred on {centre}: {worst}");
         }
+
+        // And a crop drawn by hand, which starts between two pixels.
+        for x in [8.25, 8.5, 9.4] {
+            let mut stack = EditStack::default();
+            stack.geometry.crop = crate::develop::geometry::CropRect {
+                x: x / w as f32,
+                y: 5.3 / h as f32,
+                width: 0.6613,
+                height: 0.71,
+            };
+            let (cw, ch) = session.framed_size(&stack);
+            let px = pipeline
+                .render_to_pixels(gpu, &session, &stack, cw, ch)
+                .expect("render");
+            let worst = off_by(&px, cw, ch, 0).min(off_by(&px, cw, ch, 1));
+            assert!(worst <= 2, "cropped from {x}: {worst}");
+        }
     }
 
     /// With distortion corrected, sharpening works around the edges on screen.

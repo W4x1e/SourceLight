@@ -75,7 +75,7 @@ function entries(photos: Photo[], ids: number[], context: "browse" | "cull"): En
   const out: Entry[] = [];
   if (one) {
     out.push(
-      { kind: "item", icon: "adjust", label: t("library.photoMenu.openInDevelop"), act: () => s.openDevelop(one.id) },
+      { kind: "item", icon: "adjust", label: t("library.photoMenu.openInDevelop"), act: () => s.openDevelop(one.id, context === "cull" ? s.cullSet : undefined) },
       // From Cull, in Browse: the lookalikes replaced the set being
       // culled, with nothing to say so and no way back inside Cull.
       {

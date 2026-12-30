@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use super::common::{count, data_dir, err, fills_dir, luts_dir, with_develop};
+use super::common::{count, data_dir, err, fills_dir, luts_dir, with_photo};
 #[cfg(feature = "ai")]
 use super::masks::denoise_engine;
 use super::masks::ensure_denoised;
@@ -95,6 +95,7 @@ pub(crate) async fn drag_photos_out(
 #[specta::specta]
 pub(crate) async fn export_develop(
     app: AppHandle,
+    photo_id: i32,
     path: String,
     options: export::ExportOptions,
 ) -> Result<u32, String> {
@@ -108,16 +109,12 @@ pub(crate) async fn export_develop(
             ..options
         };
 
+        ensure_denoised(&app, &state, photo_id)?;
         // Read before the develop lock is taken, so the two are never held
         // together.
-        let photo_id = with_develop(&state, |dev| Ok(dev.open_photo_id()))?;
-        ensure_denoised(&app, &state)?;
-        let metadata = match photo_id {
-            Some(id) => export::exif::ExportMetadata::load(&state.conn()?, id).map_err(err)?,
-            None => None,
-        };
-        refuse_photo_target(&state.conn()?, &target, photo_id)?;
-        let bytes = with_develop(&state, |dev| {
+        let metadata = export::exif::ExportMetadata::load(&state.conn()?, photo_id).map_err(err)?;
+        refuse_photo_target(&state.conn()?, &target, Some(photo_id))?;
+        let bytes = with_photo(&state, photo_id, |dev| {
             dev.export(&options, metadata.as_ref()).map_err(err)
         })?;
         // The save dialog has already asked about replacing a file that is
@@ -127,10 +124,8 @@ pub(crate) async fn export_develop(
         })?;
         // A shoot counts its exported picks. A record, not the export:
         // failing to write it doesn't undo the file.
-        if let Some(id) = photo_id {
-            if let Ok(conn) = state.conn() {
-                let _ = db::record_exports(&conn, &[id]);
-            }
+        if let Ok(conn) = state.conn() {
+            let _ = db::record_exports(&conn, &[photo_id]);
         }
         Ok(count(bytes.len()))
     })
@@ -192,7 +187,17 @@ fn refuse_photo_target(
 /// Whether `target` has a raw of the same name beside it, so it may be that
 /// raw's camera JPEG: the library shows the pair as one photo and
 /// catalogues only the raw, so nothing else says the JPEG is an original.
+///
+/// Only the kinds a camera writes. An earlier export to `DSC1.tif` beside
+/// `DSC1.ARW` can be replaced, once the save dialog has asked.
 fn beside_its_raw(target: &Path) -> bool {
+    const CAMERA: [&str; 5] = ["jpg", "jpeg", "hif", "heic", "heif"];
+    if !target
+        .extension()
+        .is_some_and(|e| CAMERA.contains(&e.to_string_lossy().to_lowercase().as_str()))
+    {
+        return false;
+    }
     let (Some(dir), Some(stem)) = (target.parent(), target.file_stem()) else {
         return false;
     };
@@ -459,15 +464,25 @@ pub(crate) fn render_edited(
     });
     let _ = std::fs::remove_dir_all(&run);
     let jpeg = jpeg.ok_or("the photo could not be rendered as edited")?;
-    let older = format!("{photo_id}_");
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&older) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
     let part = file.with_extension("part");
     std::fs::write(&part, &jpeg).map_err(err)?;
     std::fs::rename(&part, &file).map_err(err)?;
+    // On the photo's row before the older ones go: asked for by a phone, the
+    // grid here went on showing a file that was no longer there.
+    let conn = state.conn()?;
+    if let Ok(Some((Some(settings), _))) = crate::phone_link::photo_edits(&conn, photo_id.into()) {
+        if crate::phone_link::edit_tag(Some(&settings)).as_deref() == Some(tag) {
+            db::set_edited_path(&conn, photo_id, &settings, &file.to_string_lossy())
+                .map_err(err)?;
+        }
+    }
+    drop(conn);
+    let older = format!("{photo_id}_");
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&older) && entry.path() != file {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     Ok(file)
 }
 
@@ -764,6 +779,8 @@ mod tests {
             .unwrap();
         }
         std::fs::write(dir.join("DSC1.JPG"), "camera jpeg").unwrap();
+        // An earlier export, beside the raw it was made from.
+        std::fs::write(dir.join("DSC1.tif"), "exported").unwrap();
 
         // The same file only where the disk ignores case.
         assert_eq!(

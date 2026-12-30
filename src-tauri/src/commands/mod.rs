@@ -80,6 +80,7 @@ mod tests {
             let body = after.split("\n}\n").next().unwrap_or("");
             // A backup copies the whole catalogue.
             if (body.contains("with_develop(")
+                || body.contains("with_photo(")
                 || body.contains("LibRawDecoder")
                 || body.contains("raster::load")
                 || body.contains("backup::create"))

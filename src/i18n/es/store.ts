@@ -64,6 +64,7 @@ export default {
   "store.types.faces6": "Seis o más",
   "store.develop.openFailed": "No se pudo abrir {name}: {error}",
   "store.develop.thisPhoto": "esta foto",
+  "store.develop.notKept": "Ese cambio no se ha guardado porque la foto no está abierta. Inténtalo de nuevo en un momento.",
   "store.selection.narrowed": { one: "{count} foto seleccionada ya no se muestra y se ha deseleccionado.", other: "{count} fotos seleccionadas ya no se muestran y se han deseleccionado." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Ahora no",

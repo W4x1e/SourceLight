@@ -83,6 +83,8 @@ async function scanOnce(
   if (added > 0 || relinked > 0 || missingChanged) {
     await get().reload();
   }
+  // A burst is found by the search index, which new photos join later: see
+  // `analyseNewPhotos`. This finds the copies, and drops what has gone.
   if (added > 0 || relinked > 0) void get().refreshStacks();
   if (added > 0) {
     toast(t("store.scan.added", { count: added }), "success");

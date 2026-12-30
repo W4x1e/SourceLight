@@ -208,6 +208,31 @@ pub(crate) fn ensure_luts_dir(state: &AppState) -> PathBuf {
     dir
 }
 
+/// [`with_develop`] for a command that changes, saves or exports the photo on
+/// screen, or reads it to do so: refused when another photo is open.
+///
+/// The core moves on before the page does. While the next photo is opening, or
+/// after one passed over in quick stepping, an edit, an Undo or a paste meant
+/// for the photo on screen was made to the other one, and saved there.
+pub(crate) fn with_photo<T>(
+    state: &AppState,
+    photo_id: i32,
+    f: impl FnOnce(&mut develop::DevelopState) -> Result<T, String>,
+) -> Result<T, String> {
+    with_develop(state, |dev| {
+        only_on(dev.open_photo_id(), photo_id)?;
+        f(dev)
+    })
+}
+
+fn only_on(open: Option<i32>, wanted: i32) -> Result<(), String> {
+    if open == Some(wanted) {
+        Ok(())
+    } else {
+        Err("Another photo is opening, so that wasn't done.".to_string())
+    }
+}
+
 /// Writes the open photo's current edit to the catalogue and passes the info
 /// through.
 ///
@@ -331,6 +356,16 @@ pub(crate) fn wait_while_developing(state: &AppState, cancel: &jobs::CancelToken
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_lands_only_on_the_photo_it_was_made_for() {
+        assert!(only_on(Some(3), 3).is_ok());
+        assert!(
+            only_on(Some(4), 3).is_err(),
+            "the next photo is open already"
+        );
+        assert!(only_on(None, 3).is_err());
+    }
 
     #[test]
     fn a_pass_stops_for_a_dead_model_and_not_for_bad_photos() {

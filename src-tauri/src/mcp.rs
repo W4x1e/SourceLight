@@ -39,7 +39,7 @@ use serde_json::{json, Map, Value};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::commands::common::{err, persist_develop, with_develop};
+use crate::commands::common::{err, persist_develop, with_develop, with_photo};
 use crate::commands::develop::{
     auto_all_develop, auto_tone_develop, auto_wb_develop, undo_develop,
 };
@@ -484,7 +484,7 @@ struct AutoRequest {
 
 /// The masks' parts as components, running the AI selections. Called
 /// without the develop lock: the models run outside it.
-fn components(app: &AppHandle, parts: Vec<Part>) -> Result<Vec<MaskComponent>, String> {
+fn components(app: &AppHandle, photo: i32, parts: Vec<Part>) -> Result<Vec<MaskComponent>, String> {
     if parts.is_empty() {
         return Err("A mask needs at least one part.".into());
     }
@@ -492,7 +492,7 @@ fn components(app: &AppHandle, parts: Vec<Part>) -> Result<Vec<MaskComponent>, S
         .into_iter()
         .map(|p| {
             let shape = match p.select {
-                Select::Subject => ai_shape(ai_select_subject(app.clone(), app.state())?)?,
+                Select::Subject => ai_shape(ai_select_subject(app.clone(), app.state(), photo)?)?,
                 Select::Points => {
                     if p.points.is_empty() {
                         return Err("select \"points\" needs points.".into());
@@ -506,7 +506,7 @@ fn components(app: &AppHandle, parts: Vec<Part>) -> Result<Vec<MaskComponent>, S
                             include: q.include,
                         })
                         .collect();
-                    ai_shape(ai_select_points(app.clone(), app.state(), points)?)?
+                    ai_shape(ai_select_points(app.clone(), app.state(), photo, points)?)?
                 }
                 Select::Shape => drawn(p.shape.map(Value::Object))?,
             };
@@ -600,6 +600,23 @@ fn develop<T>(
     })
 }
 
+/// The photo a tool is about to work on. Taken once, at the start: a selection
+/// can take seconds, and the photo open when it ends may be another one, which
+/// is then left alone.
+fn open_photo(app: &AppHandle) -> Result<i32, String> {
+    develop(app, |dev| {
+        dev.open_photo_id()
+            .ok_or_else(|| "No photo is open in Develop.".to_string())
+    })
+}
+
+/// The edit of `photo`, while it is still the one open.
+fn edit_of(app: &AppHandle, photo: i32) -> Result<EditStack, String> {
+    with_photo(&app.state::<AppState>(), photo, |dev| {
+        dev.current_stack().map_err(err)
+    })
+}
+
 /// A preview of `stack`, and with `mask` the same frame with that mask tinted.
 fn previews(
     app: &AppHandle,
@@ -629,11 +646,12 @@ fn changed(app: &AppHandle, info: DevelopInfo, mask: Option<usize>) -> Result<Re
 /// Applies `stack` as one step in history, saves it, and shows the result.
 fn commit(
     app: &AppHandle,
+    photo: i32,
     label: &str,
     stack: EditStack,
     mask: Option<usize>,
 ) -> Result<Reply, String> {
-    let info = develop(app, |dev| {
+    let info = with_photo(&app.state::<AppState>(), photo, |dev| {
         let stack = dev.with_own_erases(stack.sanitised()).map_err(err)?;
         dev.apply(label, stack).map_err(err)
     })?;
@@ -660,8 +678,8 @@ fn one_edit() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// The edit `req` asks for, on the current one.
-fn requested(app: &AppHandle, req: &EditRequest) -> Result<EditStack, String> {
-    let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+fn requested(app: &AppHandle, photo: i32, req: &EditRequest) -> Result<EditStack, String> {
+    let mut stack = edit_of(app, photo)?;
     if let Some(id) = req.preset.as_deref().filter(|id| !id.is_empty()) {
         stack = with_preset(app, &stack, id, req.preset_amount.unwrap_or(1.0))?;
     }
@@ -729,7 +747,7 @@ impl Editor {
     async fn preview_edit(&self, Parameters(req): Parameters<EditRequest>) -> CallToolResult {
         answer(
             blocking(&self.app, move |app| {
-                let stack = requested(app, &req)?;
+                let stack = requested(app, open_photo(app)?, &req)?;
                 Ok(Reply {
                     text: serde_json::to_string(&view(&stack)).unwrap_or_default(),
                     images: previews(app, &stack, None)?,
@@ -746,8 +764,9 @@ impl Editor {
         answer(
             blocking(&self.app, move |app| {
                 let _one = one_edit();
-                let stack = requested(app, &req)?;
-                commit(app, &label(&req.label, "AI edit"), stack, None)
+                let photo = open_photo(app)?;
+                let stack = requested(app, photo, &req)?;
+                commit(app, photo, &label(&req.label, "AI edit"), stack, None)
             })
             .await,
         )
@@ -759,10 +778,11 @@ impl Editor {
     async fn add_mask(&self, Parameters(req): Parameters<AddMaskRequest>) -> CallToolResult {
         answer(
             blocking(&self.app, move |app| {
-                let components = components(app, req.parts)?;
+                let photo = open_photo(app)?;
+                let components = components(app, photo, req.parts)?;
                 let adjustments = adjusted(&LocalAdjustments::default(), &req.adjustments)?;
                 let _one = one_edit();
-                let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+                let mut stack = edit_of(app, photo)?;
                 let index = stack.masks.len();
                 let name = req.name.filter(|n| !n.trim().is_empty());
                 stack.masks.push(Mask {
@@ -772,7 +792,7 @@ impl Editor {
                 });
                 check_masks(&stack.masks)?;
                 let words = name.as_deref().unwrap_or("mask");
-                commit(app, &label(words, "AI mask"), stack, Some(index))
+                commit(app, photo, &label(words, "AI mask"), stack, Some(index))
             })
             .await,
         )
@@ -784,9 +804,10 @@ impl Editor {
     async fn edit_mask(&self, Parameters(req): Parameters<EditMaskRequest>) -> CallToolResult {
         answer(
             blocking(&self.app, move |app| {
-                let parts = req.parts.map(|p| components(app, p)).transpose()?;
+                let photo = open_photo(app)?;
+                let parts = req.parts.map(|p| components(app, photo, p)).transpose()?;
                 let _one = one_edit();
-                let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+                let mut stack = edit_of(app, photo)?;
                 let mask = stack
                     .masks
                     .get_mut(req.index)
@@ -799,7 +820,7 @@ impl Editor {
                     mask.name = Some(name).filter(|n| !n.trim().is_empty());
                 }
                 check_masks(&stack.masks)?;
-                commit(app, "AI: change mask", stack, Some(req.index))
+                commit(app, photo, "AI: change mask", stack, Some(req.index))
             })
             .await,
         )
@@ -810,12 +831,13 @@ impl Editor {
         answer(
             blocking(&self.app, move |app| {
                 let _one = one_edit();
-                let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+                let photo = open_photo(app)?;
+                let mut stack = edit_of(app, photo)?;
                 if req.index >= stack.masks.len() {
                     return Err(format!("There is no mask {}.", req.index));
                 }
                 stack.masks.remove(req.index);
-                commit(app, "AI: remove mask", stack, None)
+                commit(app, photo, "AI: remove mask", stack, None)
             })
             .await,
         )
@@ -830,14 +852,16 @@ impl Editor {
     ) -> CallToolResult {
         answer(
             blocking(&self.app, move |app| {
+                let photo = open_photo(app)?;
                 let selection = Mask {
-                    components: components(app, req.parts)?,
+                    components: components(app, photo, req.parts)?,
                     adjustments: LocalAdjustments::default(),
                     name: None,
                 };
                 let info = develop_erase(
                     app.clone(),
                     app.state(),
+                    photo,
                     selection,
                     label(&req.label, "AI: remove object"),
                 )?;
@@ -854,7 +878,13 @@ impl Editor {
         answer(
             blocking(&self.app, move |app| {
                 let amount = req.amount.clamp(0.0, 1.0);
-                let info = develop_denoise(app.clone(), app.state(), Some(amount), None)?;
+                let info = develop_denoise(
+                    app.clone(),
+                    app.state(),
+                    open_photo(app)?,
+                    Some(amount),
+                    None,
+                )?;
                 changed(app, info, None)
             })
             .await,
@@ -867,10 +897,11 @@ impl Editor {
     async fn auto_adjust(&self, Parameters(req): Parameters<AutoRequest>) -> CallToolResult {
         answer(
             blocking(&self.app, move |app| {
+                let photo = open_photo(app)?;
                 let info = match req.what {
-                    Auto::Tone => auto_tone_develop(app.state()),
-                    Auto::WhiteBalance => auto_wb_develop(app.state()),
-                    Auto::All => auto_all_develop(app.state()),
+                    Auto::Tone => auto_tone_develop(app.state(), photo),
+                    Auto::WhiteBalance => auto_wb_develop(app.state(), photo),
+                    Auto::All => auto_all_develop(app.state(), photo),
                 }?;
                 changed(app, info, None)
             })
@@ -882,8 +913,7 @@ impl Editor {
     async fn undo(&self) -> CallToolResult {
         answer(
             blocking(&self.app, |app| {
-                develop(app, |_| Ok(()))?;
-                let info = undo_develop(app.state())?;
+                let info = undo_develop(app.state(), open_photo(app)?)?;
                 changed(app, info, None)
             })
             .await,

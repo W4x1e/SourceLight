@@ -182,8 +182,7 @@ pub struct AppState {
     /// marker for each change Undo can't take back.
     verdict_undo: std::sync::Mutex<Vec<UndoStep>>,
     /// Develop opens asked for, in order, so one overtaken by a later
-    /// request can stop before the develop lock.
-    #[cfg(feature = "libraw")]
+    /// request, or by Develop closing, can stop before the develop lock.
     develop_opens: std::sync::atomic::AtomicU64,
     /// Whether Develop is open, for automatic analysis to wait while it is
     /// ([`wait_while_developing`]).
@@ -770,7 +769,6 @@ pub fn run() {
             develop: std::sync::Mutex::new(None),
             full_previews: std::sync::Mutex::new(full_preview::Cache::new(6)),
             verdict_undo: std::sync::Mutex::new(Vec::new()),
-            #[cfg(feature = "libraw")]
             develop_opens: std::sync::atomic::AtomicU64::new(0),
             develop_open: std::sync::atomic::AtomicBool::new(false),
             vision_setup: tokio::sync::Mutex::new(()),

@@ -3,13 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 // Each open resolves when the test says so, so their order is the test's.
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 const closeDevelop = vi.fn(() => Promise.resolve());
-const undoDevelop = vi.fn((): Promise<unknown> => Promise.resolve({ photoId: 0, frame: 2 }));
+const undoDevelop = vi.fn((_photoId: number): Promise<unknown> => Promise.resolve({ photoId: 0, frame: 2 }));
 const setDevelopStack = vi.fn((photoId: number, _label: string, stack: unknown) =>
   Promise.resolve({ photoId, stack, frame: 2 }),
 );
 vi.mock("./lib/api", () => ({
   api: {
-    undoDevelop: () => undoDevelop(),
+    undoDevelop: (photoId: number) => undoDevelop(photoId),
+    getPhotosByIds: () => Promise.resolve([]),
+    getPhotos: () => Promise.resolve([]),
+    getFacets: () => Promise.resolve({ untagged: 0 }),
     setDevelopStack: (photoId: number, label: string, stack: unknown) => setDevelopStack(photoId, label, stack),
     openDevelop: (photoId: number) =>
       new Promise((resolve, reject) => pending.set(photoId, { resolve, reject })),
@@ -185,5 +188,65 @@ describe("the answer to an edit", () => {
     undoDevelop.mockResolvedValueOnce({ photoId: 40, frame: 3, stack: {} });
     await useStore.getState().undoDevelop();
     expect(useStore.getState().developSaved).toBeNull();
+  });
+});
+
+/** The core is on 62, passed over, and 63 wouldn't open: it is asked for the
+ *  photo on screen, 61, again. */
+describe("the way back to the photo on screen", () => {
+  const back = { photoId: 61, frame: 1, stack: {} };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const lost = async () => {
+    const first = useStore.getState().openDevelop(61);
+    pending.get(61)!.resolve(back);
+    await first;
+    pending.clear();
+    void useStore.getState().openDevelop(62);
+    void useStore.getState().openDevelop(63);
+    pending.get(62)!.resolve(info(62));
+    await settle();
+    pending.get(63)!.reject("file missing");
+    await settle();
+    expect([...pending.keys()]).toContain(61);
+  };
+
+  it("is closed again when Develop was closed meanwhile", async () => {
+    await lost();
+    await useStore.getState().closeDevelop();
+    closeDevelop.mockClear();
+    pending.get(61)!.resolve(back);
+    await settle();
+    expect(useStore.getState().develop).toBeNull();
+    expect(closeDevelop).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an edit made while it is on its way", async () => {
+    await lost();
+    setDevelopStack.mockClear();
+    const edit = useStore.getState().adjust("Exposure", { exposure: 1 });
+    expect(setDevelopStack).not.toHaveBeenCalled();
+    pending.get(61)!.resolve(back);
+    await edit;
+    expect(setDevelopStack).toHaveBeenCalledWith(61, "Exposure", { exposure: 1 });
+    await useStore.getState().closeDevelop();
+  });
+
+  it("is tried again by the next edit, which is not lost in silence", async () => {
+    await lost();
+    pending.get(61)!.reject("drive gone");
+    await settle();
+    setDevelopStack.mockClear();
+    const refused = useStore.getState().adjust("Exposure", { exposure: 1 });
+    pending.get(61)!.reject("drive gone");
+    await refused;
+    expect(setDevelopStack).not.toHaveBeenCalled();
+    expect(useStore.getState().developError).toContain("wasn't kept");
+
+    const kept = useStore.getState().undoDevelop();
+    pending.get(61)!.resolve(back);
+    await kept;
+    expect(undoDevelop).toHaveBeenLastCalledWith(61);
+    expect(useStore.getState().developError).toBeNull();
+    await useStore.getState().closeDevelop();
   });
 });

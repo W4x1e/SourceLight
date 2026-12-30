@@ -109,6 +109,10 @@ pub struct PlannedFile {
     pub hash: String,
     /// Sidecars and the RAW+JPEG JPEG that travel with it.
     pub companions: Vec<PathBuf>,
+    /// For a TIFF or PNG kept beside a raw of its name, that raw's quick hash.
+    /// The library shows the raw alone, so its copy is never in the catalogue
+    /// and has to be looked for beside the raw's.
+    pub beside: Option<String>,
 }
 
 /// What a source holds, grouped by day for the UI.
@@ -291,6 +295,16 @@ pub fn plan(source: &Path) -> Result<Plan> {
     // edited from it. The library shows the raw alone, but the import copies
     // it: skipped in silence, it was lost when the source was formatted.
     // Its sidecar and camera JPEG, if any, travel with the raw.
+    let place = |p: &Path| {
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+        (p.parent().map(path_key), stem.to_lowercase())
+    };
+    let raws: std::collections::HashMap<_, String> = plan
+        .files
+        .iter()
+        .filter(|f| !crate::raster::is_raster(&f.src))
+        .map(|f| (place(&f.src), f.hash.clone()))
+        .collect();
     for src in beside_a_raw {
         if travelling.contains(&path_key(&src)) {
             continue;
@@ -298,6 +312,7 @@ pub fn plan(source: &Path) -> Result<Plan> {
         match plan_file(&src) {
             Ok(f) => plan.files.push(PlannedFile {
                 companions: Vec::new(),
+                beside: raws.get(&place(&src)).cloned(),
                 ..f
             }),
             Err(e) => plan
@@ -355,6 +370,7 @@ fn plan_file(src: &Path) -> Result<PlannedFile> {
         size: md.len(),
         modified,
         src: src.to_path_buf(),
+        beside: None,
     })
 }
 
@@ -1123,6 +1139,7 @@ mod tests {
             modified,
             hash: "h".into(),
             companions: vec![],
+            beside: None,
         }
     }
 

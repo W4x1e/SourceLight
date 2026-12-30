@@ -53,6 +53,7 @@ export default {
   "core.msg.lutNoSize": "LUT_3D_SIZEが見つかりません。3Dの.cubeではありません",
   "core.msg.tooDark": "その場所は暗すぎて読み取れません。明るく照らされた灰色の部分を選んでください。",
   "core.msg.selectionLost": "選択モデルが位置を見失いました。もう一度クリックしてください",
+  "core.msg.anotherOpening": "別の写真を開いているため、実行されませんでした。",
   "core.msg.denoiseUnavailable": "AIノイズ低減は利用できません",
   "core.msg.denoiseFailed": "AIノイズ低減：{reason}",
   "core.msg.denoiseClosed": "ノイズ低減が終わる前に写真が閉じられました",
