@@ -69,6 +69,14 @@
 //! matches was changed elsewhere since, and is left alone. The other lists —
 //! hierarchical keywords, people — work the same way as keywords.
 //!
+//! **A list's record names only what this app added.** A keyword, person or set
+//! of face regions that was already there stays another editor's, though the
+//! catalogue has it too, so leaving names out of sidecars, or a tagger changing
+//! its mind, never takes out theirs. The cost: a keyword read from a sidecar
+//! and later removed here stays in that sidecar, and reading it again brings
+//! the keyword back. Between that and deleting someone's work, it is the one
+//! that can be put right.
+//!
 //! **A title, the rights, and a caption the user wrote are theirs**, so
 //! like a rating the catalogue's replaces the sidecar's, and one this app wrote
 //! is taken back out only while it still says what was written. XMP can hold
@@ -1393,14 +1401,10 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        let ours = our_regions(&meta.regions);
         let regions = match &found.regions {
             None if meta.regions.is_empty() => Change::Keep,
             None => Change::Replace(meta.regions.clone()),
-            Some(theirs)
-                if Some(theirs) == found.synced.regions.as_ref()
-                    || Some(theirs) == ours.as_ref() =>
-            {
+            Some(theirs) if Some(theirs) == found.synced.regions.as_ref() => {
                 Change::Replace(meta.regions.clone())
             }
             Some(_) => Change::Keep,
@@ -1426,19 +1430,26 @@ impl<'a> Plan<'a> {
                 (None, _) => {}
             }
         }
-        let lower = |list: &[String]| {
+        let added = |ours: &[String], theirs: &[String], wrote: &[String]| {
+            let theirs: Vec<String> = theirs.iter().map(|t| t.to_lowercase()).collect();
             let mut out = Vec::new();
-            for item in list {
-                push_unique(&mut out, item.to_lowercase());
+            for item in ours.iter().map(|o| o.to_lowercase()) {
+                if wrote.contains(&item) || !theirs.contains(&item) {
+                    push_unique(&mut out, item);
+                }
             }
             out
         };
         let synced = Synced {
             rating,
             label,
-            keywords: lower(&meta.keywords),
-            hierarchy: lower(&meta.hierarchy),
-            people: lower(&meta.people),
+            keywords: added(&meta.keywords, &found.keywords, &found.synced.keywords),
+            hierarchy: added(
+                &meta.hierarchy,
+                &found.meta.hierarchy,
+                &found.synced.hierarchy,
+            ),
+            people: added(&meta.people, &found.meta.people, &found.synced.people),
             description: match &description {
                 Change::Replace(Some(d)) => Some(fingerprint(std::slice::from_ref(d))),
                 _ => None,
@@ -2988,6 +2999,41 @@ pub(crate) mod tests {
         );
         let merged = merge(&merged, &XmpMeta::default()).unwrap();
         assert_eq!(parse(&merged).unwrap().people, vec!["Cy".to_string()]);
+    }
+
+    /// What another editor had there first stays when ours goes, though the
+    /// catalogue had it too: names left out of sidecars after being in them, a
+    /// keyword the tagger also gave and then dropped.
+    #[test]
+    fn what_was_there_first_is_never_ours_to_take_out() {
+        let theirs = XmpMeta {
+            keywords: vec!["beach".into()],
+            hierarchy: vec!["Places|Beach".into()],
+            people: vec!["Ada".into()],
+            regions: vec![ada_region()],
+            ..Default::default()
+        };
+        // Theirs: without this app's record of it.
+        let existing: String = write(&theirs)
+            .replace("SyncedKeywords", "Elsewhere")
+            .replace("SyncedHierarchy", "Elsewhere")
+            .replace("SyncedPeople", "Elsewhere")
+            .replace("SyncedRegions", "ElsewhereRegions");
+        let ours = XmpMeta {
+            keywords: vec!["beach".into(), "sand".into()],
+            people: vec!["Ada".into(), "Bo".into()],
+            ..theirs.clone()
+        };
+        let merged = merge(&existing, &ours).unwrap();
+        let both = parse(&merged).unwrap();
+        assert_eq!(both.keywords, ["beach", "sand"]);
+        assert_eq!(both.people, ["Ada", "Bo"]);
+
+        let left = parse(&merge(&merged, &XmpMeta::default()).unwrap()).unwrap();
+        assert_eq!(left.keywords, theirs.keywords);
+        assert_eq!(left.hierarchy, theirs.hierarchy);
+        assert_eq!(left.people, theirs.people);
+        assert_eq!(left.regions, theirs.regions);
     }
 
     /// With every field set, writing again changes nothing and duplicates
