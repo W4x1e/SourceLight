@@ -28,6 +28,8 @@ export default {
   // --- Library records ---------------------------------------------------
   "core.msg.placeNeedsName": "場所には名前が必要です",
   "core.msg.collectionNeedsName": "コレクションには名前が必要です",
+  "core.msg.collectionTaken": "「{name}」というコレクションはすでにあります",
+  "core.msg.groupTaken": "「{name}」というグループはすでにあります",
   "core.msg.smartCollectionNeedsName": "スマートコレクションには名前が必要です",
   "core.msg.presetNeedsName": "プリセットには名前が必要です",
   "core.msg.personNeedsName": "人物には名前が必要です",
