@@ -220,10 +220,23 @@ export default function PlacesWorkspace() {
   // Countries folded away in the list, by name ("" for the unknown ones).
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
+  // Only the latest answer, for the gap chosen now: changing it twice could
+  // show the first gap's trips under the second.
+  const gapNow = useRef(gapHours);
+  gapNow.current = gapHours;
+  const asked = useRef(0);
+  const loadClusters = useCallback(async () => {
+    const mine = ++asked.current;
+    const found = await api.getTripClusters(gapNow.current).catch((e) => {
+      toast(String(e), "error");
+      return [];
+    });
+    if (mine === asked.current) setClusters(found);
+  }, []);
   useEffect(() => {
     setClusters(null);
-    void api.getTripClusters(gapHours).then(setClusters);
-  }, [gapHours]);
+    void loadClusters();
+  }, [gapHours, loadClusters]);
 
   /** Names a trip — what was typed into its card, or `suggested`. */
   const assign = async (c: TripCluster, suggested?: string) => {
@@ -233,7 +246,7 @@ export default function PlacesWorkspace() {
     setSaving(k);
     try {
       const out = await api.nameTrip(c.photoIds, name);
-      setClusters(await api.getTripClusters(gapHours));
+      await loadClusters();
       setNames((n) => ({ ...n, [k]: "" }));
       refreshPlaces();
       await reload(); // the grid behind this shows the new place too
@@ -267,7 +280,7 @@ export default function PlacesWorkspace() {
    *  naming it, and the grid behind all show it. */
   const placesChanged = async () => {
     refreshPlaces();
-    setClusters(await api.getTripClusters(gapHours).catch(() => null));
+    await loadClusters();
     await reload();
   };
 
