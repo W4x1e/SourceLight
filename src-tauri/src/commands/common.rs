@@ -116,6 +116,15 @@ pub(crate) fn with_develop<T>(
             state.develop.lock().map_err(|_| "develop state poisoned")?
         }
     };
+    // One on a graphics device that has gone (a driver update or reset) can't
+    // draw again either: made afresh too, on a new device.
+    if guard.as_ref().is_some_and(|dev| dev.gpu().is_lost()) {
+        eprintln!("develop: the graphics device was lost; starting the editor afresh");
+        let broken = guard.take();
+        drop(guard);
+        drop(broken);
+        guard = state.develop.lock().map_err(|_| "develop state poisoned")?;
+    }
     if guard.is_none() {
         let presenter = Box::new(present::readback::ReadbackPresenter::new());
         let mut created = develop::DevelopState::new(presenter).map_err(err)?;
