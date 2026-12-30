@@ -919,7 +919,9 @@ export default function Develop() {
           draft: draft === committedDraft.current ? null : draft,
         }
       : null,
-    develop?.frame ?? 0,
+    // The newest frame, not the last one an edit answered with: AI noise
+    // reduction redraws the photo as it goes, and here none of it showed.
+    frame,
     // As with the images: the mask overlay follows the frame on screen, not
     // the one asked for.
     (f) =>

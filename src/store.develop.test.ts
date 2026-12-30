@@ -3,8 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 // Each open resolves when the test says so, so their order is the test's.
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 const closeDevelop = vi.fn(() => Promise.resolve());
+const undoDevelop = vi.fn((): Promise<unknown> => Promise.resolve({ photoId: 0, frame: 2 }));
+const setDevelopStack = vi.fn((photoId: number, _label: string, stack: unknown) =>
+  Promise.resolve({ photoId, stack, frame: 2 }),
+);
 vi.mock("./lib/api", () => ({
   api: {
+    undoDevelop: () => undoDevelop(),
+    setDevelopStack: (photoId: number, label: string, stack: unknown) => setDevelopStack(photoId, label, stack),
     openDevelop: (photoId: number) =>
       new Promise((resolve, reject) => pending.set(photoId, { resolve, reject })),
     closeDevelop: () => closeDevelop(),
@@ -127,5 +133,37 @@ describe("saveDevelopAsCopy", () => {
     await useStore.getState().saveDevelopAsCopy(null);
     expect(useStore.getState().develop?.photoId).toBe(21);
     expect(useStore.getState().developWanted).toBe(21);
+  });
+});
+
+/** The core can end up on a photo the page passed over. An edit then belongs to
+ *  the photo on screen, or to none. */
+describe("a photo passed over, then one that won't open", () => {
+  it("puts the core back on the photo on screen before it takes an edit", async () => {
+    const shown = useStore.getState().openDevelop(30);
+    pending.get(30)!.resolve({ photoId: 30, frame: 1, stack: {} });
+    await shown;
+    pending.delete(30);
+
+    const passed = useStore.getState().openDevelop(31);
+    const failing = useStore.getState().openDevelop(32);
+    pending.get(31)!.resolve({ photoId: 31, frame: 1, stack: {} });
+    await passed;
+    // On 31 now, with 30 on screen: Undo would have undone 31's last edit.
+    undoDevelop.mockClear();
+    await useStore.getState().undoDevelop();
+    expect(undoDevelop).not.toHaveBeenCalled();
+
+    pending.get(32)!.reject("damaged");
+    await vi.waitFor(() => expect(pending.has(30)).toBe(true));
+    pending.get(30)!.resolve({ photoId: 30, frame: 3, stack: {} });
+    await failing;
+    expect(useStore.getState().develop?.photoId).toBe(30);
+    expect(useStore.getState().developError).toContain("damaged");
+
+    await useStore.getState().adjust("Exposure", { exposure: 1 } as never);
+    expect(setDevelopStack).toHaveBeenCalledWith(30, "Exposure", { exposure: 1 });
+    await useStore.getState().undoDevelop();
+    expect(undoDevelop).toHaveBeenCalledOnce();
   });
 });

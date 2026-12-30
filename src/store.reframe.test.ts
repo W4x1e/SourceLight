@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./lib/api", () => ({
   api: {
-    setDevelopStack: vi.fn(async (_label: string, stack: unknown) => ({ stack })),
-    reframeDevelop: vi.fn(async (_label: string, stack: unknown) => ({ stack })),
+    setDevelopStack: vi.fn(async (_photo: number, _label: string, stack: unknown) => ({ stack })),
+    reframeDevelop: vi.fn(async (_photo: number, _label: string, stack: unknown) => ({ stack })),
   },
 }));
 vi.mock("./lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));

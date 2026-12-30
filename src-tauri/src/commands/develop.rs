@@ -48,6 +48,16 @@ pub(crate) fn open_develop(
             return Err(OPEN_SUPERSEDED.to_string());
         }
         let info = with_develop(&state, |dev| {
+            // Asked again with the lock held: a later open may have come in while
+            // this waited for it, and opening a photo already passed over leaves
+            // the core on one photo and the page on another.
+            if state
+                .develop_opens
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != ticket
+            {
+                return Err(OPEN_SUPERSEDED.to_string());
+            }
             dev.open_source(photo_id, &source, stored).map_err(err)
         })?;
         // Open now, so automatic analysis waits between photos until it
@@ -70,6 +80,17 @@ pub(crate) fn open_develop(
 /// page drops it quietly, since the photo it now wants is on its way.
 #[cfg(feature = "libraw")]
 const OPEN_SUPERSEDED: &str = "superseded by a later open";
+
+/// Refuses an edit meant for `wanted` when another photo is open. The page sends
+/// the whole edit of the photo it shows, and while the next one is opening the
+/// core may already be past it: one photo's edit was saved over another's.
+fn only_on(open: Option<i32>, wanted: i32) -> Result<(), String> {
+    if open == Some(wanted) {
+        Ok(())
+    } else {
+        Err("Another photo is opening, so that change wasn't made.".to_string())
+    }
+}
 
 /// What to say when a photo's file is not where the catalogue has it:
 /// what happened, and the way back — not a decoder's "file not found".
@@ -103,11 +124,13 @@ pub(crate) fn develop_histogram(
 #[specta::specta]
 pub(crate) fn set_develop_stack(
     state: State<'_, AppState>,
+    photo_id: i32,
     label: String,
     stack: develop::EditStack,
 ) -> Result<develop::DevelopInfo, String> {
     let stack = stack.sanitised();
     let info = with_develop(&state, |dev| {
+        only_on(dev.open_photo_id(), photo_id)?;
         let stack = dev.with_own_erases(stack).map_err(err)?;
         dev.apply(&label, stack).map_err(err)
     })?;
@@ -134,11 +157,13 @@ pub(crate) fn reset_develop(state: State<'_, AppState>) -> Result<develop::Devel
 #[specta::specta]
 pub(crate) fn reframe_develop(
     state: State<'_, AppState>,
+    photo_id: i32,
     label: String,
     stack: develop::EditStack,
 ) -> Result<develop::DevelopInfo, String> {
     let stack = stack.sanitised();
     let info = with_develop(&state, |dev| {
+        only_on(dev.open_photo_id(), photo_id)?;
         let stack = dev.with_own_erases(stack).map_err(err)?;
         dev.reframe(&label, stack).map_err(err)
     })?;
@@ -398,5 +423,15 @@ mod tests {
         };
         let changed = dev.open(1, &path, &decoder, Some(other)).unwrap();
         assert!(!changed.can_undo);
+    }
+
+    #[test]
+    fn an_edit_lands_only_on_the_photo_it_was_made_for() {
+        assert!(only_on(Some(3), 3).is_ok());
+        assert!(
+            only_on(Some(4), 3).is_err(),
+            "the next photo is open already"
+        );
+        assert!(only_on(None, 3).is_err());
     }
 }
