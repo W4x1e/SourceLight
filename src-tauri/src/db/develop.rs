@@ -228,6 +228,7 @@ pub fn apply_groups_to(
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare("UPDATE photos SET develop_settings = ?2 WHERE id = ?1")?;
+        let mut palette = tx.prepare("DELETE FROM photo_palette WHERE photo_id = ?1")?;
         for (id, own, (width, height)) in &targets {
             let mut merged = stack.take_groups(own, groups);
             // A crop alone moves the frame under the photo's own masks and
@@ -245,6 +246,8 @@ pub fn apply_groups_to(
                 Some(merged.to_json()?)
             };
             stmt.execute(params![id, json])?;
+            // Its colours are read again, as edited.
+            palette.execute(params![id])?;
         }
     }
     tx.commit()?;
@@ -283,8 +286,10 @@ pub fn apply_stack_to(
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare("UPDATE photos SET develop_settings = ?2 WHERE id = ?1")?;
+        let mut palette = tx.prepare("DELETE FROM photo_palette WHERE photo_id = ?1")?;
         for id in photo_ids {
             stmt.execute(params![id, json])?;
+            palette.execute(params![id])?;
         }
     }
     tx.commit()?;
@@ -587,7 +592,7 @@ mod tests {
     }
 
     /// A crop copied alone moves the frame, not what the photo's own spots
-    /// are on.
+    /// are on, and the photo's colours are read again.
     #[test]
     fn copying_a_crop_keeps_spots_on_the_content() {
         use crate::develop::stack::Group;
@@ -595,7 +600,8 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO photos (id, path, filename, file_hash, indexed_at,
                                  width, height, orientation)
-             VALUES (1, 'a.arw', 'a.arw', 'h1', 'now', 6000, 4000, 6);",
+             VALUES (1, 'a.arw', 'a.arw', 'h1', 'now', 6000, 4000, 6);
+             INSERT INTO photo_palette (photo_id, swatches, signature) VALUES (1, 1, x'00');",
         )
         .unwrap();
         let own = EditStack {
@@ -610,6 +616,7 @@ mod tests {
             }],
             ..Default::default()
         };
+        // As it was before its colours were read.
         conn.execute(
             "UPDATE photos SET develop_settings = ?1 WHERE id = 1",
             [own.to_json().unwrap()],
@@ -636,6 +643,19 @@ mod tests {
             "{g:?} {w:?}"
         );
         assert!((g.target_x - 0.3).abs() > 0.05, "moved with the crop");
+
+        let palettes = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM photo_palette", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(palettes(&conn), 0, "a copied edit forgets the old colours");
+        conn.execute(
+            "INSERT INTO photo_palette (photo_id, swatches, signature) VALUES (1, 1, x'00')",
+            [],
+        )
+        .unwrap();
+        apply_stack_to(&mut conn, &[1], &source).unwrap();
+        assert_eq!(palettes(&conn), 0);
     }
 
     #[test]
