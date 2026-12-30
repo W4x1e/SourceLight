@@ -9,13 +9,11 @@
 # installer is also signed for the updater and a `latest.json` manifest is
 # written for it — see docs/UPDATES.md.
 #
-# Local, not a GitHub Actions workflow, on purpose. Windows runners bill at
-# twice the rate and a cold build of this tree is about seventy minutes — a
-# tag-triggered workflow building both configurations would cost a few hundred
-# minutes per release on an account that has already nearly run out once. This
-# machine builds the same installers incrementally in a quarter of an hour.
-# When the planned self-hosted runner exists, this script is what that
-# workflow should call.
+# Local, not a GitHub Actions workflow, on purpose. The updater's signing key
+# stays on one machine, the checks before a release need a hardware GPU, which
+# hosted Windows runners lack, and a build that takes a hosted runner over an
+# hour takes a warm one here a quarter of that. A self-hosted runner's
+# workflow should call this script.
 #
 # Nothing here becomes public. The release is created as a draft, and a draft
 # does not even create its tag until it is published — so review the notes and
@@ -122,21 +120,35 @@ fi
 out="release/$tag"
 rm -rf "$out"
 mkdir -p "$out"
-stem=$(grep -m1 '"productName"' src-tauri/tauri.conf.json | sed 's/.*"productName": *"\([^"]*\)".*/\1/' | tr ' ' '-')
+product=$(grep -m1 '"productName"' src-tauri/tauri.conf.json | sed 's/.*"productName": *"\([^"]*\)".*/\1/')
+stem=$(printf '%s' "$product" | tr ' ' '-')
 built="src-tauri/target/release/bundle/nsis"
+
+# Copies the installer just built to $1, by its exact name. `*_<version>_…`
+# also matched the "SourceLight Test" installer a test build leaves in the same
+# folder, which failed the copy after the whole build. `clear_built` runs
+# before each build, so what is copied can only be from this one.
+clear_built() { rm -f "$built"/*-setup.exe; }
+take_built() {
+  local from="$built/${product}_${version}_x64-setup.exe"
+  [ -f "$from" ] || die "the build left no $from"
+  cp "$from" "$1"
+}
 
 # Both configurations write the same bundle path, so each installer is
 # verified and copied out before the next build overwrites it.
 say "base installer"
+clear_built
 npm run tauri build
 ./scripts/verify-installer.sh
-cp "$built"/*_"$version"_x64-setup.exe "$out/${stem}_${version}_x64-setup.exe"
+take_built "$out/${stem}_${version}_x64-setup.exe"
 
 say "AI installer (the one most people install)"
+clear_built
 npm run tauri:build:ai
 ./scripts/verify-installer.sh --ai
 ai_installer="${stem}_${version}_x64-ai-setup.exe"
-cp "$built"/*_"$version"_x64-setup.exe "$out/$ai_installer"
+take_built "$out/$ai_installer"
 
 # The manifest installed copies poll. It points only at the AI installer: that
 # is the build most people install, and so the one updates move people onto. Signed
@@ -144,9 +156,14 @@ cp "$built"/*_"$version"_x64-setup.exe "$out/$ai_installer"
 if [ -n "$signing_key" ]; then
   say "sign the AI installer for the updater"
   TAURI_SIGNING_PRIVATE_KEY="$signing_key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$signing_password" \
-    npx tauri signer sign "$out/$ai_installer"
+    npx tauri signer sign --app-version "$version" "$out/$ai_installer"
   unset signing_key signing_password
   [ -f "$out/$ai_installer.sig" ] || die "signing wrote no $ai_installer.sig"
+  # The version has to be inside the signature: installed copies check it
+  # (`requireSignedVersion`, docs/UPDATES.md), and without it an old, genuinely
+  # signed installer could be offered to them as a new one.
+  base64 -d < "$out/$ai_installer.sig" | grep -a 'trusted comment' | grep -qF "version:$version" \
+    || die "the signature of $ai_installer does not carry version $version"
   NOTES="$notes" SIG="$out/$ai_installer.sig" OUT="$out/latest.json" \
     VERSION="$version" URL="${SOURCELIGHT_RELEASE_URL%/}/$ai_installer" node -e '
     const fs = require("fs");
