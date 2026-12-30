@@ -49,4 +49,26 @@ describe("GradingWheels", () => {
     window.removeEventListener("keydown", onWindow);
     expect(onWindow).not.toHaveBeenCalled();
   });
+
+  it("commits a value typed into a slider, and a double-click's reset", () => {
+    // Both change and commit in one go; the commit still had the old value.
+    const { onCommit } = rig();
+    const box = screen.getAllByRole("textbox", { name: /Luminance/ })[0]!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "0.5" } });
+    fireEvent.blur(box);
+    expect(onCommit.mock.lastCall?.[0].shadows).toEqual({ hue: 200, saturation: 0.3, luminance: 0.5 });
+    fireEvent.doubleClick(screen.getAllByRole("slider", { name: "Luminance" })[0]!);
+    expect(onCommit.mock.lastCall?.[0].shadows.luminance).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Focus" }));
+    fireEvent.doubleClick(screen.getByRole("slider", { name: "Luminance" }));
+    for (const [name, value] of [["Saturation", "0.4"], ["Hue", "90"]] as const) {
+      const field = screen.getByRole("textbox", { name: new RegExp(name) });
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+      expect(onCommit.mock.lastCall?.[0].midtones[name.toLowerCase()]).toBe(Number(value));
+    }
+  });
 });
