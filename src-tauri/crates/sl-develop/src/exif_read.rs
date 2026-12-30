@@ -223,6 +223,18 @@ pub fn camera_name(make: String, model: String) -> Option<String> {
     }
 }
 
+/// Seconds to the photographic form: `1/250`, or a plain decimal, `0.4` or
+/// `30`, from about a third of a second, where cameras switch to one: rounded
+/// to a reciprocal, 0.8 s read as `1/1`.
+pub fn shutter_text(secs: f32) -> String {
+    if secs >= 0.29 {
+        let text = format!("{secs:.1}");
+        text.strip_suffix(".0").unwrap_or(&text).to_string()
+    } else {
+        format!("1/{}", (1.0 / secs).round() as i64)
+    }
+}
+
 fn field_string(e: &exif::Exif, tag: Tag) -> Option<String> {
     let f = e.get_field(tag, In::PRIMARY)?;
     let text = match &f.value {
@@ -581,6 +593,27 @@ mod colour_space_tests {
                 bad[i] = b;
                 let _ = normalise_datetime(&String::from_utf8_lossy(&bad));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod shutter_tests {
+    use super::*;
+
+    #[test]
+    fn slow_shutter_speeds_are_not_rounded_to_a_reciprocal() {
+        for (secs, text) in [
+            (1.0 / 250.0, "1/250"),
+            (0.25, "1/4"),
+            (0.3, "0.3"),
+            (0.4, "0.4"),
+            (0.8, "0.8"),
+            (1.0, "1"),
+            (2.5, "2.5"),
+            (30.0, "30"),
+        ] {
+            assert_eq!(shutter_text(secs), text);
         }
     }
 }

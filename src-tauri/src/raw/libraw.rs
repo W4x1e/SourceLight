@@ -562,8 +562,8 @@ impl LibRawDecoder {
             iso: positive(other.iso_speed).map(|v| v as i64),
             aperture: positive(other.aperture).map(|v| v as f64),
             // LibRaw reports shutter in seconds; the UI wants the photographic
-            // form, where anything under a second is a reciprocal.
-            shutter: positive(other.shutter).map(format_shutter),
+            // form, where a short exposure is a reciprocal.
+            shutter: positive(other.shutter).map(crate::exif_read::shutter_text),
             focal_length: positive(other.focal_len).map(|v| v as f64),
             // `sizes.width`/`height` are the visible frame after the sensor's
             // masked borders are removed, which is the number a photographer
@@ -642,15 +642,6 @@ fn format_timestamp(secs: i64) -> String {
     match Local.timestamp_opt(secs, 0).single() {
         Some(dt) => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
         None => String::new(),
-    }
-}
-
-/// Seconds to the photographic form: `1/250`, or `2.5"` for a long exposure.
-fn format_shutter(secs: f32) -> String {
-    if secs >= 1.0 {
-        format!("{secs:.1}\"")
-    } else {
-        format!("1/{}", (1.0 / secs).round() as i64)
     }
 }
 
