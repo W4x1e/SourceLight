@@ -213,11 +213,15 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
          ON CONFLICT(path, variant) DO UPDATE SET
             file_size = excluded.file_size,
             file_mtime = excluded.file_mtime,
-            -- A position a GPX track gave stays when the file has none
-            -- of its own; the camera's own replaces it.
-            lat = CASE WHEN excluded.lat IS NULL AND photos.gps_track IS NOT NULL
+            -- A position a GPX track or a paste gave stays when the file
+            -- has none of its own; the camera's own replaces it. Pastes by
+            -- older builds are unmarked: the same content, read again and still
+            -- without one, says the position never came from the file.
+            lat = CASE WHEN excluded.lat IS NULL AND (photos.gps_track IS NOT NULL
+                            OR photos.file_hash IS excluded.file_hash)
                        THEN photos.lat ELSE excluded.lat END,
-            lon = CASE WHEN excluded.lat IS NULL AND photos.gps_track IS NOT NULL
+            lon = CASE WHEN excluded.lat IS NULL AND (photos.gps_track IS NOT NULL
+                            OR photos.file_hash IS excluded.file_hash)
                        THEN photos.lon ELSE excluded.lon END,
             gps_track = CASE WHEN excluded.lat IS NULL THEN photos.gps_track END,
             gps_offset = CASE WHEN excluded.lat IS NULL THEN photos.gps_offset END,

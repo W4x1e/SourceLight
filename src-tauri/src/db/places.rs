@@ -260,9 +260,12 @@ pub fn paste_location(conn: &mut Connection, ids: &[i32], from: i32) -> Result<P
         }
         if let Some((lat, lon)) = position {
             // `place_auto`: a place pasted, or none, is not one for the next
-            // "Read locations" to name over.
+            // "Read locations" to name over. An empty `gps_track` says the
+            // position is not the file's, so reading the file again keeps
+            // it, and that no track gave it.
             let n = tx.execute(
-                "UPDATE photos SET lat = ?2, lon = ?3, gps_read = 1, place_auto = 1
+                "UPDATE photos SET lat = ?2, lon = ?3, gps_read = 1, place_auto = 1,
+                                   gps_track = '', gps_offset = NULL
                   WHERE (id = ?1 OR variant_of = ?1) AND lat IS NULL",
                 params![id, lat, lon],
             )?;
@@ -349,7 +352,7 @@ pub fn track_placed(conn: &Connection, ids: &[i32]) -> Result<Vec<TrackPlaced>> 
     }
     let mut stmt = conn.prepare(&format!(
         "SELECT id, capture_date, gps_track, gps_offset FROM photos
-          WHERE variant = 0 AND gps_track IS NOT NULL AND capture_date IS NOT NULL
+          WHERE variant = 0 AND gps_track != '' AND capture_date IS NOT NULL
             AND path IN (SELECT path FROM photos WHERE id IN ({}))
           ORDER BY id",
         placeholders(ids.len())
@@ -906,6 +909,61 @@ mod tests {
             .unwrap()
             .iter()
             .all(|(id, _)| *id != 2));
+    }
+
+    /// A pasted position is the user's: reading the file again, unchanged (as
+    /// after a restore, to remake its previews) or saved over, keeps it, and
+    /// changing its capture time never moves it along a track. A position the
+    /// file turns out to have replaces it.
+    #[test]
+    fn a_pasted_position_outlasts_reading_the_file_again() {
+        let mut conn = open_memory().unwrap();
+        let at = |conn: &Connection| -> Option<(f64, f64)> {
+            conn.query_row("SELECT lat, lon FROM photos WHERE id = 2", [], |r| {
+                Ok(r.get::<_, Option<f64>>(0)?.zip(r.get(1)?))
+            })
+            .unwrap()
+        };
+        let read = |hash: &str, gps| crate::scan::IngestedPhoto {
+            path: "/b.arw".into(),
+            filename: "b.arw".into(),
+            file_hash: hash.into(),
+            capture_date: Some("2026-05-03 14:02:00".into()),
+            camera: None,
+            lens: None,
+            iso: None,
+            aperture: None,
+            shutter: None,
+            focal_length: None,
+            width: 1,
+            height: 1,
+            orientation: 1,
+            thumb_path: None,
+            preview_path: None,
+            sharpness: None,
+            brightness: None,
+            gps,
+            stamp: None,
+        };
+        photo_at(&conn, 1, "/a.arw");
+        photo_at(&conn, 2, "/b.arw");
+        set_gps(&conn, 1, Some((55.95, -3.19))).unwrap();
+        paste_location(&mut conn, &[2], 1).unwrap();
+
+        upsert_photo(&conn, &read("h2", None)).unwrap();
+        assert_eq!(at(&conn), Some((55.95, -3.19)), "read again unchanged");
+        upsert_photo(&conn, &read("edited", None)).unwrap();
+        assert_eq!(at(&conn), Some((55.95, -3.19)), "saved over");
+        assert!(track_placed(&conn, &[2]).unwrap().is_empty());
+
+        // One an older build pasted, unmarked.
+        conn.execute("UPDATE photos SET gps_track = NULL WHERE id = 2", [])
+            .unwrap();
+        upsert_photo(&conn, &read("edited", None)).unwrap();
+        assert_eq!(at(&conn), Some((55.95, -3.19)));
+
+        upsert_photo(&conn, &read("edited", Some((1.0, 2.0)))).unwrap();
+        assert_eq!(at(&conn), Some((1.0, 2.0)), "the camera's own");
     }
 
     #[test]
