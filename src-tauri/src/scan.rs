@@ -652,6 +652,9 @@ where
         missing: 0,
     };
 
+    // Walked by this scan and not found by that name.
+    let unlisted = |path: &str| Path::new(path).starts_with(root) && !seen.contains(path);
+
     on_progress(0, total, "Reading files");
 
     // What the catalogue already has, by path, read once rather than asked of
@@ -726,7 +729,7 @@ where
                         counts.skipped += 1;
                         restamped.push((path_str.to_string(), hash, stamp));
                     } else if let Some(id) =
-                        db::relink_candidate(conn, &path_str, &hash).unwrap_or(None)
+                        db::relink_candidate(conn, &path_str, &hash, &unlisted).unwrap_or(None)
                     {
                         // The same file at a new path: bring its row — and all
                         // the work on it — along, instead of indexing it as a
@@ -1101,6 +1104,52 @@ mod tests {
         assert_eq!(rows, 2, "no new rows for the moved file");
     }
 
+    /// Scans a folder renamed from `karoo` to `Karoo` where its photos can
+    /// still be opened by the old name.
+    #[cfg(any(unix, windows))]
+    fn scan_after_a_change_of_case(root: &Path, change: impl FnOnce(&Path, &Path)) {
+        let (old, new) = (root.join("karoo"), root.join("Karoo"));
+        let hash = fake_raw(&old.join("DSC00001.ARW"));
+        let mut conn = db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, rating)
+             VALUES (1, ?1, 'DSC00001.ARW', ?2, '2026-01-01', 5)",
+            params![old.join("DSC00001.ARW").to_string_lossy(), hash],
+        )
+        .unwrap();
+        change(&old, &new);
+        assert!(old.join("DSC00001.ARW").exists(), "opened by its old name");
+
+        let counts = scan_library(&mut conn, root, &root.join("cache"), |_, _, _| {}).unwrap();
+        assert_eq!((counts.relinked, counts.failed, counts.missing), (1, 0, 0));
+        assert_eq!(
+            path_of(&conn, 1),
+            new.join("DSC00001.ARW").to_string_lossy(),
+            "the same row, its rating with it"
+        );
+    }
+
+    /// A folder renamed only in its case keeps every photo's work, on the
+    /// drives that open a file by either spelling.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_folder_renamed_only_in_case_keeps_its_work() {
+        scan_after_a_change_of_case(&scratch("case"), |old, new| {
+            std::fs::rename(old, new).unwrap();
+        });
+    }
+
+    /// The same, on a drive that tells case apart: a link stands in for the
+    /// old spelling still opening the file.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_photo_still_open_by_its_old_name_is_relinked() {
+        scan_after_a_change_of_case(&scratch("case"), |old, new| {
+            std::fs::rename(old, new).unwrap();
+            std::os::unix::fs::symlink(new, old).unwrap();
+        });
+    }
+
     /// The pinned hash is the one every catalogue already holds: the
     /// values below are what std's `DefaultHasher` gave for these inputs when
     /// the hash was pinned, so a stored `file_hash` still matches.
@@ -1296,7 +1345,7 @@ mod tests {
         std::fs::rename(&a, &elsewhere).unwrap();
 
         assert_eq!(
-            db::relink_candidate(&conn, &elsewhere.to_string_lossy(), &hash).unwrap(),
+            db::relink_candidate(&conn, &elsewhere.to_string_lossy(), &hash, &|_| false).unwrap(),
             None
         );
     }

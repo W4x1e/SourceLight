@@ -394,7 +394,16 @@ fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
     Some(root)
 }
 
-pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result<Option<i32>> {
+/// `unlisted` says whether the scan has walked the place a path is in and
+/// found nothing by that exact name. Windows and Mac drives still open a file
+/// by its old name after `karoo` becomes `Karoo`, so whether it exists does not
+/// tell a rename: every photo in the folder came back as new, without its work.
+pub fn relink_candidate(
+    conn: &Connection,
+    new_path: &str,
+    hash: &str,
+    unlisted: &dyn Fn(&str) -> bool,
+) -> Result<Option<i32>> {
     let taken: i64 = conn.query_row(
         "SELECT COUNT(*) FROM photos WHERE path = ?1",
         params![new_path],
@@ -422,7 +431,12 @@ pub fn relink_candidate(conn: &Connection, new_path: &str, hash: &str) -> Result
         })?
         .filter_map(|r| r.ok())
         .filter(|(_, path, folder)| {
-            !Path::new(path).exists() && where_it_was_is_online(path, folder.as_deref())
+            if Path::new(path).exists() {
+                // This very file, by a name the folder no longer lists.
+                unlisted(path) && same_file::is_same_file(path, new_path).unwrap_or(false)
+            } else {
+                where_it_was_is_online(path, folder.as_deref())
+            }
         })
         .map(|(id, _, _)| id)
         .collect();
@@ -773,14 +787,21 @@ mod tests {
         )
         .unwrap();
         let copy = copy.to_string_lossy().to_string();
-        assert_eq!(relink_candidate(&conn, &copy, &hash).unwrap(), None);
+        let listed = |_: &str| false;
+        assert_eq!(
+            relink_candidate(&conn, &copy, &hash, &listed).unwrap(),
+            None
+        );
 
         // Online and the file gone: that is a move.
         let online = dir.join("main").to_string_lossy().to_string();
         std::fs::create_dir_all(&online).unwrap();
         conn.execute("UPDATE library_folders SET path = ?1", params![online])
             .unwrap();
-        assert_eq!(relink_candidate(&conn, &copy, &hash).unwrap(), Some(1));
+        assert_eq!(
+            relink_candidate(&conn, &copy, &hash, &listed).unwrap(),
+            Some(1)
+        );
     }
 
     /// A drive root keeps its separator: `E:` alone is the drive's
