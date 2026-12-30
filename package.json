@@ -22,7 +22,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "i18n:missing": "vite-node scripts/i18n-missing.ts"
+    "i18n:missing": "node scripts/i18n-missing.mjs"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.15.5",
