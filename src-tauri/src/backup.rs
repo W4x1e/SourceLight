@@ -356,18 +356,43 @@ pub fn stage_restore(backup: &Path, db_path: &Path) -> Result<()> {
     // Open it first: restoring a file that is not a readable database would
     // otherwise only be discovered at the next launch, with the real one
     // already moved aside.
-    let probe =
-        Connection::open(backup).with_context(|| format!("cannot open {}", backup.display()))?;
+    whole_catalogue(backup)?;
+
+    // Under its own name only once all of it is on disk: a copy cut short by a
+    // full disk or a power cut was applied at the next launch like any other.
+    let pending = pending_path(db_path);
+    let mut part = pending.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let staged = std::fs::copy(backup, &part)
+        .and_then(|_| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&part)?
+                .sync_all()
+        })
+        .and_then(|()| std::fs::rename(&part, &pending));
+    if staged.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    staged.with_context(|| format!("cannot stage {}", backup.display()))
+}
+
+/// Checks that `file` is a complete catalogue: it opens, SQLite finds
+/// nothing wrong with it, and it has photos to list. An empty file passes the
+/// first two, being a valid database with nothing in it.
+fn whole_catalogue(file: &Path) -> Result<()> {
+    let probe = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("cannot open {}", file.display()))?;
     let verdict: String = probe
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .context("backup failed its integrity check")?;
     if verdict != "ok" {
         bail!("backup failed its integrity check: {verdict}");
     }
-    drop(probe);
-
-    std::fs::copy(backup, pending_path(db_path))
-        .with_context(|| format!("cannot stage {}", backup.display()))?;
+    probe
+        .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get::<_, i64>(0))
+        .context("that file is not a SourceLight catalogue")?;
     Ok(())
 }
 
@@ -410,10 +435,18 @@ pub fn cancel_pending(db_path: &Path) -> Result<bool> {
 /// which also stays correct if the previous instance is still exiting.
 ///
 /// A restore that cannot be applied stays staged for the next launch rather
-/// than stopping the app from starting.
+/// than stopping the app from starting. One that is not a whole catalogue is
+/// dropped before the live one is touched: written over it, a file with its
+/// end missing damages a healthy catalogue and an empty one empties it.
 pub fn take_pending(db_path: &Path) -> Result<bool> {
     let pending = pending_path(db_path);
     if !pending.exists() {
+        return Ok(false);
+    }
+    if let Err(e) = whole_catalogue(&pending) {
+        eprintln!("the staged restore is incomplete, so it was dropped: {e:#}");
+        std::fs::remove_file(&pending)
+            .with_context(|| format!("cannot discard {}", pending.display()))?;
         return Ok(false);
     }
     if db_path.exists() {
@@ -947,5 +980,44 @@ mod tests {
             .unwrap();
         assert_eq!(photos, 0);
         assert!(Path::new(&recovery.damaged_copy).exists());
+    }
+
+    /// A restore cut short while it was being staged never reaches a healthy
+    /// catalogue, whether it lost its end or everything.
+    #[test]
+    fn an_incomplete_staged_restore_is_dropped() {
+        for keep in ["none", "half", "zeroed tail"] {
+            let tmp = tempdir();
+            let db = tmp.join("library.db");
+            let conn = seeded(&db, "today");
+            let backup = create(&conn, &db, "manual").unwrap();
+            drop(conn);
+
+            let mut bytes = std::fs::read(&backup).unwrap();
+            let half = bytes.len() / 2;
+            match keep {
+                "none" => bytes.clear(),
+                "half" => bytes.truncate(half),
+                _ => bytes[half..].fill(0),
+            }
+            std::fs::write(pending_path(&db), &bytes).unwrap();
+
+            assert!(!take_pending(&db).unwrap(), "{keep}");
+            assert_eq!(marker(&db), "today", "{keep}");
+            assert!(pending_for(&db).is_none(), "{keep}: not tried again");
+        }
+    }
+
+    #[test]
+    fn a_database_that_is_no_catalogue_is_not_staged() {
+        let tmp = tempdir();
+        let db = tmp.join("library.db");
+        let other = tmp.join("other.db");
+        Connection::open(&other)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (x)")
+            .unwrap();
+        assert!(stage_restore(&other, &db).is_err());
+        assert!(pending_for(&db).is_none());
     }
 }
