@@ -135,8 +135,8 @@ pub struct AppState {
     /// a regroup's long write held the catalogue past the busy timeout so face
     /// rows failed to store ("database is locked").
     people_work: std::sync::Mutex<()>,
-    /// Held while people are regrouped or edited — merged, "Not them", named
-    /// into someone, taken out of photos — so an edit never lands in the
+    /// Held while people are regrouped or edited — merged, "Not them", named,
+    /// hidden, put in or taken out of photos, by hand or by a sidecar — so an edit never lands in the
     /// middle of a regroup and is overwritten by it. Separate from
     /// `people_work`, which a face pass holds for minutes.
     people_edit: std::sync::Mutex<()>,

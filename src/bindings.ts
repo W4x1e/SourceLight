@@ -1102,7 +1102,10 @@ export const commands = {
 	 *  regroup cuts a portrait per person.
 	 */
 	listPeople: () => typedError<Person[], string>(__TAURI_INVOKE("list_people")),
-	/**  Rename a person (blank clears it back to unnamed). */
+	/**
+	 *  Rename a person (blank clears it back to unnamed). Async, as every edit
+	 *  here is: it may wait for a regroup to finish.
+	 */
 	setPersonName: (id: number, name: string) => typedError<null, string>(__TAURI_INVOKE("set_person_name", { id, name })),
 	/**
 	 *  The faces attributed to a person, for the "is this really them?" grid,
@@ -1175,7 +1178,10 @@ export const commands = {
 	 *  for the user to merge or tell apart. At most a handful at a time.
 	 */
 	peopleSuggestions: () => typedError<PeopleSuggestion[], string>(__TAURI_INVOKE("people_suggestions")),
-	/**  The user's "not the same person": never suggest these two again. */
+	/**
+	 *  The user's "not the same person": never suggest these two again, and never
+	 *  group them together.
+	 */
 	keepPeopleApart: (a: number, b: number) => typedError<null, string>(__TAURI_INVOKE("keep_people_apart", { a, b })),
 	/**
 	 *  Overrules the eye-open model on these photos: `None` defers to it again,
