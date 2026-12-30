@@ -72,6 +72,8 @@ pub fn companions(raw: &Path) -> Vec<PathBuf> {
         format!("{stem}.HIF"),
         format!("{stem}.heic"),
         format!("{stem}.HEIC"),
+        format!("{stem}.heif"),
+        format!("{stem}.HEIF"),
     ];
     let mut seen = std::collections::HashSet::new();
     seen.insert(std::fs::canonicalize(raw).unwrap_or_else(|_| raw.to_path_buf()));

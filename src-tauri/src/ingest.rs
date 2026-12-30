@@ -267,7 +267,14 @@ pub fn plan(source: &Path) -> Result<Plan> {
             Ok(_) => {}
         }
     }
-    for src in crate::scan::without_raw_partners(photos) {
+    let every_photo = photos.clone();
+    let photos = crate::scan::without_raw_partners(photos);
+    let kept: std::collections::HashSet<&PathBuf> = photos.iter().collect();
+    let beside_a_raw: Vec<PathBuf> = every_photo
+        .into_iter()
+        .filter(|p| !kept.contains(p))
+        .collect();
+    for src in photos {
         match plan_file(&src) {
             Ok(f) => plan.files.push(f),
             Err(e) => plan
@@ -280,6 +287,24 @@ pub fn plan(source: &Path) -> Result<Plan> {
         .iter()
         .flat_map(|f| f.companions.iter().map(|c| path_key(c)))
         .collect();
+    // A file with a raw's name that is no camera companion of it: a TIFF or PNG
+    // edited from it. The library shows the raw alone, but the import copies
+    // it: skipped in silence, it was lost when the source was formatted.
+    // Its sidecar and camera JPEG, if any, travel with the raw.
+    for src in beside_a_raw {
+        if travelling.contains(&path_key(&src)) {
+            continue;
+        }
+        match plan_file(&src) {
+            Ok(f) => plan.files.push(PlannedFile {
+                companions: Vec::new(),
+                ..f
+            }),
+            Err(e) => plan
+                .unreadable
+                .push(ImportProblem::new(&src, format!("{e:#}"))),
+        }
+    }
     for other in others {
         if !travelling.contains(&path_key(&other)) {
             plan.left_behind.add(&other);
@@ -1643,6 +1668,33 @@ mod tests {
                 "shoot_0004.ARW",
                 "shoot_0005.ARW"
             ]
+        );
+    }
+
+    /// A TIFF edited from a raw and kept beside it is imported in its own
+    /// right; the camera's JPEG still travels with the raw, once.
+    #[test]
+    fn an_edited_tiff_beside_its_raw_is_not_left_on_the_source() {
+        let root = scratch("beside-raw");
+        for name in ["A.ARW", "A.JPG", "A.tif", "A.xmp", "clip.mp4"] {
+            std::fs::write(root.join(name), name).unwrap();
+        }
+        let plan = plan(&root).unwrap();
+        let names = |paths: Vec<&PathBuf>| {
+            let mut v: Vec<String> = paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            names(plan.files.iter().map(|f| &f.src).collect()),
+            ["A.ARW", "A.tif"]
+        );
+        assert_eq!(
+            names(plan.files.iter().flat_map(|f| &f.companions).collect()),
+            ["A.JPG", "A.xmp"]
         );
     }
 }
