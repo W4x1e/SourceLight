@@ -786,9 +786,8 @@ mod tests {
     /// last saw, whichever way it was restored.
     #[test]
     fn a_restored_catalogue_has_a_new_id_for_phones() {
-        let id = |db: &Path| {
-            crate::phone_link::catalogue_id(&crate::db::connect(db).unwrap()).unwrap()
-        };
+        let id =
+            |db: &Path| crate::phone_link::catalogue_id(&crate::db::connect(db).unwrap()).unwrap();
         let tmp = tempdir();
         let db = tmp.join("library.db");
         let conn = seeded(&db, "monday");

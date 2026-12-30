@@ -709,7 +709,9 @@ fn follow_names<'a>(
                 })
                 .find(|p| {
                     let name = p.to_string_lossy();
-                    !p.exists() && !known.contains_key(name.as_ref()) && !taken.contains(name.as_ref())
+                    !p.exists()
+                        && !known.contains_key(name.as_ref())
+                        && !taken.contains(name.as_ref())
                 })
                 .expect("an unbounded search finds a free name")
                 .to_string_lossy()
@@ -1399,7 +1401,10 @@ mod tests {
     fn a_name_change_that_could_be_two_photos_moves_neither() {
         let root = scratch("either");
         let mut conn = db::open_memory().unwrap();
-        let (a, b) = (root.join("a").join("DSC1.ARW"), root.join("b").join("DSC1.ARW"));
+        let (a, b) = (
+            root.join("a").join("DSC1.ARW"),
+            root.join("b").join("DSC1.ARW"),
+        );
         for (id, path) in [(1, &a), (2, &b)] {
             rated(&conn, path, "imported twice", id, id);
         }

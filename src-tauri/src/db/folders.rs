@@ -535,9 +535,8 @@ pub fn rename_photos(
             photos.execute(params![from, between(i)])?;
             shoots.execute(params![from, between(i)])?;
         }
-        let mut arrive = tx.prepare(
-            "UPDATE photos SET path = ?2, filename = ?3, missing = 0 WHERE path = ?1",
-        )?;
+        let mut arrive =
+            tx.prepare("UPDATE photos SET path = ?2, filename = ?3, missing = 0 WHERE path = ?1")?;
         for (i, (_, to)) in moves.iter().enumerate() {
             let name = Path::new(to)
                 .file_name()
@@ -825,20 +824,17 @@ mod tests {
     #[test]
     fn a_shoot_follows_its_photos() {
         let mut conn = open_memory().unwrap();
-        let (a, b) = (native(r"C:\Photos\Wed\a.arw"), native(r"C:\Photos\Wed\b.arw"));
+        let (a, b) = (
+            native(r"C:\Photos\Wed\a.arw"),
+            native(r"C:\Photos\Wed\b.arw"),
+        );
         photo_at(&conn, 1, &a);
         photo_at(&conn, 2, &b);
         let (old, new) = (native(r"C:\Photos"), native(r"E:\Moved"));
         let folder = add_library_folder(&mut conn, &old).unwrap();
         let shoot = create_shoot(&mut conn, "Wed", "E:/", &old, &[a, b]).unwrap();
-        let inside = create_shoot(
-            &mut conn,
-            "Inside",
-            "E:/",
-            &native(r"C:\Photos\Wed"),
-            &[],
-        )
-        .unwrap();
+        let inside =
+            create_shoot(&mut conn, "Inside", "E:/", &native(r"C:\Photos\Wed"), &[]).unwrap();
         let elsewhere = create_shoot(&mut conn, "Other", "E:/", &native(r"D:\Other"), &[]).unwrap();
 
         move_folder(&mut conn, folder, &old, &new).unwrap();
