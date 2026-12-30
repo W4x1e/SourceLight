@@ -190,7 +190,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-  MIT License: 432
+  MIT License: 430
   Apache License 2.0: 25
   ISC License: 21
   Unicode License v3: 19
@@ -9088,8 +9088,6 @@ Used by:
   - windows-strings 0.1.0
   - windows-strings 0.4.2
   - windows-strings 0.5.1
-  - windows-sys 0.52.0
-  - windows-sys 0.59.0
   - windows-sys 0.60.2
   - windows-sys 0.61.2
   - windows-targets 0.52.6
