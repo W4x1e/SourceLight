@@ -16,7 +16,7 @@ export default {
     one: "{count} foto con GPS propio conservó su lugar.",
     other: "{count} fotos con GPS propio conservaron su lugar.",
   },
-  "places.trip.morePlaces": "{name} + {count} más",
+  "places.trip.morePlaces": { other: "{name} + {count} más" },
   "places.trip.alsoIn": "también {places}",
   "places.gap.hours": { one: "{count} hora", other: "{count} horas" },
   "places.gap.days": { one: "{count} día", other: "{count} días" },
@@ -64,7 +64,7 @@ export default {
   "places.trips.emptyTitle": "Aún no hay viajes a los que poner nombre",
   "places.trips.emptyBody": "Los viajes se crean a partir de las fechas de captura. Añade primero algunas fotos, o comprueba que tus fotos tengan fecha.",
   "places.trips.show": { one: "Mostrar esta foto", other: "Mostrar estas {count} fotos" },
-  "places.trips.placedByGps": "{count} ubicadas por GPS",
+  "places.trips.placedByGps": { one: "{count} ubicada por GPS", other: "{count} ubicadas por GPS" },
   "places.trips.allPlacedByGps": "Todas las fotos de aquí se ubicaron con su propio GPS.",
   "places.trips.useSuggestion": "Usar {name}",
   "places.trips.useSuggestionHint": "Ubica en {name} las fotos sin GPS ({photos}), donde se hicieron las fotos con GPS de este viaje",
@@ -84,7 +84,6 @@ export default {
   "places.map.zoomIn": "Acercar",
   "places.map.zoomOut": "Alejar",
   "places.map.fitHint": "Ajustar el mapa a los lugares que contiene",
-  "places.map.fit": "Ajustar",
   "places.map.credit": "Mapa: Natural Earth · Lugares: GeoNames",
 
   // GpxDialog

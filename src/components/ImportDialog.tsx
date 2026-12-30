@@ -379,8 +379,8 @@ export default function ImportDialog() {
                               {d.newFiles === 0
                                 ? t("transfer.import.dayAlready", { count: d.files })
                                 : d.newFiles < d.files
-                                  ? t("transfer.import.dayNewOf", { newCount: d.newFiles, total: d.files })
-                                  : t("transfer.import.dayNew", { newCount: d.newFiles })}
+                                  ? t("transfer.import.dayNewOf", { count: d.newFiles, total: d.files })
+                                  : t("transfer.import.dayNew", { count: d.newFiles })}
                             </span>
                           </li>
                         ))}

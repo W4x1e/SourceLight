@@ -885,7 +885,7 @@ export default function CullWorkspace() {
             className="text-caption text-accent"
             title={t("cull.tally.chosenTip", { modifier: IS_MAC ? "⌘" : "Ctrl" })}
           >
-            {tx("cull.tally.chosen", { count: <span className="tabular-nums">{formatNumber(chosen.size)}</span> })}
+            {tx("cull.tally.chosen", { count: <span className="tabular-nums">{formatNumber(chosen.size)}</span> }, chosen.size)}
           </span>
         )}
         {tally.picks > 0 && strip === "picks" && (
@@ -937,10 +937,11 @@ export default function CullWorkspace() {
             </span>
           ) : (
             <>
-              <span className="text-positive">
+              {/* Whole, on the bar's one line: the footnote is what gives way. */}
+              <span className="shrink-0 whitespace-nowrap text-positive">
                 {tx("cull.tally.picks", { count: <span className="tabular-nums">{formatNumber(suggested.picks)}</span> }, suggested.picks)}
               </span>
-              <span className="text-danger">
+              <span className="shrink-0 whitespace-nowrap text-danger">
                 {tx("cull.tally.rejects", { count: <span className="tabular-nums">{formatNumber(suggested.rejects)}</span> }, suggested.rejects)}
               </span>
               {/* Cut short at the minimum window, so whole on hover. */}
@@ -1006,7 +1007,10 @@ export default function CullWorkspace() {
                 grid={aids.grid}
               />
             ) : (
-              <div className="text-title text-faint">{t("cull.loupe.empty")}</div>
+              // With nothing in scope the Show filters below can't help.
+              <div className="text-title text-faint">
+                {t(allPhotos.length === 0 ? "cull.loupe.nothingInScope" : "cull.loupe.empty")}
+              </div>
             )}
 
             {current && zoomed && (

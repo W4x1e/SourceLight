@@ -15,6 +15,7 @@ import { usePanDrag } from "../lib/usePanDrag";
 import { useLatestFrame } from "../lib/useLatestFrame";
 import { isTextEntry, overlayOpen } from "../lib/useEscape";
 import { useDraftToken } from "../lib/useDraftToken";
+import { useFocusTrap } from "../lib/useFocusTrap";
 import { useDirectFrames, useDirectSurface, useTransparentPage } from "../lib/directCanvas";
 import { comboToLabel, resolveAction } from "../lib/keymap";
 import { COPIED_BY_DEFAULT } from "../lib/developGroups";
@@ -1218,6 +1219,7 @@ export default function Develop() {
       if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, [shown]);
+  useFocusTrap(shown, shellRef);
 
   if (!develop) return null;
 

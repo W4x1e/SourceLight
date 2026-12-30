@@ -11,7 +11,7 @@ import { api } from "../lib/api";
 import { useFlip } from "../lib/useFlip";
 import DatePicker from "./DatePicker";
 import { periodLabel } from "../lib/timeline";
-import { formatCapture } from "../lib/captureTime";
+import { describeISODay, formatCapture } from "../lib/captureTime";
 import KeywordTree from "./KeywordTree";
 import {
   APERTURE_RANGES,
@@ -429,10 +429,10 @@ export default function FilterRail() {
             </div>
             {facets?.dateMin && (
               <div className="px-1 text-label text-faint">
-                {/* Each date kept whole: French broke "2025-12-27" at a hyphen. */}
+                {/* Each date kept whole, not broken across lines. */}
                 {tx("filters.date.spans", {
-                  from: <span className="whitespace-nowrap">{facets.dateMin.slice(0, 10)}</span>,
-                  to: <span className="whitespace-nowrap">{facets.dateMax?.slice(0, 10) ?? ""}</span>,
+                  from: <span className="whitespace-nowrap">{describeISODay(facets.dateMin.slice(0, 10))}</span>,
+                  to: <span className="whitespace-nowrap">{describeISODay(facets.dateMax?.slice(0, 10) ?? "")}</span>,
                 })}
               </div>
             )}

@@ -41,7 +41,9 @@ export default {
   "common.showInFileManager": "Show in {fileManager}",
   "common.progress": "{current} / {total}",
   "common.photos": { one: "{count} photo", other: "{count} photos" },
-  "common.selected": "{count} selected",
+  // One form does in English. An object all the same, because other languages
+  // decline "selected" ("1 seleccionada"), and may only where English has forms.
+  "common.selected": { other: "{count} selected" },
   "common.unknown": "Unknown",
   "common.untitled": "Untitled",
   "common.error": "Something went wrong: {error}",

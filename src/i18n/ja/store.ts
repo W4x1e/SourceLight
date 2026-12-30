@@ -102,8 +102,8 @@ export default {
   "store.bin.moved": {
     other: "除外した{count}枚を{trash}に移動しました — {freed}を解放しました。",
   },
-  "store.bin.kept": "{count}枚は、除外されていないコピーがあるため残しました。",
-  "store.bin.skipped": "{count}枚はファイルが見つからないためスキップしました。",
+  "store.bin.kept": { other: "{count}枚は、除外されていないコピーがあるため残しました。" },
+  "store.bin.skipped": { other: "{count}枚はファイルが見つからないためスキップしました。" },
   "store.bin.nothing": "移動したものはありません。",
   "store.delete.title": { other: "{count}枚の写真を削除しますか？" },
   "store.delete.message": "ファイルはXMPサイドカーや対になるJPEGと一緒に{trash}に移動し、そこから元に戻せます。コピーも含めてカタログからも削除されます。先にカタログをバックアップします。",

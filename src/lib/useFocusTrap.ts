@@ -2,8 +2,8 @@ import { useEffect, type RefObject } from "react";
 import { focusables, overlayOpen } from "./useEscape";
 
 /**
- * Keeps Tab inside a full-screen view — the Lightbox, Compare, the slideshow
- * — and puts focus back where it was when the view closes.
+ * Keeps Tab inside a full-screen view — the Lightbox, Compare, Develop, the
+ * slideshow — and puts focus back where it was when the view closes.
  *
  * They cover the whole window but aren't modal in `useModal`'s sense: they
  * answer their own keys (arrows, ratings, the rebindable close), and

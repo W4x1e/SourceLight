@@ -2,6 +2,7 @@ import PhotoDescription from "./PhotoDescription";
 import type { Photo } from "../types";
 import { t } from "../i18n";
 import { tagName } from "../i18n/tags";
+import { describePhotoTime } from "../lib/captureTime";
 import { sentenceCase } from "../lib/format";
 import { localPlaceName } from "../lib/countries";
 
@@ -30,7 +31,7 @@ export default function PhotoMeta({ photo, showFile = false }: { photo: Photo; s
   return (
     <div className="text-caption">
       <div className="section-label px-0">{t("library.meta.capture")}</div>
-      <Row label={t("library.meta.date")} value={photo.captureDate?.replace(" ", " · ")} />
+      <Row label={t("library.meta.date")} value={describePhotoTime(photo.captureDate)} />
       <Row label={t("library.meta.camera")} value={photo.camera} />
       <Row label={t("library.meta.lens")} value={photo.lens} />
       <Row label={t("library.meta.iso")} value={photo.iso} />

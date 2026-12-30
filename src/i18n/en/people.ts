@@ -158,7 +158,7 @@ export default {
     other: "Merge into {name} · {count} photos",
   },
   "people.workspace.title": "People",
-  "people.workspace.subtitleSelected": "{count} selected. Merge them if they're the same person, or hide them",
+  "people.workspace.subtitleSelected": { other: "{count} selected. Merge them if they're the same person, or hide them" },
   "people.workspace.subtitle": "Faces grouped by person. Name someone to find all their photos.",
   "people.workspace.merge": "Merge {count}",
   "people.workspace.hideCount": "Hide {count}",

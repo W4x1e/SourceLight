@@ -2,7 +2,7 @@ import type { Catalogue } from "..";
 
 export default {
   "transfer.summary.sidecarsWroteSomeSame": "{written} fichiers annexes écrits ; {unchanged} déjà à jour",
-  "transfer.import.layoutYearJob": "Année / travail",
+  "transfer.import.layoutYearJob": "Année / projet",
   "transfer.import.dayFolders": { one: "Elles vont dans {count} dossier, un par jour.", other: "Elles vont dans {count} dossiers, un par jour." },
   "transfer.import.backupMissing": "Le disque de sauvegarde n’est pas connecté. Branchez-le, ou retirez la sauvegarde pour importer sans.",
   "transfer.import.importNoBackup": { one: "Importer {count} — disque de sauvegarde non connecté", other: "Importer {count} — disque de sauvegarde non connecté" },
@@ -61,8 +61,8 @@ export default {
     other: "{count} déjà dans la bibliothèque — elles seront ignorées.",
   },
   "transfer.import.dayAlready": "{count} déjà dans la bibliothèque",
-  "transfer.import.dayNew": "{newCount} nouvelles",
-  "transfer.import.dayNewOf": "{newCount} nouvelles sur {total}",
+  "transfer.import.dayNew": { one: "{count} nouvelle", other: "{count} nouvelles" },
+  "transfer.import.dayNewOf": { one: "{count} nouvelle sur {total}", other: "{count} nouvelles sur {total}" },
   "transfer.import.into": "Dans",
   "transfer.import.addedToLibrary": "{path} — ajouté à la bibliothèque.",
   "transfer.import.jobPlaceholder": "Nom du projet — Mariage Dupont",

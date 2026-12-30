@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../i18n";
-import { describeCapture, earliest, formatCapture, parseCapture, shiftSeconds, toInputValue } from "./captureTime";
+import { describeCapture, describeISODay, describeMoment, describePhotoTime, earliest, formatCapture, parseCapture, shiftSeconds, toInputValue } from "./captureTime";
 
 describe("capture times", () => {
   it("reads and writes the catalogue's form without moving the clock", () => {
@@ -37,6 +37,22 @@ describe("capture times", () => {
     it("reads day first on a 24-hour clock in English, as the grid does", () => {
       expect(describeCapture(parseCapture("2025-06-14 15:04:05"))).toBe("14 Jun 2025, 15:04:05");
       expect(describeCapture(parseCapture("2025-01-03 09:02:00"))).toBe("3 Jan 2025, 09:02:00");
+    });
+
+    it("says a backup's time and a photo's the same way", () => {
+      expect(describeMoment(new Date(2025, 8, 1, 11, 0))).toBe("1 Sep 2025, 11:00");
+      expect(describeMoment(new Date(2025, 8, 1, 0, 5))).toBe("1 Sep 2025, 00:05");
+      expect(describePhotoTime("2025-01-09 10:08:00")).toBe("9 Jan 2025, 10:08:00");
+      expect(describePhotoTime(null)).toBeNull();
+      // Not one the app can read: shown as it is rather than as no time.
+      expect(describePhotoTime("2025")).toBe("2025");
+    });
+
+    it("says a filter's date the same way, on that day in any time zone", async () => {
+      expect(describeISODay("2025-01-02")).toBe("2 Jan 2025");
+      expect(describeISODay("…")).toBe("…");
+      await setLocale("fr");
+      expect(describeISODay("2025-01-02")).toBe("2 janv. 2025");
     });
 
     it("leaves other languages to their own order", async () => {

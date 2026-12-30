@@ -37,7 +37,7 @@ export default {
   "common.showInFileManager": "{fileManager}で表示",
   "common.progress": "{current} / {total}",
   "common.photos": { other: "{count}枚" },
-  "common.selected": "{count}件を選択中",
+  "common.selected": { other: "{count}件を選択中" },
   "common.unknown": "不明",
   "common.untitled": "名称未設定",
   "common.error": "問題が発生しました：{error}",

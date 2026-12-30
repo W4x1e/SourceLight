@@ -14,7 +14,7 @@ export default {
   "places.trip.keptOwnGps": {
     other: "独自のGPSを持つ{count}枚の写真は、元の場所のままです。",
   },
-  "places.trip.morePlaces": "{name} ほか{count}か所",
+  "places.trip.morePlaces": { other: "{name} ほか{count}か所" },
   "places.trip.alsoIn": "ほか：{places}",
   "places.gap.hours": { other: "{count}時間" },
   "places.gap.days": { other: "{count}日" },
@@ -55,7 +55,7 @@ export default {
   "places.trips.emptyTitle": "名前を付けられる旅行はまだありません",
   "places.trips.emptyBody": "旅行は撮影日から作成されます。先に写真を追加するか、写真に日付があるか確認してください。",
   "places.trips.show": { other: "この{count}枚を表示" },
-  "places.trips.placedByGps": "GPSで割り当て済み：{count}枚",
+  "places.trips.placedByGps": { other: "GPSで割り当て済み：{count}枚" },
   "places.trips.allPlacedByGps": "ここにあるすべての写真が、それぞれのGPSで割り当て済みです。",
   "places.trips.useSuggestion": "{name}を使用",
   "places.trips.useSuggestionHint": "この旅行のGPS付き写真が撮影された{name}に、GPSのない{photos}を割り当てます",
@@ -75,7 +75,6 @@ export default {
   "places.map.zoomIn": "拡大",
   "places.map.zoomOut": "縮小",
   "places.map.fitHint": "マップを、配置された場所に合わせて表示します",
-  "places.map.fit": "全体表示",
   "places.map.credit": "マップ：Natural Earth · 地名：GeoNames",
 
   // GpxDialog

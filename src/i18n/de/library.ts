@@ -290,7 +290,7 @@ export default {
 
   // LibraryMenu
   "library.libraryMenu.notFound": "Nicht gefunden. Möglicherweise ist das Laufwerk getrennt, oder der Ordner wurde verschoben",
-  "library.libraryMenu.missing": "{count} fehlen",
+  "library.libraryMenu.missing": { one: "{count} fehlt", other: "{count} fehlen" },
   "library.libraryMenu.rescan": "Neu scannen",
   "library.libraryMenu.locate": "Suchen…",
   "library.libraryMenu.removeFolder": "Entfernen…",
@@ -319,8 +319,8 @@ export default {
   "library.shoots.exportPicks": "Gewählte exportieren",
   "library.shoots.judged": "{percent} % beurteilt",
   "library.shoots.picks": { one: "{count} gewählt", other: "{count} gewählt" },
-  "library.shoots.edited": "{count} bearbeitet",
-  "library.shoots.exported": "{count} exportiert",
+  "library.shoots.edited": { other: "{count} bearbeitet" },
+  "library.shoots.exported": { other: "{count} exportiert" },
 
   // format
   "library.bytes.b": "{value} B",

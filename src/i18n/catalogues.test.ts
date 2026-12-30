@@ -20,6 +20,22 @@ function placeholders(msg: Message): string[] {
   return [...new Set(forms.flatMap((m) => [...m.matchAll(/\{(\w+)\}/g)].map((x) => x[1]!)))].sort();
 }
 
+/** The words each `GLOSSARY.md` settled on, where a string has strayed before. */
+describe("the glossaries", () => {
+  const all = (catalogue: object) =>
+    (Object.entries(catalogue) as [string, Message][]).flatMap(([key, msg]) =>
+      (typeof msg === "string" ? [msg] : Object.values(msg)).map((words) => `${key}: ${words.replace(/\{\w+\}/g, "…")}`),
+    );
+
+  it("addresses the reader as Sie in German", () => {
+    expect(all(de).filter((s) => /: .*\b(du|dich|dir|deine?[mnrs]?|kannst|willst|hast)\b/.test(s))).toEqual([]);
+  });
+
+  it("calls a sidecar a fichier annexe and an archivo auxiliar", () => {
+    expect([...all(fr), ...all(es)].filter((s) => /: .*sidecar/i.test(s))).toEqual([]);
+  });
+});
+
 describe("English", () => {
   it("has no key in two areas", () => {
     const total = Object.values(AREAS).reduce<number>((n, a) => n + Object.keys(a).length, 0);

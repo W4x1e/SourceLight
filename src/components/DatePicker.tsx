@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
-import { formatDate, t } from "../i18n";
-import { monthGrid, parseISO, shiftMonth, toISO } from "../lib/calendar";
+import { formatDate, intlLocale, t } from "../i18n";
+import { monthGrid, parseISO, shiftMonth, toISO, weekStart } from "../lib/calendar";
+import { describeISODay } from "../lib/captureTime";
 import { useEscape } from "../lib/useEscape";
 
 /**
@@ -88,7 +89,8 @@ export default function DatePicker({ value, onChange, placeholder }: Props) {
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const cells = monthGrid(view.year, view.month0);
+  const firstDay = weekStart(intlLocale());
+  const cells = monthGrid(view.year, view.month0, firstDay);
   const isSelected = (d: number) =>
     selected != null &&
     selected.year === view.year &&
@@ -106,7 +108,7 @@ export default function DatePicker({ value, onChange, placeholder }: Props) {
         }
         className="input flex items-center justify-between gap-2"
       >
-        <span className={value ? "text-ink" : "text-faint"}>{value ?? placeholder ?? t("filters.datePicker.anyDate")}</span>
+        <span className={value ? "text-ink" : "text-faint"}>{value ? describeISODay(value) : (placeholder ?? t("filters.datePicker.anyDate"))}</span>
         <Icon name="calendar" size={13} className="shrink-0 text-faint" />
       </button>
 
@@ -139,7 +141,7 @@ export default function DatePicker({ value, onChange, placeholder }: Props) {
           <div className="mb-0.5 grid grid-cols-7 text-center text-label font-medium text-faint">
             {Array.from({ length: 7 }, (_, i) => (
               <div key={i} className="py-0.5">
-                {formatDate(new Date(2026, 0, SUNDAY.getDate() + i), { weekday: "narrow" })}
+                {formatDate(new Date(2026, 0, SUNDAY.getDate() + firstDay + i), { weekday: "narrow" })}
               </div>
             ))}
           </div>

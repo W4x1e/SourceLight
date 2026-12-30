@@ -515,7 +515,7 @@ export default function CompareView() {
                         aria-pressed={p.rating === n}
                         // A 24px-tall target, not the 12px glyph (WCAG 2.5.8).
                         className={`grid h-6 w-5 place-items-center text-caption leading-none ${
-                          p.rating >= n ? "text-white" : "text-white/30 hover:text-white/70"
+                          p.rating >= n ? "text-white" : "text-white/50 hover:text-white/80"
                         }`}
                         title={t("cull.compare.rate", { rating: n })}
                       >
@@ -524,15 +524,15 @@ export default function CompareView() {
                     ))}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         void compareApply([p.id], { flag: p.flag === 1 ? 0 : 1 });
                       }}
                       aria-pressed={p.flag === 1}
-                      className={`leading-none ${
-                        p.flag === 1 ? "text-positive" : "text-white/40 hover:text-white"
+                      className={`grid h-6 w-6 place-items-center ${
+                        p.flag === 1 ? "text-positive" : "text-white/50 hover:text-white"
                       }`}
                       title={t("cull.compare.pickTip", { key: key("flag-pick") })}
                     >
@@ -544,8 +544,8 @@ export default function CompareView() {
                         void compareApply([p.id], { flag: p.flag === -1 ? 0 : -1 });
                       }}
                       aria-pressed={p.flag === -1}
-                      className={`leading-none ${
-                        p.flag === -1 ? "text-danger" : "text-white/40 hover:text-white"
+                      className={`grid h-6 w-6 place-items-center ${
+                        p.flag === -1 ? "text-danger" : "text-white/50 hover:text-white"
                       }`}
                       title={t("cull.compare.rejectTip", { key: key("flag-reject") })}
                     >
@@ -559,7 +559,9 @@ export default function CompareView() {
                         e.stopPropagation();
                         void compareKeep(p.id);
                       }}
-                      className="shrink-0 rounded-sm bg-chip px-2 py-0.5 text-label text-white/80 opacity-0 backdrop-blur transition-opacity hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
+                      // Above the row, not in it: unseen until hover, it still
+                      // took the width the file name needed.
+                      className="absolute bottom-full right-2 rounded-sm bg-chip px-2 py-0.5 text-label text-white/80 opacity-0 backdrop-blur transition-opacity hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
                       title={t("cull.compare.keepTip")}
                     >
                       {t("cull.compare.keep")}

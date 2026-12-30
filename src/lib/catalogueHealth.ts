@@ -1,8 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { confirm, toast } from "./dialogs";
+import { describeMoment } from "./captureTime";
 import { useStore } from "../store";
-import { formatDate, t } from "../i18n";
+import { t } from "../i18n";
 
 /**
  * What the user is told when the catalogue is found damaged.
@@ -20,7 +21,7 @@ export async function reportRecovery(): Promise<void> {
   const restored = recovery.restored;
   const message = restored
     ? t("shell.catalogue.restoredMessage", {
-        when: formatDate((restored.modified ?? 0) * 1000, { dateStyle: "medium", timeStyle: "short" }),
+        when: describeMoment(new Date((restored.modified ?? 0) * 1000)),
         path: recovery.damagedCopy,
       })
     : t("shell.catalogue.newMessage", { path: recovery.damagedCopy });

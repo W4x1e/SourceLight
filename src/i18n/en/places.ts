@@ -18,7 +18,7 @@ export default {
     other: "{count} photos with their own GPS kept their place.",
   },
   // "Edinburgh + 2 more": places in a trip besides the one it is named for.
-  "places.trip.morePlaces": "{name} + {count} more",
+  "places.trip.morePlaces": { other: "{name} + {count} more" },
   "places.trip.alsoIn": "also {places}",
   "places.gap.hours": { one: "{count} hour", other: "{count} hours" },
   "places.gap.days": { one: "{count} day", other: "{count} days" },
@@ -66,7 +66,7 @@ export default {
   "places.trips.emptyTitle": "No trips to name yet",
   "places.trips.emptyBody": "Trips are made from capture dates. Add some photos first, or check that your photos have dates.",
   "places.trips.show": { one: "Show this photo", other: "Show these {count} photos" },
-  "places.trips.placedByGps": "{count} placed by GPS",
+  "places.trips.placedByGps": { other: "{count} placed by GPS" },
   "places.trips.allPlacedByGps": "Every photo here was placed by its own GPS.",
   "places.trips.useSuggestion": "Use {name}",
   "places.trips.useSuggestionHint": "Place the {photos} without GPS in {name}, where this trip's GPS photos were taken",
@@ -86,8 +86,6 @@ export default {
   "places.map.zoomIn": "Zoom in",
   "places.map.zoomOut": "Zoom out",
   "places.map.fitHint": "Fit the map to the places on it",
-  // Short button label: fit the map view to the pins.
-  "places.map.fit": "Fit",
   "places.map.credit": "Map: Natural Earth · Places: GeoNames",
 
   // GpxDialog

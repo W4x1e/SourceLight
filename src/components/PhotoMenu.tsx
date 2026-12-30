@@ -375,7 +375,7 @@ export default function PhotoMenu() {
                 // The rating the photos share until the pointer is on a
                 // star: it drew five empty stars over a four-star photo.
                 className={`rounded-sm px-0.5 text-body leading-none focus:outline-none ${
-                  n <= (hoverStar || (e.current ?? 0)) ? "text-accent" : "text-dim"
+                  n <= (hoverStar || (e.current ?? 0)) ? "text-accent" : "text-faint"
                 }`}
                 title={t("library.photoMenu.rate", { rating: n })}
                 aria-label={t("library.photoMenu.rate", { rating: n })}

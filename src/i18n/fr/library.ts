@@ -98,7 +98,7 @@ export default {
   "library.captureTime.note": "Vos fichiers ne sont pas modifiés, et vous pouvez revenir à leurs heures d’origine. Les photos placées d’après une trace GPX peuvent être replacées selon les nouvelles heures.",
   "library.captureTime.revertTitle": "Annuler toutes les corrections de l’heure de prise de vue de ces photos",
   "library.captureTime.revert": "Revenir aux heures des fichiers",
-  "library.captureTime.apply": { one: "Modifier l’heure", other: "Modifier {count} heures" },
+  "library.captureTime.apply": { one: "Modifier l’heure", other: "Modifier l’heure de {count} photos" },
   // BrowseWorkspace
   "library.description.title": "Description",
   "library.description.ai": "Description par l’IA",
@@ -290,7 +290,7 @@ export default {
 
   // LibraryMenu
   "library.libraryMenu.notFound": "Introuvable. Le disque est peut-être déconnecté, ou le dossier a été déplacé",
-  "library.libraryMenu.missing": "{count} manquantes",
+  "library.libraryMenu.missing": { one: "{count} manquante", other: "{count} manquantes" },
   "library.libraryMenu.rescan": "Réanalyser",
   "library.libraryMenu.locate": "Localiser…",
   "library.libraryMenu.removeFolder": "Retirer…",
@@ -319,8 +319,8 @@ export default {
   "library.shoots.exportPicks": "Exporter les retenues",
   "library.shoots.judged": "{percent} % jugées",
   "library.shoots.picks": { one: "{count} retenue", other: "{count} retenues" },
-  "library.shoots.edited": "{count} retouchées",
-  "library.shoots.exported": "{count} exportées",
+  "library.shoots.edited": { one: "{count} retouchée", other: "{count} retouchées" },
+  "library.shoots.exported": { one: "{count} exportée", other: "{count} exportées" },
 
   // format
   "library.bytes.b": "{value} o",

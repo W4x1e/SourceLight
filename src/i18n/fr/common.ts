@@ -37,7 +37,7 @@ export default {
   "common.showInFileManager": "Afficher dans {fileManager}",
   "common.progress": "{current} / {total}",
   "common.photos": { one: "{count} photo", other: "{count} photos" },
-  "common.selected": "Sélection : {count}",
+  "common.selected": { other: "Sélection : {count}" },
   "common.unknown": "Inconnu",
   "common.untitled": "Sans titre",
   "common.error": "Une erreur s’est produite : {error}",

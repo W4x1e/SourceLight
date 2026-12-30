@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
-import { formatDate, t, type Key } from "../i18n";
+import { t, type Key } from "../i18n";
 import { api } from "../lib/api";
+import { describeDay } from "../lib/captureTime";
 import { confirm } from "../lib/dialogs";
 import type { PhoneImportFolder, PhoneLinkStatus, PhonePairing, PhonePairRequest } from "../bindings";
 import OnOff from "./OnOff";
@@ -25,7 +26,7 @@ const PLATFORM: Record<string, Key> = {
 /** SQLite's `datetime('now')`, which is UTC without saying so. */
 function sqliteDate(s: string): string {
   const d = new Date(`${s.replace(" ", "T")}Z`);
-  return Number.isNaN(d.getTime()) ? s : formatDate(d, { dateStyle: "medium" });
+  return Number.isNaN(d.getTime()) ? s : describeDay(d);
 }
 
 const inTauri = () => "__TAURI_INTERNALS__" in window;

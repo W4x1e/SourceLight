@@ -145,7 +145,7 @@ export default {
     other: "{name}に統合 · {count}枚",
   },
   "people.workspace.title": "人物",
-  "people.workspace.subtitleSelected": "{count}件を選択中。同一人物なら統合するか、非表示にしてください",
+  "people.workspace.subtitleSelected": { other: "{count}件を選択中。同一人物なら統合するか、非表示にしてください" },
   "people.workspace.subtitle": "顔を人物ごとにまとめています。名前を付けると、その人の写真をすべて見つけられます。",
   "people.workspace.merge": "{count}件を統合",
   "people.workspace.hideCount": "{count}件を非表示",

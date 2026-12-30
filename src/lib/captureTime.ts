@@ -1,4 +1,5 @@
 import { formatDate, getLocale, intlLocale, t } from "../i18n";
+import { parseISO } from "./calendar";
 /**
  * The capture-time dialog's arithmetic, kept out of the component.
  *
@@ -56,15 +57,43 @@ export function earliest(photos: { captureDate: string | null }[]): Date | null 
   return first;
 }
 
+/**
+ * A day for people: "14 Jun 2025".
+ *
+ * English in the day-month order and 24-hour clock the grid, timeline and
+ * trips read in (see `periodLabel`): Intl's "en" is American, and the
+ * capture-time dialog said "Jun 14, 2025, 10:00:05 AM" under "Sat 14 June".
+ */
+export function describeDay(d: Date): string {
+  if (getLocale().startsWith("en")) return `${d.getDate()} ${formatDate(d, { month: "short" })} ${d.getFullYear()}`;
+  return formatDate(d, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** A `YYYY-MM-DD` as `describeDay` says it; anything else as it came. */
+export function describeISODay(iso: string): string {
+  const p = parseISO(iso);
+  return p ? describeDay(new Date(p.year, p.month0, p.day)) : iso;
+}
+
+/** When something happened, to the minute: "14 Jun 2025, 10:00". */
+export function describeMoment(d: Date): string {
+  if (getLocale().startsWith("en")) {
+    return `${describeDay(d)}, ${formatDate(d, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+  }
+  return formatDate(d, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** A photo's own capture time for its details, or null when it has none. */
+export function describePhotoTime(captured: string | null | undefined): string | null {
+  const d = parseCapture(captured);
+  return d ? describeCapture(d) : captured || null;
+}
+
 /** A capture time for people: "14 Jun 2025, 10:00:05". */
 export function describeCapture(d: Date | null): string {
   if (!d) return t("library.captureTime.noTime");
-  // English in the day-month order and 24-hour clock the grid, timeline and
-  // trips read in (see `periodLabel`): Intl's "en" is American, and the
-  // dialog said "Jun 14, 2025, 10:00:05 AM" under "Sat 14 June".
   if (getLocale().startsWith("en")) {
-    const time = formatDate(d, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-    return `${d.getDate()} ${formatDate(d, { month: "short" })} ${d.getFullYear()}, ${time}`;
+    return `${describeDay(d)}, ${formatDate(d, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })}`;
   }
   return d.toLocaleString(intlLocale(), {
     day: "numeric",

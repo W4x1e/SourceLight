@@ -120,8 +120,8 @@ export default {
     one: "Moved {count} reject to the {trash} — {freed} freed.",
     other: "Moved {count} rejects to the {trash} — {freed} freed.",
   },
-  "store.bin.kept": "{count} kept, because a copy isn't rejected.",
-  "store.bin.skipped": "{count} skipped — the file is missing.",
+  "store.bin.kept": { other: "{count} kept, because a copy isn't rejected." },
+  "store.bin.skipped": { other: "{count} skipped — the file is missing." },
   "store.bin.nothing": "Nothing was moved.",
   // Deleting chosen photos, whatever their flag. A copy is a virtual copy: a second set of edits on the same file.
   "store.delete.title": { one: "Delete this photo?", other: "Delete {count} photos?" },
