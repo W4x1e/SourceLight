@@ -683,6 +683,12 @@ mod imp {
                 .unwrap_or(VISION)
         }
 
+        /// Loads the vision tower now, for a run about to need it for every
+        /// photo: [`Self::load`] only checks the files are there.
+        pub fn load_vision(&self) -> Result<()> {
+            self.session(&self.vision, self.vision_file()).map(|_| ())
+        }
+
         fn tokenizer(&self) -> Result<&tokenizers::Tokenizer> {
             self.tokenizer
                 .get_or_init(|| {

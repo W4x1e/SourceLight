@@ -677,3 +677,21 @@ fn background_sessions_start_their_threads_below_normal_priority() {
         }
     }
 }
+
+/// A search model that is there but cannot be loaded says so when asked to
+/// load, not only when the files are missing: indexing asks before its first
+/// photo, and used to fail at every one and report the library indexed.
+#[test]
+fn a_damaged_search_model_fails_before_the_first_photo() {
+    let _gpu = one_at_a_time();
+    if !onnx_runtime() {
+        return;
+    }
+    let dir = test_support::Scratch::new("damaged-search-model");
+    for file in ["vision_model.onnx", "text_model.onnx", "tokenizer.json"] {
+        std::fs::write(dir.join(file), b"not a model").unwrap();
+    }
+    let model = sourcelight_lib::search::build_embedder(dir.path()).expect("the files are there");
+    let e = model.load_vision().expect_err("loaded a damaged model");
+    assert!(format!("{e:#}").contains("vision_model.onnx"), "{e:#}");
+}

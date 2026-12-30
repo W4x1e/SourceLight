@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, State};
 use super::common::{ai_models_dir, count, err, wait_while_developing};
 use crate::models::{Facets, Photo, PhotoFilter, ScanProgress, SearchVocabulary, GENRES};
 use crate::sync::lock_recover;
-use crate::{db, gpu_gate, hardware, models, search, tagger, AppState, SearchCache};
+use crate::{ai_models, db, gpu_gate, hardware, models, search, tagger, AppState, SearchCache};
 
 /// Photos to consider for a natural-language search before facets and paging trim
 /// it — the fusion is bounded so the candidate universe (and the facet counts
@@ -124,7 +124,14 @@ fn resolve_search_ids(
             let scores = db::embedding_scores(&conn, &qvec).map_err(err)?;
             relevant_within(scores, scope)
         }
-        Err(_) => Vec::new(),
+        Err(e) => {
+            let installed = ai_models_dir(app).is_ok_and(|dir| {
+                ai_models::statuses(&dir)
+                    .iter()
+                    .any(|m| m.id == "tagger" && m.installed)
+            });
+            without_the_model(e, installed, caption.is_empty())?
+        }
     };
 
     let fused = search::fuse(&[&semantic, &caption], search::RRF_K);
@@ -133,6 +140,21 @@ fn resolve_search_ids(
         .take(SEMANTIC_CANDIDATES)
         .map(|id| id as i32)
         .collect())
+}
+
+/// What a search does when the query could not be read by the model: carry on
+/// with what the captions found. But when they found nothing and the model is
+/// there, it is broken, and an empty grid would read as "no such photos".
+fn without_the_model(
+    error: String,
+    installed: bool,
+    no_captions: bool,
+) -> Result<Vec<i64>, String> {
+    if installed && no_captions {
+        return Err(error);
+    }
+    eprintln!("search: descriptions only: {error}");
+    Ok(Vec::new())
 }
 
 /// The photos that match a content query by how they look, best first:
@@ -387,10 +409,16 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
     // run picks them up — so stopping is an outcome, not a failure.
     let cancel = state.jobs.start("index");
     let mut done = 0usize;
+    let mut indexed = 0u32;
 
-    // Load the model up front, so a missing one fails the run rather than
-    // every photo in it.
-    with_embedder(&app, &state, |_| Ok(()))?;
+    // Load the model up front, so a missing or broken one fails the run rather
+    // than every photo in it. A broken one is dropped, since it remembers that
+    // it failed: the next run tries the files again.
+    if let Err(e) = with_embedder(&app, &state, |m| m.load_vision().map_err(err)) {
+        *lock_recover(&state.search_embedder) = None;
+        search::forget_model();
+        return Err(e);
+    }
     let conn = db::connect(&db_path).map_err(err)?;
     let mut model_gone = None;
     // This thread decodes each preview and takes part in each model run, so
@@ -418,11 +446,10 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
                         .map_err(|e| format!("embedding {photo_id}: {e:#}"))
                 })
             }) {
-            Ok(blob) => {
-                if let Err(e) = db::set_embedding(&conn, photo_id, &blob) {
-                    eprintln!("index: cannot store embedding for {photo_id}: {e}");
-                }
-            }
+            Ok(blob) => match db::set_embedding(&conn, photo_id, &blob) {
+                Ok(()) => indexed += 1,
+                Err(e) => eprintln!("index: cannot store embedding for {photo_id}: {e}"),
+            },
             // The model went mid-run — deleted in Settings, now that the run
             // no longer holds it: every photo left would fail the same way.
             Err(e) if lock_recover(&state.search_embedder).is_none() => {
@@ -459,7 +486,7 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
     );
     match model_gone {
         Some(e) => Err(e),
-        None => Ok(done as u32),
+        None => Ok(indexed),
     }
 }
 
@@ -620,6 +647,17 @@ mod tests {
             .query_row(long, [], |r| r.get::<_, i64>(0))
             .unwrap_err();
         assert!(err.to_string().contains("interrupted"), "{err}");
+    }
+
+    /// A search with no model to read it falls back on descriptions; one
+    /// whose model is there and will not load says why, unless descriptions
+    /// had an answer.
+    #[test]
+    fn a_broken_search_model_is_not_an_empty_result() {
+        let broken = || "loading text_model.onnx".to_string();
+        assert_eq!(without_the_model(broken(), false, true), Ok(vec![]));
+        assert_eq!(without_the_model(broken(), true, false), Ok(vec![]));
+        assert_eq!(without_the_model(broken(), true, true), Err(broken()));
     }
 
     /// A content query ranks within the facets: a beach that is only

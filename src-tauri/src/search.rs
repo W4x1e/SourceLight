@@ -357,6 +357,11 @@ mod engine {
     }
 
     impl Embedder {
+        /// Loads what [`Self::image_blob`] needs, so that a model that cannot
+        /// be loaded says so before a run rather than at every photo in it.
+        pub fn load_vision(&self) -> Result<()> {
+            self.0.load_vision()
+        }
         /// A photo's image embedding, ready to store in `photos.embedding`.
         pub fn image_blob(&self, image: &[u8]) -> Result<Vec<u8>> {
             Ok(encode_embedding(&self.0.embed_image(image)?))
@@ -382,6 +387,9 @@ mod engine {
     pub fn forget_model() {}
 
     impl Embedder {
+        pub fn load_vision(&self) -> Result<()> {
+            unreachable!("no Embedder is ever built without the ai feature")
+        }
         pub fn image_blob(&self, _image: &[u8]) -> Result<Vec<u8>> {
             unreachable!("no Embedder is ever built without the ai feature")
         }
