@@ -47,6 +47,8 @@ The phone app is not released yet. As built:
 |---|---|---|---|---|
 | The link | Your computer, directly | Syncing, adding photos to the library, sending a shoot track | End-to-end encrypted, as above | You pair the phone yourself. |
 | The relay | n0's public relays | Whenever the link runs, even when the computer is set to home only | The phone's IP address and its link key's public half. It cannot read the traffic. | None yet. |
+| Opening a port for the link | The router of the network the phone is on | Whenever the link runs | A request to let the computer connect directly (UPnP, NAT-PMP or PCP): the phone's address on that network and a port number | None yet. |
+| Photos kept in iCloud (iPhone and iPad) | Apple's iCloud, through iOS | Showing, editing or adding to the library a photo iOS has only in iCloud | iOS asks iCloud for that photo, as the Photos app does. SourceLight sends nothing itself. | iCloud Photos is your own setting in iOS. |
 | Location | The phone's own location service (Android's location manager, which can ask Google's network location; Core Location on iOS) | Recording a shoot track | Whatever the system's location service sends | You start each track, after the system asks for permission. The track goes only to your computer. |
 
 ## Servers that stay on your computer
