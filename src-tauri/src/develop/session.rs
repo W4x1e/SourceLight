@@ -545,6 +545,13 @@ impl DevelopState {
         loaded
     }
 
+    /// Forgets what was read of LUT `name`, or that there was none: its file
+    /// has just been deleted, or put there.
+    pub fn forget_lut(&mut self, name: &str) {
+        self.lut_cache.remove(name);
+        self.refresh_lut();
+    }
+
     /// The next never-before-used preview-frame number.
     fn next_frame(&mut self) -> u32 {
         FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1

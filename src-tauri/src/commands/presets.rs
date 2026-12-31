@@ -153,6 +153,8 @@ pub(crate) fn import_lut(
         }
     };
 
+    forget_lut(&state, &name);
+
     // File it as it lands. Asking where a LUT belongs at import time is the
     // only moment the user still remembers which pack it came out of.
     let conn = state.conn()?;
@@ -232,7 +234,19 @@ pub(crate) fn delete_lut(state: State<'_, AppState>, name: String) -> Result<(),
     if path.exists() {
         std::fs::remove_file(&path).map_err(err)?;
     }
+    forget_lut(&state, &name);
     Ok(())
+}
+
+/// Has Develop, if it has started, read LUT `name` again. It kept the first
+/// answer for the session, so a new version of a LUT, deleted and imported
+/// again under its name, showed the old one there and exported as the new.
+fn forget_lut(state: &AppState, name: &str) {
+    if let Ok(mut develop) = state.develop.lock() {
+        if let Some(dev) = develop.as_mut() {
+            dev.forget_lut(name);
+        }
+    }
 }
 
 #[tauri::command]
