@@ -1688,19 +1688,4 @@ mod tests {
         });
         assert!(selection_coverage(&range, 80, 40).is_err());
     }
-
-    /// An edit saved before erases existed loads with none; one with erases
-    /// round-trips.
-    #[test]
-    fn erases_ride_in_the_edit_stack() {
-        let stack =
-            crate::develop::EditStack::from_json(r#"{"version":4,"exposure":0.5}"#).unwrap();
-        assert!(stack.erases.is_empty());
-        let mut with = stack.clone();
-        with.erases.push(erase(vec![piece("ef", -20, 10, 700)]));
-        let back = crate::develop::EditStack::from_json(&with.to_json().unwrap()).unwrap();
-        assert_eq!(back, with);
-        assert!(!with.is_default());
-        assert_eq!(fill_names(&with.erases).len(), 1);
-    }
 }

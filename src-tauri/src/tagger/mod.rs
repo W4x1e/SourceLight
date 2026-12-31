@@ -699,32 +699,10 @@ pub async fn status(cfg: &ProviderConfig, configured: bool) -> ProviderStatus {
 mod tests {
     use super::*;
 
-    /// The load-bearing invariant of this whole module. `serde_json`'s default
-    /// `Map` is a `BTreeMap`, which serialises keys **alphabetically** — that
-    /// would silently emit `genre` before `main_subject` and undo the fix.
-    #[test]
-    fn schema_asks_for_main_subject_before_genre() {
-        let s = serde_json::to_string(&schema()).unwrap();
-        let subject = s.find("main_subject").expect("main_subject in schema");
-        let genre = s.find("\"genre\"").expect("genre in schema");
-        assert!(
-            subject < genre,
-            "schema must ask for main_subject before genre, got: {s}"
-        );
-    }
-
-    #[test]
-    fn schema_is_strict() {
-        let s = schema();
-        assert_eq!(s["additionalProperties"], serde_json::json!(false));
-        let required = s["required"].as_array().unwrap();
-        let props = s["properties"].as_object().unwrap();
-        // Strict decoding wants every property listed as required.
-        assert_eq!(required.len(), props.len());
-    }
-
     /// The combined request asks for the tags exactly as a tagging request
-    /// does, then the description: last, so it cannot sway the genre.
+    /// does, main subject before genre, then the description: last, so it
+    /// cannot sway the genre. Without serde_json's `preserve_order` the keys
+    /// come out alphabetically, genre before main subject.
     #[test]
     fn the_combined_schema_adds_the_description_last() {
         let s = schema_with_description();
@@ -744,9 +722,6 @@ mod tests {
         assert_eq!(s["additionalProperties"], serde_json::json!(false));
     }
 
-    /// One description, worded once: the combined prompt carries the tag
-    /// instructions whole and then the caption's, and the caption request
-    /// still ends by asking for the description alone.
     #[test]
     fn a_description_is_asked_for_in_the_language_and_tags_stay_english() {
         assert_eq!(caption_prompt(None), CAPTION_PROMPT);

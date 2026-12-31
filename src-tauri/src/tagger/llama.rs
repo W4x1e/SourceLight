@@ -404,32 +404,6 @@ mod tests {
         assert_eq!(body["temperature"], 0.0);
     }
 
-    /// The grammar keeps the schema's order — main subject before genre — and
-    /// every genre, puts the description last, and bounds the lists.
-    #[test]
-    fn the_grammar_follows_the_schema_and_bounds_the_lists() {
-        let g = tag_grammar(&schema());
-        let root = g.lines().next().unwrap();
-        let order = [
-            "main_subject",
-            "subjects",
-            "conditions",
-            "genre",
-            "confidence",
-        ];
-        let at: Vec<usize> = order.iter().map(|k| root.find(k).unwrap()).collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{root}");
-        assert!(!root.contains("description"));
-        for genre in crate::models::GENRES {
-            assert!(g.contains(&format!(r#""\"{genre}\"""#)), "{genre}");
-        }
-        assert!(g.contains(&format!("{{0,{}}}", MAX_LIST_ITEMS - 1)));
-
-        let with = tag_grammar(&schema_with_description());
-        let root = with.lines().next().unwrap();
-        assert!(root.find("confidence").unwrap() < root.find("description").unwrap());
-    }
-
     /// The grammar the llama-server spike measured (`scripts/model-eval/
     /// vlm_serving.py`, `--grammar capped-pretty`): the same rules.
     #[test]

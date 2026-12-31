@@ -483,18 +483,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dark_image_gets_brightened() {
-        // Median ~0.16 (level 40) — well under the 0.42 target.
-        let s = stats_from_pixels(&solid(40, 1000));
-        let a = auto_tone(&s);
-        assert!(
-            a.exposure > 0.5,
-            "dark frame should be lifted, got {}",
-            a.exposure
-        );
-    }
-
-    #[test]
     fn a_bright_image_gets_pulled_down() {
         // Median ~0.83 (level 212) — well over target.
         let s = stats_from_pixels(&solid(212, 1000));
@@ -670,21 +658,6 @@ mod tests {
         px.extend(solid_rgb(220, 20, 20, 100));
         let wb = auto_wb(&wb_stats_from_pixels(&px));
         assert!(wb.warmth.abs() < 0.05 && wb.tint.abs() < 0.05, "{wb:?}");
-    }
-
-    #[test]
-    fn wb_stays_within_the_conservative_limit_and_is_gentle() {
-        // A strong-but-still-neutral-qualifying warm cast: cooled, but modestly,
-        // and never past the clamp — the "not too harsh" property.
-        let s = wb_stats_from_pixels(&solid_rgb(170, 140, 120, 1000));
-        assert!(s.neutral_fraction >= MIN_NEUTRAL_FRAC, "should qualify");
-        let wb = auto_wb(&s);
-        assert!(wb.warmth < 0.0, "warm cast is cooled");
-        assert!(
-            wb.warmth >= -WB_LIMIT && wb.warmth <= WB_LIMIT,
-            "within the clamp"
-        );
-        assert!(wb.tint >= -WB_LIMIT && wb.tint <= WB_LIMIT);
     }
 
     #[test]

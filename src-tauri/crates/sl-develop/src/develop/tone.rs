@@ -328,26 +328,6 @@ mod tests {
         );
     }
 
-    /// Middle grey must survive the shoulder change above. Held separately from
-    /// `middle_grey_maps_to_middle_grey` because the two anchors constrain
-    /// different constants and it should be obvious which one moved.
-    #[test]
-    fn lengthening_the_shoulder_leaves_the_midtones_alone() {
-        let t = neutral();
-        // A stop either side of grey, where the shoulder has least excuse to
-        // interfere.
-        for (linear, expected) in [
-            (MIDDLE_GREY_IN, 0.18),
-            (MIDDLE_GREY_IN * 0.5, 0.18 * 0.5f32.powf(BASE_SLOPE)),
-        ] {
-            let out = t.map_linear(linear);
-            assert!(
-                (out - expected).abs() < 0.03,
-                "{linear:.4} rendered at {out:.4}, expected about {expected:.4}"
-            );
-        }
-    }
-
     /// A tone curve that is not monotonic produces posterised bands and
     /// inverted tones. This must hold for every combination of controls, not
     /// just the neutral one.

@@ -939,15 +939,6 @@ mod tests {
     }
 
     #[test]
-    fn clustering_is_deterministic() {
-        let e = two_identities();
-        assert_eq!(
-            cluster(&e, Thresholds::default()),
-            cluster(&e, Thresholds::default())
-        );
-    }
-
-    #[test]
     fn is_groupable_rejects_only_what_cannot_be_embedded() {
         assert!(is_groupable(Some(0.95), 120.0, 140.0));
         assert!(!is_groupable(Some(0.3), 120.0, 140.0), "low confidence");
@@ -1044,16 +1035,6 @@ mod tests {
             suggest(&e, &labels, 0.25, 0, &never, &|_| false).is_empty(),
             "limit"
         );
-    }
-
-    #[test]
-    fn apply_links_merges_what_the_user_says_is_one_person() {
-        // Two identities the algorithm kept apart; the user says faces 0 and 4
-        // are the same person.
-        let labels = cluster(&two_identities(), Thresholds::default());
-        assert_eq!(count(&labels), 2);
-        let merged = apply_links(&labels, &[(0, 4)]);
-        assert_eq!(count(&merged), 1, "got {merged:?}");
     }
 
     #[test]

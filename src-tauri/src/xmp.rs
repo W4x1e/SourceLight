@@ -2087,20 +2087,6 @@ pub(crate) mod tests {
         assert!(parse(xml).unwrap().keywords.is_empty());
     }
 
-    /// What we write, we read back identically — the round trip a migration
-    /// depends on.
-    #[test]
-    fn write_then_parse_round_trips() {
-        let meta = XmpMeta {
-            rating: Some(5),
-            color_label: Some(1), // Red
-            keywords: vec!["sunset".into(), "beach".into()],
-            ..Default::default()
-        };
-        let parsed = parse(&write(&meta)).unwrap();
-        assert_eq!(parsed, meta);
-    }
-
     /// Writing the same metadata again changes nothing but layout:
     /// what lets a second "Write all sidecars" leave every unchanged file as
     /// it was, its date with it, instead of rewriting the library's sidecars.

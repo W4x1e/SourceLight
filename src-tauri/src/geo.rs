@@ -157,15 +157,9 @@ pub use sl_develop::exif_read::{from_dms, plausible};
 mod tests {
     use super::*;
 
-    /// The point a GPS block in `exif_read`'s test decodes to.
-    #[test]
-    fn edinburgh_reads_as_edinburgh() {
-        let (name, _, _) = place_for(55.9533, -3.1883).unwrap();
-        assert_eq!(name, "Edinburgh, United Kingdom");
-    }
-
     #[test]
     fn a_city_centre_is_named_after_its_city() {
+        // The point a GPS block in `exif_read`'s test decodes to.
         let (name, _, _) = place_for(55.9533, -3.1883).unwrap();
         assert_eq!(name, "Edinburgh, United Kingdom");
         let (name, _, _) = place_for(-33.9249, 18.4241).unwrap();

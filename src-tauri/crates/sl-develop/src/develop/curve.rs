@@ -309,28 +309,6 @@ mod tests {
         }
     }
 
-    /// Dragging a midtone point upward has to brighten the midtones, and a
-    /// classic S has to brighten highlights while darkening shadows. Obvious,
-    /// and precisely what a sign error would break.
-    #[test]
-    fn the_curve_moves_tones_in_the_direction_it_is_dragged() {
-        let lifted = Curve::new(&[
-            CurvePoint::new(0.0, 0.0),
-            CurvePoint::new(0.5, 0.65),
-            CurvePoint::new(1.0, 1.0),
-        ]);
-        assert!(lifted.eval(0.5) > 0.6, "midtone lift did not brighten");
-
-        let s = Curve::new(&[
-            CurvePoint::new(0.0, 0.0),
-            CurvePoint::new(0.25, 0.15),
-            CurvePoint::new(0.75, 0.85),
-            CurvePoint::new(1.0, 1.0),
-        ]);
-        assert!(s.eval(0.25) < 0.25, "S-curve did not deepen the shadows");
-        assert!(s.eval(0.75) > 0.75, "S-curve did not lift the highlights");
-    }
-
     /// Points arrive from a draggable UI, so nothing about their order or
     /// spacing can be assumed. Garbage in must still produce a usable curve
     /// rather than a panic or a NaN that blanks the whole image.

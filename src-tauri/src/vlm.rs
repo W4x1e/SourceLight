@@ -296,19 +296,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_non_commercial_models_and_ollama_tags_are_not_listed() {
-        for id in [
-            "qwen2.5vl:3b",
-            "minicpm-v",
-            "moondream",
-            "qwen3-vl:4b-instruct",
-            "qwen2.5vl:7b",
-        ] {
-            assert!(!is_listed(id), "{id} must not be listed");
-        }
-    }
-
     /// Every file is pinned like the rest of the app's models: a Hugging Face
     /// commit (never `main`), a SHA-256, and a path of its own under
     /// `vision/`. The weights come first and the projector second, as

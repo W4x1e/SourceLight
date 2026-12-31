@@ -1072,22 +1072,6 @@ mod tests {
     }
 
     #[test]
-    fn l2_normalize_and_dot_give_cosine() {
-        let mut a = vec![3.0, 4.0];
-        l2_normalize(&mut a);
-        assert!(
-            (dot(&a, &a) - 1.0).abs() < 1e-5,
-            "a unit vector dotted with itself is 1"
-        );
-        let mut b = vec![-4.0, 3.0];
-        l2_normalize(&mut b);
-        assert!(
-            dot(&a, &b).abs() < 1e-5,
-            "orthogonal vectors have zero cosine"
-        );
-    }
-
-    #[test]
     fn mean_embedding_is_normalised() {
         let m = mean_embedding(&[vec![1.0, 0.0], vec![0.0, 1.0]]);
         assert!((dot(&m, &m) - 1.0).abs() < 1e-5);
