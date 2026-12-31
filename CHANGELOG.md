@@ -648,6 +648,7 @@ and refuses to draft a release without one.
 - Activity counts the library's photos as a scan adds them and as photos are deleted,
   and offers Re-tag everything whatever the grid is filtered to. One virtual copy hid
   it for good.
+- Insights opened on a Similar view counts those photos, not the whole library.
 
 ## [0.2.1] - 2026-10-02
 

@@ -322,26 +322,33 @@ pub(crate) fn get_genres() -> Vec<String> {
     GENRES.iter().map(|g| g.to_string()).collect()
 }
 
-/// A content search's results, for counts that describe what the grid shows.
+/// The photos the grid shows when the filter's facets alone don't say: `similar`,
+/// a Similar view's own, or a content search's results.
 fn searched(
     app: &AppHandle,
     state: &AppState,
     filter: &PhotoFilter,
+    similar: Option<Vec<i32>>,
 ) -> Result<Option<Vec<i32>>, String> {
+    if similar.is_some() {
+        return Ok(similar);
+    }
     semantic_query(filter)
         .map(|q| fused_search_ids(app, state, q, Some(filter)))
         .transpose()
 }
 
-/// What the photos in view say about how they were made.
+/// What the photos in view say about how they were made. `similar` is a Similar
+/// view's photos, which no filter describes.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn insights(
     app: AppHandle,
     state: State<'_, AppState>,
     filter: PhotoFilter,
+    similar: Option<Vec<i32>>,
 ) -> Result<models::Insights, String> {
-    let ranked = searched(&app, &state, &filter)?;
+    let ranked = searched(&app, &state, &filter, similar)?;
     db::insights(&state.conn()?, &filter, ranked.as_deref()).map_err(err)
 }
 
@@ -352,9 +359,10 @@ pub(crate) fn lens_keywords(
     app: AppHandle,
     state: State<'_, AppState>,
     filter: PhotoFilter,
+    similar: Option<Vec<i32>>,
     lenses: Vec<String>,
 ) -> Result<Vec<models::LensKeywords>, String> {
-    let ranked = searched(&app, &state, &filter)?;
+    let ranked = searched(&app, &state, &filter, similar)?;
     db::lens_keywords(&state.conn()?, &filter, ranked.as_deref(), &lenses).map_err(err)
 }
 

@@ -438,10 +438,13 @@ export const commands = {
 	setCollectionGroup: (id: number, smart: boolean, groupId: number | null) => typedError<null, string>(__TAURI_INVOKE("set_collection_group", { id, smart, groupId })),
 	/**  Moves photos within a collection's own order, before another or to the end. */
 	moveInCollection: (collectionId: number, photoIds: number[], before: number | null) => typedError<null, string>(__TAURI_INVOKE("move_in_collection", { collectionId, photoIds, before })),
-	/**  What the photos in view say about how they were made. */
-	insights: (filter: PhotoFilter) => typedError<Insights, string>(__TAURI_INVOKE("insights", { filter })),
+	/**
+	 *  What the photos in view say about how they were made. `similar` is a Similar
+	 *  view's photos, which no filter describes.
+	 */
+	insights: (filter: PhotoFilter, similar: number[] | null) => typedError<Insights, string>(__TAURI_INVOKE("insights", { filter, similar })),
 	/**  What each of these lenses took, among the photos in view. */
-	lensKeywords: (filter: PhotoFilter, lenses: string[]) => typedError<LensKeywords[], string>(__TAURI_INVOKE("lens_keywords", { filter, lenses })),
+	lensKeywords: (filter: PhotoFilter, similar: number[] | null, lenses: string[]) => typedError<LensKeywords[], string>(__TAURI_INVOKE("lens_keywords", { filter, similar, lenses })),
 	/**  Photos in view by month, or by day between two dates. */
 	timeline: (filter: PhotoFilter, dayFrom: string | null, dayTo: string | null) => typedError<TimelineBar[], string>(__TAURI_INVOKE("timeline", { filter, dayFrom, dayTo })),
 	/**  One photo's own title, caption and rights. */
