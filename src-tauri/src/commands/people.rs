@@ -624,6 +624,8 @@ pub(crate) fn erase_face_data(state: State<'_, AppState>) -> Result<FaceDataEras
     db::erase_face_data(&mut conn).map_err(err)?;
     let _ = std::fs::remove_dir_all(state.cache_dir.join("faces"));
     *lock_recover(&state.people_suggestions) = None;
+    // Undoing it would bring back the names just erased.
+    *lock_recover(&state.last_merge) = None;
     let (scrubbed, kept) = backup::scrub_face_data(&state.db_path).map_err(err)?;
     Ok(FaceDataErased {
         scrubbed: count(scrubbed),
