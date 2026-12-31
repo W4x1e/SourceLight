@@ -599,6 +599,8 @@ and refuses to draft a release without one.
   shows the new names and counts.
 - Erasing face data stops a face pass that is running. It waited for the pass to
   finish, which could take hours.
+- Insights opened on a content search counts the photos it found, not the whole
+  library.
 
 ## [0.2.1] - 2026-10-02
 
