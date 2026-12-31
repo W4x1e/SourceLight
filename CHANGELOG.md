@@ -649,6 +649,8 @@ and refuses to draft a release without one.
   and offers Re-tag everything whatever the grid is filtered to. One virtual copy hid
   it for good.
 - Insights opened on a Similar view counts those photos, not the whole library.
+- Allowing a phone more than two minutes after it asked says it is not paired and to
+  make a new code. It did nothing.
 
 ## [0.2.1] - 2026-10-02
 

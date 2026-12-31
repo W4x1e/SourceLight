@@ -82,8 +82,11 @@ export const commands = {
 	startPhonePairing: () => typedError<PhonePairing, string>(__TAURI_INVOKE("start_phone_pairing")),
 	/**  Retires the pairing code on screen. */
 	cancelPhonePairing: () => typedError<null, string>(__TAURI_INVOKE("cancel_phone_pairing")),
-	/**  The answer to a `phone-pair-request` event. */
-	answerPhonePairing: (phone: string, allow: boolean) => __TAURI_INVOKE<void>("answer_phone_pairing", { phone, allow }),
+	/**
+	 *  The answer to a `phone-pair-request` event. False when it came too late: the
+	 *  phone was told no, two minutes after asking.
+	 */
+	answerPhonePairing: (phone: string, allow: boolean) => __TAURI_INVOKE<boolean>("answer_phone_pairing", { phone, allow }),
 	/**  Forgets a paired phone; it is refused from its next request. */
 	removePhone: (phone: string) => typedError<PhoneLinkStatus, string>(__TAURI_INVOKE("remove_phone", { phone })),
 	/**

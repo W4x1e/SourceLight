@@ -119,11 +119,12 @@ pub(crate) async fn cancel_phone_pairing(state: State<'_, AppState>) -> Result<(
     Ok(())
 }
 
-/// The answer to a `phone-pair-request` event.
+/// The answer to a `phone-pair-request` event. False when it came too late: the
+/// phone was told no, two minutes after asking.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn answer_phone_pairing(state: State<'_, AppState>, phone: String, allow: bool) {
-    phone_link::answer_pairing(&state.phone, &phone, allow);
+pub(crate) fn answer_phone_pairing(state: State<'_, AppState>, phone: String, allow: bool) -> bool {
+    phone_link::answer_pairing(&state.phone, &phone, allow)
 }
 
 /// Forgets a paired phone; it is refused from its next request.
