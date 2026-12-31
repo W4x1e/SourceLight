@@ -615,17 +615,29 @@ export default function PeopleWorkspace() {
   // The person whose photos are showing, in place of the page of people.
   const [viewing, setViewing] = useState<{ title: string; filter: PhotoFilter } | null>(null);
 
-  // Suggestions are worked out off the main thread, so after two quick
-  // changes the older answer can arrive last; only the latest is kept.
+  // Both are worked out off the main thread, so after two quick changes the
+  // older answer can arrive last; only the latest is kept.
   const loads = useRef(0);
   const load = useCallback(async () => {
     const mine = ++loads.current;
-    setPeople(await api.listPeople().catch(() => []));
+    const found = await api.listPeople().catch(() => []);
+    if (mine === loads.current) setPeople(found);
     setStatus(await api.facesStatus().catch(() => null));
     const suggestions = await api.peopleSuggestions().catch(() => []);
     if (mine === loads.current) setSuggestions(suggestions);
   }, []);
   useEffect(() => void load(), [load]);
+  // Browse comes back as it was, with the names and people of before: one
+  // merged away was still offered in its rail, and led to nothing.
+  useEffect(
+    () => () => {
+      if (loads.current < 2) return;
+      const s = useStore.getState();
+      if (s.filter.personIds?.length) void s.reload();
+      else void s.refreshExtraFacets();
+    },
+    [],
+  );
   const backlog = peopleBacklog(status);
 
   const group = useCallback(
@@ -714,7 +726,12 @@ export default function PeopleWorkspace() {
 
   /** The yes: recognising starts, fetching the recogniser first. */
   const turnOn = async () => {
-    await api.setPeopleEnabled(true);
+    try {
+      await api.setPeopleEnabled(true);
+    } catch (e) {
+      toast(String(e), "error");
+      return;
+    }
     setPeopleOn(true);
     autoStarted.current = true;
     await run();
@@ -765,6 +782,9 @@ export default function PeopleWorkspace() {
     try {
       await api.resetFaces();
       await load();
+    } catch (e) {
+      toast(String(e), "error");
+      return;
     } finally {
       setBusy(null);
     }

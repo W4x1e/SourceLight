@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, fileUrl } from "../lib/api";
+import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
 import { useContentBox } from "../lib/useContentBox";
 import { useEscape } from "../lib/useEscape";
@@ -49,6 +50,7 @@ export default function PhotoSet({
     const mine = ++asked.current;
     const found = await api.getPhotos(viewFilter(normaliseFilter(filter)), PAGE, 0).catch((e) => {
       console.error("photo set failed to load", e);
+      if (mine === asked.current) toast(String(e), "error");
       return [];
     });
     if (mine === asked.current) setPhotos(found);
