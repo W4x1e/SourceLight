@@ -170,6 +170,10 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       danger: true,
     });
     if (!ok) return;
+    // What was selected, and the order it was shown in, for afterwards.
+    const chosen = [...get().selected];
+    const before = (get().lightboxSet ?? get().searchResults ?? get().photos).map((p) => p.id);
+    let failed = false;
     try {
       const out = await api.deletePhotos(photos.map((p) => p.id));
       const parts: string[] = [];
@@ -184,9 +188,21 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       toast(parts.join(" ") || t("store.bin.nothing"), out.rows > 0 ? "success" : "info");
     } catch (e) {
       toast(String(e), "error");
+      failed = true;
     }
     get().clearSelection();
     await get().reload();
+    // On to the photo after the ones deleted: with nothing in focus, the next
+    // arrow key started again from the top of the library. After a failure,
+    // what is still there stays selected, to try again.
+    if (get().mode === "browse" && get().selected.size === 0) {
+      const shown = new Set((get().searchResults ?? get().photos).map((p) => p.id));
+      const gone = new Set(photos.map((p) => p.id));
+      const last = before.reduce((at, id, i) => (gone.has(id) ? i : at), -1);
+      const next = [...before.slice(last + 1), ...before.slice(0, Math.max(0, last)).reverse()].find((id) => shown.has(id));
+      if (failed) get().selectPhotos(chosen.filter((id) => shown.has(id)));
+      else if (next !== undefined) get().select(next, "single");
+    }
     // The Lightbox stays open, on the photo after. A set of its own (a person,
     // a place) isn't touched by a reload, so it is re-read.
     const frames = get().lightboxSet;

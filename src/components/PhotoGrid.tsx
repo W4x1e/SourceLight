@@ -383,7 +383,13 @@ export default function PhotoGrid() {
     const row = rowOfCell.get(focusIndex);
     if (row === undefined) return;
     rowVirtualizer.scrollToIndex(row, { align: "auto" });
-    if (!root.contains(document.activeElement)) return;
+    // On nothing at all, when the photo that had it was deleted: the arrow
+    // keys then went nowhere.
+    const st = useStore.getState();
+    const adrift =
+      document.activeElement === document.body &&
+      st.lightboxIndex === null && !st.compare && !developShown(st) && !overlayOpen();
+    if (!adrift && !root.contains(document.activeElement)) return;
     const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(raf);
   }, [focusIndex, rowOfCell, rowVirtualizer]);
