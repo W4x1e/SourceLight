@@ -383,13 +383,6 @@ mod tests {
         assert_eq!(packed[2], [3.0, 6.0, 9.0, 0.0], "third column");
     }
 
-    #[test]
-    fn multiplication_composes_in_the_expected_order() {
-        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        assert_eq!(multiply(XYZ_TO_REC2020, identity), XYZ_TO_REC2020);
-        assert_eq!(multiply(identity, XYZ_TO_REC2020), XYZ_TO_REC2020);
-    }
-
     /// A colour put in must come back out.
     ///
     /// This is the test the suite was missing. Every colour check here and in

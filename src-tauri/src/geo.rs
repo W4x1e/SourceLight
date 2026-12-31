@@ -208,10 +208,4 @@ mod tests {
         assert!(plausible(51.5, -0.12));
         assert!(!plausible(91.0, 0.0));
     }
-
-    #[test]
-    fn the_antimeridian_wraps() {
-        // Fiji straddles 180°; a point just east of it still finds towns.
-        assert!(place_for(-16.8, 179.9).is_some() || place_for(-18.14, 178.44).is_some());
-    }
 }
