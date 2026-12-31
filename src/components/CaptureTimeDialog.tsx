@@ -9,6 +9,7 @@ import {
   earliest,
   formatCapture,
   parseCapture,
+  shifted,
   shiftSeconds,
   toInputValue,
   type Shift,
@@ -70,7 +71,7 @@ export default function CaptureTimeDialog() {
   // What the earliest photo becomes: the one line that says whether this is right.
   const firstAfter =
     mode === "shift"
-      ? first && new Date(first.getTime() + seconds * 1000)
+      ? first && shifted(first, seconds)
       : mode === "firstTo"
         ? target
         : target;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../i18n";
-import { describeCapture, describeISODay, describeMoment, describePhotoTime, earliest, formatCapture, parseCapture, shiftSeconds, toInputValue } from "./captureTime";
+import { describeCapture, describeISODay, describeMoment, describePhotoTime, earliest, formatCapture, parseCapture, shifted, shiftSeconds, toInputValue } from "./captureTime";
 
 describe("capture times", () => {
   it("reads and writes the catalogue's form without moving the clock", () => {
@@ -17,6 +17,21 @@ describe("capture times", () => {
     expect(shiftSeconds({ later: true, days: 1, hours: 2, minutes: 3, seconds: 4 })).toBe(93784);
     expect(shiftSeconds({ later: false, days: 0, hours: 1, minutes: 0, seconds: 0 })).toBe(-3600);
     expect(shiftSeconds({ later: true, days: NaN, hours: 1.9, minutes: 0, seconds: 0 })).toBe(3600);
+  });
+
+  /** The preview that says whether a shift is right: the catalogue moves the
+   *  camera's clock, which knows nothing of summer time here. */
+  it("shifts past a change of summer time without gaining or losing an hour", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "Europe/London";
+    try {
+      const winter = parseCapture("2026-01-10 14:00:00")!;
+      expect(formatCapture(shifted(winter, 150 * 86400))).toBe("2026-06-09 14:00:00");
+      expect(formatCapture(shifted(parseCapture("2026-06-09 14:00:00")!, -150 * 86400))).toBe("2026-01-10 14:00:00");
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 
   it("finds the earliest of a selection, skipping photos with no time", () => {

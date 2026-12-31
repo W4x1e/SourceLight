@@ -47,6 +47,13 @@ export function shiftSeconds(s: Shift): number {
   return s.later ? total : -total;
 }
 
+/** `d` moved by `seconds` on the camera's clock, as the catalogue moves it.
+ *  Added to the moment instead, a shift past a change to or from summer time
+ *  here came out an hour off. */
+export function shifted(d: Date, seconds: number): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds() + seconds);
+}
+
 /** The earliest capture time among `photos`, or null when none has one. */
 export function earliest(photos: { captureDate: string | null }[]): Date | null {
   let first: Date | null = null;
