@@ -281,11 +281,32 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
         |r| r.get(0),
     )?;
     if let Some(old) = before {
+        copies_follow_file(conn, id)?;
         if old.hash.as_deref() != Some(p.file_hash.as_str()) {
             forget_old_content(conn, id, &old)?;
         }
     }
     Ok(id)
+}
+
+/// Gives a photo's virtual copies what its file says now, as
+/// [`create_variant`] gave them what it said then. A file saved over changed
+/// only the original: its copies kept the old thumbnail, preview and size, so
+/// the grid showed a picture that Develop then opened as another.
+fn copies_follow_file(conn: &Connection, id: i32) -> Result<()> {
+    conn.execute(
+        "UPDATE photos SET
+            (file_hash, capture_date, capture_edited, original_capture_date, camera, lens, iso,
+             aperture, shutter, focal_length, width, height, orientation, thumb_path,
+             preview_path)
+          = (SELECT m.file_hash, m.capture_date, m.capture_edited, m.original_capture_date,
+                    m.camera, m.lens, m.iso, m.aperture, m.shutter, m.focal_length, m.width,
+                    m.height, m.orientation, m.thumb_path, m.preview_path
+               FROM photos m WHERE m.id = ?1)
+          WHERE variant_of = ?1",
+        params![id],
+    )?;
+    Ok(())
 }
 
 /// A photo's file hash, `None` if there is no such photo: what the
@@ -949,28 +970,47 @@ mod tests {
         assert_eq!(count("SELECT place_auto FROM photos"), 0);
     }
 
-    /// A copy's render as edited is of the old content too.
+    /// A copy is of the same file, so it shows the new content too, and its
+    /// render as edited, of the old one, goes. What the user gave it stays.
     #[test]
-    fn a_file_saved_over_forgets_its_copies_edited_renders() {
+    fn a_file_saved_over_reaches_its_copies() {
         let mut conn = open_memory().unwrap();
         photo_at(&conn, 1, "a.jpg");
         let copy = create_variant(&mut conn, 1, None).unwrap();
-        conn.execute("UPDATE photos SET edited_path = 'old.jpg'", [])
-            .unwrap();
-        let old = OldContent {
-            hash: Some("h1".into()),
+        conn.execute(
+            "UPDATE photos SET edited_path = 'old.jpg', thumb_path = 'old-t.jpg',
+                               width = 6000, height = 4000, rating = 4",
+            [],
+        )
+        .unwrap();
+        let saved_over = crate::scan::IngestedPhoto {
+            path: "a.jpg".into(),
+            filename: "a.jpg".into(),
+            file_hash: "cropped".into(),
+            capture_date: None,
+            camera: None,
+            lens: None,
+            iso: None,
+            aperture: None,
+            shutter: None,
+            focal_length: None,
+            width: 800,
+            height: 1000,
+            orientation: 1,
+            thumb_path: Some("new-t.jpg".into()),
+            preview_path: None,
+            sharpness: None,
+            brightness: None,
             gps: None,
-            derivatives: [None, None],
+            stamp: None,
         };
-        forget_old_content(&conn, 1, &old).unwrap();
-        let kept: Option<String> = conn
-            .query_row(
-                "SELECT edited_path FROM photos WHERE id = ?1",
-                params![copy],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(kept, None);
+        upsert_photo(&conn, &saved_over).unwrap();
+        let photo = get_photo(&conn, copy).unwrap().unwrap();
+        assert_eq!(photo.edited_path, None);
+        assert_eq!(photo.thumb_path.as_deref(), Some("new-t.jpg"));
+        assert_eq!((photo.width, photo.height), (800, 1000));
+        assert_eq!((photo.variant, photo.rating), (1, 4));
+        assert_eq!(photo_hash(&conn, copy).unwrap().unwrap(), "cropped");
     }
 
     /// A row for the same file under another path is found by the file's
