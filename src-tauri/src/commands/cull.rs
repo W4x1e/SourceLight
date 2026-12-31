@@ -216,13 +216,18 @@ async fn bin(
 ) -> Result<BinOutcome, String> {
     let mut conn = state.conn()?;
     let mut paths: Vec<String> = Vec::new();
+    let mut listed = std::collections::HashSet::new();
     for id in &photo_ids {
         if let Some(p) = db::get_photo(&conn, *id).map_err(err)? {
-            if !paths.contains(&p.path) {
+            if listed.insert(p.path.clone()) {
                 paths.push(p.path);
             }
         }
     }
+    // Every row for each file: at its path, and at any other path that is
+    // the same file — a NAS added as a share and a mapped drive, a
+    // drive root caught under two spellings. Binning one binned them all.
+    let same_files = db::same_file_rows_of(&conn, &paths).map_err(err)?;
 
     let mut outcome = BinOutcome {
         files: 0,
@@ -234,12 +239,8 @@ async fn bin(
     let mut going: Vec<String> = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
     let mut stems = shell::StemIndex::default();
-    for path in paths {
-        // Every row for this file: at this path, and at any other path that is
-        // the same file — a NAS added as a share and a mapped drive, a
-        // drive root caught under two spellings. Binning one binned them all.
+    for (path, aliases) in paths.into_iter().zip(same_files) {
         let raw = PathBuf::from(&path);
-        let aliases = db::same_file_rows(&conn, &raw).map_err(err)?;
         let rows = db::rows_for_path(&conn, &path).map_err(err)?;
         if rejects_only
             && rows

@@ -187,6 +187,21 @@ pub fn restamp_files(conn: &mut Connection, files: &[(String, String, FileStamp)
 }
 
 pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result<i32> {
+    let mut stale = Vec::new();
+    let id = upsert_photo_keeping(conn, p, &mut stale)?;
+    drop_unused_derivatives(conn, &stale)?;
+    Ok(id)
+}
+
+/// [`upsert_photo`], leaving a changed file's old thumbnail and preview in
+/// `stale` for the caller to drop with others'
+/// ([`drop_unused_derivatives`]): a scan of files saved over by the thousand
+/// drops them a batch at a time.
+pub fn upsert_photo_keeping(
+    conn: &Connection,
+    p: &crate::scan::IngestedPhoto,
+    stale: &mut Vec<String>,
+) -> Result<i32> {
     // What the row held before, to tell a file edited in place.
     let before: Option<OldContent> = conn
         .query_row(
@@ -287,6 +302,7 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
         copies_follow_file(conn, id)?;
         if old.hash.as_deref() != Some(p.file_hash.as_str()) {
             forget_old_content(conn, id, &old)?;
+            stale.extend(old.derivatives.into_iter().flatten());
         }
     }
     Ok(id)
@@ -346,8 +362,7 @@ struct OldContent {
 /// old GPS put it in. The analysis passes pick up what is cleared and work it
 /// out again from the new content. Faces added by hand stay — the user's
 /// say-so, not the detector's — and so do keywords, ratings and edits. The
-/// old thumbnail, preview and face portraits are deleted if no other photo
-/// shares them.
+/// old thumbnail, preview and face portraits are the caller's to drop.
 fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()> {
     // A virtual copy is the same file, so its own analysis goes too.
     conn.execute(
@@ -388,33 +403,53 @@ fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()
         "UPDATE photos SET place_auto = 0 WHERE id = ?1",
         params![id],
     )?;
-    for path in old.derivatives.iter().flatten() {
-        drop_unused_derivative(conn, path)?;
-    }
     Ok(())
 }
 
-/// Deletes a thumbnail or preview no photo refers to any more, and the face
-/// portraits cut from it (`<cache>/faces/<stem>_*.jpg`). By path, never by
-/// hash: duplicates at two paths, and virtual copies, share one file.
-pub fn drop_unused_derivative(conn: &Connection, path: &str) -> Result<()> {
-    let used: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM photos WHERE thumb_path = ?1 OR preview_path = ?1)",
-        params![path],
-        |r| r.get(0),
-    )?;
-    if used {
+/// Deletes the thumbnails and previews among `paths` that no photo refers to
+/// any more, and the face portraits cut from them
+/// (`<cache>/faces/<stem>_*.jpg`). By path, never by hash: duplicates at two
+/// paths, and virtual copies, share one file.
+///
+/// All at once: the catalogue and each portrait folder are read through once
+/// for the lot. Neither can be looked up by path, and doing it file by file
+/// made binning a few hundred rejects, or forgetting a folder, take minutes.
+pub fn drop_unused_derivatives(conn: &Connection, paths: &[String]) -> Result<()> {
+    use std::collections::{HashMap, HashSet};
+    let mut unused: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    if unused.is_empty() {
         return Ok(());
     }
-    let file = Path::new(path);
-    let _ = std::fs::remove_file(file);
-    if let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) {
-        let prefix = format!("{}_", stem.to_string_lossy());
-        if let Ok(entries) = std::fs::read_dir(dir.join("faces")) {
-            for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().starts_with(&prefix) {
-                    let _ = std::fs::remove_file(entry.path());
-                }
+    let mut stmt = conn.prepare("SELECT thumb_path, preview_path FROM photos")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        for col in 0..2 {
+            if let Some(path) = r.get_ref(col)?.as_str_or_null()? {
+                unused.remove(path);
+            }
+        }
+    }
+    let mut stems: HashMap<std::path::PathBuf, HashSet<String>> = HashMap::new();
+    for path in unused {
+        let file = Path::new(path);
+        let _ = std::fs::remove_file(file);
+        if let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) {
+            stems
+                .entry(dir.join("faces"))
+                .or_default()
+                .insert(stem.to_string_lossy().into_owned());
+        }
+    }
+    for (dir, stems) in stems {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            // A stem can hold a `_` of its own, so each is where it may end.
+            if name
+                .match_indices('_')
+                .any(|(at, _)| stems.contains(&name[..at]))
+            {
+                let _ = std::fs::remove_file(entry.path());
             }
         }
     }
@@ -535,22 +570,42 @@ pub fn rows_for_path(conn: &Connection, path: &str) -> Result<Vec<(i32, i32)>> {
 /// and its mapped drive, or two spellings of a drive root, always do.
 /// `(path, (id, flag))`.
 pub fn same_file_rows(conn: &Connection, file: &Path) -> Result<Vec<(String, (i32, i32))>> {
-    let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-        return Ok(Vec::new());
-    };
-    let own = file.to_string_lossy().to_string();
-    let mut stmt = conn.prepare(
-        "SELECT path, id, flag FROM photos WHERE filename = ?1 COLLATE NOCASE AND path != ?2",
-    )?;
-    let rows = stmt
-        .query_map(params![name, own], |r| {
-            Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?)))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows
-        .into_iter()
-        .filter(|(path, _)| same_file::is_same_file(file, path).unwrap_or(false))
-        .collect())
+    let mut all = same_file_rows_of(conn, &[file.to_string_lossy().to_string()])?;
+    Ok(all.pop().unwrap_or_default())
+}
+
+/// [`same_file_rows`] for each of `files`, in one pass over the catalogue: a
+/// file name can't be looked up whatever its case, so asking file by file read
+/// every photo each time.
+pub fn same_file_rows_of(
+    conn: &Connection,
+    files: &[String],
+) -> Result<Vec<Vec<(String, (i32, i32))>>> {
+    let mut by_name: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (i, file) in files.iter().enumerate() {
+        if let Some(name) = Path::new(file).file_name() {
+            by_name
+                .entry(name.to_string_lossy().to_ascii_lowercase())
+                .or_default()
+                .push(i);
+        }
+    }
+    let mut out = vec![Vec::new(); files.len()];
+    let mut stmt = conn.prepare("SELECT filename, path, id, flag FROM photos")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let name: String = r.get(0)?;
+        let Some(named) = by_name.get(&name.to_ascii_lowercase()) else {
+            continue;
+        };
+        let path: String = r.get(1)?;
+        for &i in named {
+            if path != files[i] && same_file::is_same_file(&files[i], &path).unwrap_or(false) {
+                out[i].push((path.clone(), (r.get(2)?, r.get(3)?)));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Forgets the photos at `paths` — every row, copies included — once their
@@ -585,9 +640,7 @@ pub fn remove_photos_at(conn: &mut Connection, paths: &[String]) -> Result<usize
     tx.commit()?;
     derived.sort();
     derived.dedup();
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(removed)
 }
 
@@ -614,9 +667,7 @@ pub fn remove_copies(conn: &mut Connection, ids: &[i32]) -> Result<usize> {
     tx.commit()?;
     derived.sort();
     derived.dedup();
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(removed)
 }
 
