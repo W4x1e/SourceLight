@@ -20,7 +20,7 @@ import PhotoMeta from "./PhotoMeta";
 function Mixed() {
   return (
     <span
-      className="rounded-sm bg-raised px-1 py-px text-label font-medium text-faint"
+      className="whitespace-nowrap rounded-sm bg-raised px-1 py-px text-label font-medium text-faint"
       title={t("library.selection.mixedTooltip")}
     >
       {t("library.selection.mixed")}
@@ -220,10 +220,11 @@ export default function SelectionPanel() {
         </div>
       )}
 
-      {/* Rate & flag */}
+      {/* Rate & flag. The flags drop to a row of their own when both are mixed:
+          side by side, the two notes pushed Reject out of the panel. */}
       <div className="border-b border-line/60 px-4 py-3.5">
         <div className="section-label px-0 pb-2">{t("library.selection.rateAndFlag")}</div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 text-lg">
             {[1, 2, 3, 4, 5].map((n) => (
               <button
@@ -243,24 +244,25 @@ export default function SelectionPanel() {
             ))}
           </div>
           {rating.kind === "mixed" && <Mixed />}
-          <div className="flex-1" />
-          {flag.kind === "mixed" && <Mixed />}
-          <button
-            onClick={() => void flagSelection(toggleTarget(flag, 1))}
-            aria-pressed={flag.kind === "uniform" && flag.value === 1}
-            className={`icon-chip ${flag.kind === "uniform" && flag.value === 1 ? "seg-on text-positive" : ""}`}
-            title={count === 1 ? t("library.photoMenu.pick") : t("library.selection.pickAll", { count })}
-          >
-            <Icon name="flag" size={17} />
-          </button>
-          <button
-            onClick={() => void flagSelection(toggleTarget(flag, -1))}
-            aria-pressed={flag.kind === "uniform" && flag.value === -1}
-            className={`icon-chip ${flag.kind === "uniform" && flag.value === -1 ? "seg-on text-danger" : ""}`}
-            title={count === 1 ? t("library.photoMenu.reject") : t("library.selection.rejectAll", { count })}
-          >
-            <Icon name="flag-off" size={17} />
-          </button>
+          <div className="ml-auto flex items-center gap-2">
+            {flag.kind === "mixed" && <Mixed />}
+            <button
+              onClick={() => void flagSelection(toggleTarget(flag, 1))}
+              aria-pressed={flag.kind === "uniform" && flag.value === 1}
+              className={`icon-chip ${flag.kind === "uniform" && flag.value === 1 ? "seg-on text-positive" : ""}`}
+              title={count === 1 ? t("library.photoMenu.pick") : t("library.selection.pickAll", { count })}
+            >
+              <Icon name="flag" size={17} />
+            </button>
+            <button
+              onClick={() => void flagSelection(toggleTarget(flag, -1))}
+              aria-pressed={flag.kind === "uniform" && flag.value === -1}
+              className={`icon-chip ${flag.kind === "uniform" && flag.value === -1 ? "seg-on text-danger" : ""}`}
+              title={count === 1 ? t("library.photoMenu.reject") : t("library.selection.rejectAll", { count })}
+            >
+              <Icon name="flag-off" size={17} />
+            </button>
+          </div>
         </div>
       </div>
 
