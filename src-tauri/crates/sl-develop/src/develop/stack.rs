@@ -31,19 +31,36 @@ use crate::develop::{
 /// - **4**: the colour mixer and colour-range masks read hue, chroma and
 ///   lightness in OkLCh (`develop::oklab`) rather than HSV on the working
 ///   space. An earlier stack's mixer and ranges render as they always did.
-pub const CURRENT_VERSION: u32 = 4;
+/// - **5**: correcting distortion scales the picture to fill the frame with
+///   the photo's own pixels (`lens::fill_scale`), and everything that looks
+///   around a pixel — sharpening, clarity, dehaze — looks where the corrected
+///   picture was read. An earlier stack's correction renders as it always did,
+///   stretching the edge pixels over what it reads past the photo.
+///
+///   With distortion at 0 the two are one picture, so a version-4 stack is
+///   version 5 from there (`EditStack::sanitised`, and `lensPatch` in
+///   `types.ts` for the page's own copy): correcting a photo edited before
+///   fills the frame, and one already corrected does not move under its
+///   slider until that is back at 0. A version-1 to 3 stack stays what it is.
+pub const CURRENT_VERSION: u32 = 5;
 
 /// The version whose meanings are these: whether exposure is measured from
 /// the camera's brightness, whether the balance is by temperature, and
-/// whether hue is read in OkLCh. Each meaning came with a version and
-/// needs the ones before it; a mix no version has keeps the earlier
-/// meanings exact and loses the later ones.
-fn version_for(camera_matched: bool, by_temperature: bool, perceptual_hue: bool) -> u32 {
-    match (camera_matched, by_temperature, perceptual_hue) {
-        (true, true, true) => 4,
-        (true, true, false) => 3,
-        (true, false, _) => 2,
-        (false, _, _) => 1,
+/// whether hue is read in OkLCh, and whether a distortion correction fills the
+/// frame. Each meaning came with a version and needs the ones before it; a mix
+/// no version has keeps the earlier meanings exact and loses the later ones.
+fn version_for(
+    camera_matched: bool,
+    by_temperature: bool,
+    perceptual_hue: bool,
+    fills_frame: bool,
+) -> u32 {
+    match (camera_matched, by_temperature, perceptual_hue, fills_frame) {
+        (true, true, true, true) => 5,
+        (true, true, true, false) => 4,
+        (true, true, false, _) => 3,
+        (true, false, _, _) => 2,
+        (false, _, _, _) => 1,
     }
 }
 
@@ -307,6 +324,13 @@ impl EditStack {
         self.version >= 4
     }
 
+    /// Whether correcting distortion scales the picture to fill the frame
+    /// (version 5 on), rather than stretching the photo's edge pixels over
+    /// what the correction reads past it.
+    pub fn fills_frame(&self) -> bool {
+        self.version >= 5
+    }
+
     pub fn to_json(&self) -> Result<String> {
         serde_json::to_string(self).context("serialising edit stack")
     }
@@ -318,12 +342,23 @@ impl EditStack {
         Ok(stack.sanitised())
     }
 
-    /// The stack with its masks put within what can be rendered; see
-    /// `mask::sanitise`. Applied where a stack comes in: the catalogue, and
+    /// The stack with its masks put within what can be rendered (see
+    /// `mask::sanitise`), and one of version 4 with no distortion corrected as
+    /// the version 5 it looks the same as, so that correcting it now fills the
+    /// frame. Applied where a stack comes in: the catalogue, and
     /// each command that takes one from the page.
     pub fn sanitised(mut self) -> Self {
         mask::sanitise(&mut self.masks);
+        self.fill_from_zero();
         self
+    }
+
+    /// Makes a version-4 stack with no distortion corrected version 5: the
+    /// picture is the same, and correcting it from here fills the frame.
+    fn fill_from_zero(&mut self) {
+        if self.version == 4 && self.lens.distortion == 0.0 {
+            self.version = 5;
+        }
     }
 }
 
@@ -372,14 +407,23 @@ impl Group {
 impl EditStack {
     /// `onto`, with the chosen groups taken from `self` and the rest kept.
     ///
-    /// What exposure, the balance and hue mean depends on the version
-    /// (`camera_matched`, `by_temperature`, `perceptual_hue`), so a group that
+    /// What exposure, the balance, hue and distortion mean depends on the
+    /// version (`camera_matched`, `by_temperature`, `perceptual_hue`,
+    /// `fills_frame`), so a group that
     /// moves one of them brings that meaning with it, and the pasted values
     /// look as they did.
     pub fn take_groups(&self, onto: &EditStack, groups: &[Group]) -> EditStack {
         let mut out = onto.clone();
-        let meanings = |s: &EditStack| (s.camera_matched(), s.by_temperature(), s.perceptual_hue());
-        let (mut camera_matched, mut by_temperature, mut perceptual_hue) = meanings(onto);
+        let meanings = |s: &EditStack| {
+            (
+                s.camera_matched(),
+                s.by_temperature(),
+                s.perceptual_hue(),
+                s.fills_frame(),
+            )
+        };
+        let (mut camera_matched, mut by_temperature, mut perceptual_hue, mut fills_frame) =
+            meanings(onto);
         for g in groups {
             match g {
                 Group::WhiteBalance => {
@@ -414,7 +458,10 @@ impl EditStack {
                     out.curve_blue = self.curve_blue.clone();
                 }
                 Group::Detail => out.detail = self.detail,
-                Group::Lens => out.lens = self.lens,
+                Group::Lens => {
+                    fills_frame = self.fills_frame();
+                    out.lens = self.lens;
+                }
                 Group::Effects => out.effects = self.effects,
                 Group::Lut => out.lut = self.lut.clone(),
                 Group::Crop => out.geometry = self.geometry,
@@ -426,8 +473,9 @@ impl EditStack {
                 Group::Spots => out.spots = self.spots.clone(),
             }
         }
-        if (camera_matched, by_temperature, perceptual_hue) != meanings(onto) {
-            out.version = version_for(camera_matched, by_temperature, perceptual_hue);
+        if (camera_matched, by_temperature, perceptual_hue, fills_frame) != meanings(onto) {
+            out.version = version_for(camera_matched, by_temperature, perceptual_hue, fills_frame);
+            out.fill_from_zero();
         }
         out
     }
@@ -950,6 +998,30 @@ mod tests {
                 .version,
             2
         );
+    }
+
+    /// A photo already corrected for distortion keeps its picture when it is
+    /// loaded, pasted onto or pasted from; one of version 4 that is not fills
+    /// the frame from now on, and an older one is left as it is.
+    #[test]
+    fn only_new_corrections_fill_the_frame() {
+        let load = |version: u32, distortion: f32| {
+            let json = format!(r#"{{"version":{version},"lens":{{"distortion":{distortion}}}}}"#);
+            EditStack::from_json(&json).unwrap()
+        };
+        let corrected = load(4, 0.3);
+        assert_eq!(corrected.version, 4);
+        assert_eq!(load(4, 0.0).version, 5);
+        assert_eq!(load(3, 0.0).version, 3);
+
+        let new = load(5, -0.2);
+        assert_eq!(corrected.take_groups(&new, &[Group::Lens]), corrected);
+        assert_eq!(new.take_groups(&corrected, &[Group::Lens]), new);
+        // Other settings leave each photo's own correction as it was.
+        for (from, onto) in [(&corrected, &new), (&new, &corrected)] {
+            let got = from.take_groups(onto, &[Group::Light, Group::Color]);
+            assert_eq!(got.fills_frame(), onto.fills_frame());
+        }
     }
 
     #[test]
