@@ -9,7 +9,7 @@ use super::ai::{ai_config, warm_engine, UnloadWhenDone};
 use super::common::{count, err};
 use crate::models::{ScanProgress, TagResult};
 use crate::sync::lock_recover;
-use crate::{backup, db, search, tagger, AppState};
+use crate::{backup, db, errors, search, tagger, AppState};
 
 /// Re-queues every photo for tagging — needed after the prompt or model changes,
 /// since otherwise improvements only ever reach newly imported photos.
@@ -148,6 +148,42 @@ where
         }
         eprintln!("batch: the model works, so the photos are at fault; carrying on");
     }
+}
+
+/// Whether what a batch makes is reaching the catalogue. With the drive full,
+/// say, the model answers and nothing is kept: a night's describing ended
+/// saying it had finished, and automatic analysis asked for the same photos
+/// again for as long as the app was open.
+#[derive(Default)]
+struct Kept(std::sync::Mutex<(usize, Option<String>)>);
+
+impl Kept {
+    /// How storing one photo's answer went. A photo deleted since it was
+    /// asked about has nothing to store it on, which says nothing of the rest.
+    fn note(&self, stored: &anyhow::Result<()>) {
+        let (in_a_row, why) = &mut *lock_recover(&self.0);
+        match stored {
+            Ok(()) => *in_a_row = 0,
+            Err(e) if is_constraint(e) => {}
+            Err(e) => {
+                *in_a_row += 1;
+                if *in_a_row >= MAX_CONSECUTIVE_FAILURES {
+                    why.get_or_insert_with(|| errors::describe(e));
+                }
+            }
+        }
+    }
+
+    /// Why nothing is being kept, once that is so: the batch stops.
+    fn failure(&self) -> Option<String> {
+        lock_recover(&self.0).1.clone()
+    }
+}
+
+fn is_constraint(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code)
+        == Some(rusqlite::ErrorCode::ConstraintViolation)
 }
 
 /// A plain picture any working model can answer for, at the size photos are
@@ -337,11 +373,12 @@ pub(crate) async fn start_tagging(
     let use_stored = cfg.provider == tagger::Provider::Builtin;
     let mut done = 0usize;
     let mut indexed_any = false;
+    let kept = Kept::default();
 
     let aborted = run_batch(
         queue,
         engine.max_concurrency(),
-        || state.cancel_tagging.load(Ordering::Relaxed),
+        || state.cancel_tagging.load(Ordering::Relaxed) || kept.failure().is_some(),
         |(photo_id, image_path)| {
             let engine = engine.clone();
             let db_path = db_path.clone();
@@ -360,7 +397,9 @@ pub(crate) async fn start_tagging(
                 TagOutcome::Tagged(result, embedding) => {
                     match db::connect(&db_path) {
                         Ok(mut conn) => {
-                            if let Err(e) = db::apply_ai_tags(&mut conn, photo_id, &result) {
+                            let stored = db::apply_ai_tags(&mut conn, photo_id, &result);
+                            kept.note(&stored);
+                            if let Err(e) = stored {
                                 eprintln!("tag: cannot store tags for {photo_id}: {e}");
                             }
                             // Tagging computed the search embedding anyway, so
@@ -402,7 +441,8 @@ pub(crate) async fn start_tagging(
             async move { engine.tag(&known_good_image()).await.is_ok() }
         },
     )
-    .await;
+    .await
+    .or_else(|| kept.failure());
     eprintln!("tagging: ended after {done} of {total}");
 
     // Embeddings change what a search resolves to.
@@ -513,6 +553,7 @@ pub(crate) async fn start_captioning(
     let mut failed: Vec<i32> = Vec::new();
     // Whether the last photo that failed was asked for tags as well.
     let failed_tagging = AtomicBool::new(false);
+    let kept = Kept::default();
 
     let aborted = run_batch(
         queue,
@@ -520,6 +561,7 @@ pub(crate) async fn start_captioning(
         || {
             state.cancel_captioning.load(Ordering::Relaxed)
                 || described.load(Ordering::Relaxed) >= limit
+                || kept.failure().is_some()
         },
         |(photo_id, image_path)| {
             let engine = engine.clone();
@@ -554,7 +596,9 @@ pub(crate) async fn start_captioning(
                     described.fetch_add(1, Ordering::Relaxed);
                     match db::connect(&db_path) {
                         Ok(mut conn) => {
-                            if let Err(e) = db::set_caption(&conn, photo_id, Some(&caption)) {
+                            let stored = db::set_caption(&conn, photo_id, Some(&caption));
+                            kept.note(&stored);
+                            if let Err(e) = stored {
                                 eprintln!("caption: cannot store caption for {photo_id}: {e}");
                             }
                             if let Some(tags) = tags {
@@ -604,7 +648,8 @@ pub(crate) async fn start_captioning(
             }
         },
     )
-    .await;
+    .await
+    .or_else(|| kept.failure());
     // Only of a model known to work: one that is broken says nothing about them.
     if aborted.is_none()
         && (described.load(Ordering::Relaxed) > 0 || failed.len() >= MAX_CONSECUTIVE_FAILURES)
