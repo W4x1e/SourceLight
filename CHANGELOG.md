@@ -640,6 +640,8 @@ and refuses to draft a release without one.
 - A photo over 256 MB sent to or added from a phone no longer stops everything after it
   from syncing. Send to phone says which can't go, and the phone marks the photo
   as not added.
+- Photos given another photo's settings with Copy to selected show their new look in the
+  grid. They kept the old one until the library was reloaded.
 
 ## [0.2.1] - 2026-10-02
 

@@ -495,6 +495,9 @@ export default function Develop() {
     const n = await attempt(() => api.copySettingsTo(photoId, ids, answer.groups));
     if (n === undefined) return;
     toast(t("develop.copy.toSelectedDone", { count: n }), "success");
+    // Leaving Develop reloads only the photos it opened: these went on
+    // showing their old look in the grid, with nothing marking them edited.
+    void useStore.getState().refreshPhotos(ids);
   };
 
   const copySettings = async () => {
