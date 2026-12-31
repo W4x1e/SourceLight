@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { IS_MAC } from "../lib/platform";
-import { ensureAi } from "../lib/aiReady";
+import { ensureAi, errorText } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
 import { describePeopleRun, findPeople, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
-import { scrimOpen, useEscape, useModal } from "../lib/useEscape";
+import { scrimOpen, useEscape, useFocusReturn, useModal } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { Icon } from "../lib/icons";
 import { confirm, toast } from "../lib/dialogs";
@@ -76,10 +76,12 @@ function stageLabel(stage: PeopleStage, progress: { current: number; total: numb
 
 /** A run that found faces and could not recognise them: said on the page, with a way to try again. */
 function FailureCard({
+  title = t("people.failure.title"),
   message,
   onRetry,
   disabled,
 }: {
+  title?: string;
   message: string;
   onRetry: () => void;
   disabled: boolean;
@@ -91,7 +93,7 @@ function FailureCard({
     >
       <Icon name="warn" size={16} className="mt-0.5 shrink-0 text-danger" />
       <div className="min-w-0 flex-1">
-        <div className="text-body font-medium text-ink">{t("people.failure.title")}</div>
+        <div className="text-body font-medium text-ink">{title}</div>
         <div className="mt-0.5 break-words text-caption leading-relaxed text-faint">{message}</div>
       </div>
       <button onClick={onRetry} disabled={disabled} className="btn-solid shrink-0">
@@ -118,6 +120,7 @@ function MoreMenu({
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useEscape(open, close);
+  useFocusReturn(open, ref);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -586,7 +589,6 @@ export default function PeopleWorkspace() {
   }, []);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [busy, setBusy] = useState<BusyKey | null>(null);
-  const [names, setNames] = useState<Record<number, string>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<{ person: Person; faces: PersonFace[] } | null>(null);
   const openRef = useRef(open);
@@ -618,10 +620,21 @@ export default function PeopleWorkspace() {
   // Both are worked out off the main thread, so after two quick changes the
   // older answer can arrive last; only the latest is kept.
   const loads = useRef(0);
+  // Why the people couldn't be read: "no face was clear enough" stood in for
+  // it, over a library full of named people.
+  const [unread, setUnread] = useState<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++loads.current;
-    const found = await api.listPeople().catch(() => []);
-    if (mine === loads.current) setPeople(found);
+    try {
+      const found = await api.listPeople();
+      if (mine === loads.current) {
+        setPeople(found);
+        setUnread(null);
+      }
+    } catch (e) {
+      // Anyone already on the page stays there.
+      if (mine === loads.current) setUnread(errorText(e));
+    }
     setStatus(await api.facesStatus().catch(() => null));
     const suggestions = await api.peopleSuggestions().catch(() => []);
     if (mine === loads.current) setSuggestions(suggestions);
@@ -792,8 +805,8 @@ export default function PeopleWorkspace() {
     await run();
   };
 
-  const rename = async (p: Person) => {
-    const name = (names[p.id] ?? p.name ?? "").trim();
+  const rename = async (p: Person, typed: string) => {
+    const name = typed.trim();
     if (name === (p.name ?? "")) return;
     try {
       await api.setPersonName(p.id, name);
@@ -950,7 +963,11 @@ export default function PeopleWorkspace() {
   };
 
   const openPerson = async (person: Person) => {
-    setOpen({ person, faces: await api.personFaces(person.id).catch(() => []) });
+    try {
+      setOpen({ person, faces: await api.personFaces(person.id) });
+    } catch (e) {
+      toast(t("people.unplaced.couldNotList", { error: errorText(e) }), "error");
+    }
   };
 
   const detach = async (faceId: number) => {
@@ -1132,6 +1149,8 @@ export default function PeopleWorkspace() {
               {t("people.optIn.turnOn")}
             </button>
           </div>
+        ) : people === null && unread ? (
+          <FailureCard title={t("people.unread.title")} message={unread} onRetry={() => void load()} disabled={working} />
         ) : people === null ? (
           <div className="p-8 text-center text-caption text-faint">{t("common.loading")}</div>
         ) : people.length === 0 ? (
@@ -1165,6 +1184,9 @@ export default function PeopleWorkspace() {
           )
         ) : (
           <>
+            {unread && (
+              <FailureCard title={t("people.unread.title")} message={unread} onRetry={() => void load()} disabled={working} />
+            )}
             {failure && !stage && (
               <FailureCard message={failure} onRetry={() => void run()} disabled={working} />
             )}
@@ -1282,10 +1304,11 @@ export default function PeopleWorkspace() {
                         className="input h-7 text-caption"
                         placeholder={t("people.workspace.namePlaceholder")}
                         defaultValue={p.name ?? ""}
-                        onChange={(e) => setNames((n) => ({ ...n, [p.id]: e.target.value }))}
-                        onBlur={() => void rename(p)}
+                        onBlur={(e) => void rename(p, e.currentTarget.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                          // Escape drops what was typed; leaving the field saves it.
+                          if (e.key === "Escape") e.currentTarget.value = p.name ?? "";
+                          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
                         }}
                       />
                       {/* One above the other: side by side, "Gesichter

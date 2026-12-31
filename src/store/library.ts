@@ -137,6 +137,8 @@ let extraSeq = 0;
  *  the main thread, side by side, so a slow one (a text search over a large
  *  library) can finish after the quick one asked for after it. */
 let reloadSeq = 0;
+/** What the last load that failed said, for the next one that works to take down. */
+let loadFailure: string | null = null;
 /** This page's number for its grid loads, new each time it loads, so
  *  the catalogue can tell a reloaded page's first load from an old one. */
 const VIEW_PAGE = Math.floor(Math.random() * 2 ** 32);
@@ -359,7 +361,8 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
           similar && api.getPhotosByIds(similar.map((p) => p.id)).catch(() => null),
         ]);
         if (mine !== reloadSeq) return null;
-        set({ photos: land(photos), facets });
+        set({ photos: land(photos), facets, ...(loadFailure !== null && get().error === loadFailure ? { error: null } : {}) });
+        loadFailure = null;
         const shown = get().searchResults;
         // Photos deleted since are not among them, and leave the view.
         if (alike && similar && shown && sameIds(shown, similar)) set({ searchResults: land(alike) });
@@ -372,7 +375,8 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     } catch (e) {
       if (mine !== reloadSeq) return;
       console.error("load failed", e);
-      set({ error: String(e) });
+      loadFailure = String(e);
+      set({ error: loadFailure });
     } finally {
       if (mine === reloadSeq) set({ loading: false });
     }

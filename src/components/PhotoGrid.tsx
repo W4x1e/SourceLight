@@ -333,8 +333,11 @@ export default function PhotoGrid() {
     // as a view closes over another.
     const st = useStore.getState();
     if (st.lightboxIndex !== null || st.compare || developShown(st) || overlayOpen()) return;
-    // Anything before the first move starts from the top-left cell.
-    const from = focusIndex < 0 ? 0 : focusIndex;
+    // Escape clears the photo in focus but leaves the ring where it is: Enter
+    // then opened the first photo, not the one ringed. Anything before the
+    // first move starts from the top-left cell.
+    const ringed = Number(el?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId);
+    const from = focusIndex >= 0 ? focusIndex : Math.max(0, cells.findIndex((c) => c.photo.id === ringed));
     switch (e.key) {
       case "ArrowRight": moveTo(from + 1, e.shiftKey); break;
       case "ArrowLeft": moveTo(from - 1, e.shiftKey); break;
@@ -371,6 +374,10 @@ export default function PhotoGrid() {
     e.stopPropagation();
   };
 
+  // Behind a full-screen view. Coming back from one is a reason to take focus
+  // again: the tile it goes back to may have been deleted there.
+  const covered = useStore((s) => s.lightboxIndex !== null || s.compare !== null || developShown(s));
+
   // Follow the focused cell: scroll its row in, then move DOM focus to it — but
   // only when focus is already inside the grid, so clicking a photo and then
   // typing in the search box doesn't yank focus back. The rAF gives the
@@ -385,14 +392,16 @@ export default function PhotoGrid() {
     rowVirtualizer.scrollToIndex(row, { align: "auto" });
     // On nothing at all, when the photo that had it was deleted: the arrow
     // keys then went nowhere.
-    const st = useStore.getState();
     const adrift =
-      document.activeElement === document.body &&
-      st.lightboxIndex === null && !st.compare && !developShown(st) && !overlayOpen();
+      document.activeElement === document.body && !covered && !overlayOpen();
     if (!adrift && !root.contains(document.activeElement)) return;
-    const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
+    const raf = requestAnimationFrame(() => {
+      // Not from a menu that opened on the photo meanwhile, which left its
+      // arrow keys dead.
+      if (!overlayOpen()) focusedCellRef.current?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(raf);
-  }, [focusIndex, rowOfCell, rowVirtualizer]);
+  }, [focusIndex, rowOfCell, rowVirtualizer, covered]);
 
   // Back to where the grid was left — or to the photo in focus, if that has
   // changed since. Not before the rows are measured at this width: laid out at

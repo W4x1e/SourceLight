@@ -97,6 +97,7 @@ export default {
   "filters.date.any": "Toutes",
   "filters.date.spans": "La bibliothèque couvre du {from} au {to}",
   "filters.facet.noneYet": "Aucun pour l’instant",
+  "filters.facet.noneHere": "Aucun dans ces photos",
   "filters.facet.showLess": "Afficher moins",
   "filters.facet.showMore": "Afficher {count} de plus",
   "filters.facet.counting": "Comptage…",

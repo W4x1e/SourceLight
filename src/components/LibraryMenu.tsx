@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
-import { useEscape } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import type { LibraryFolder } from "../bindings";
 import { formatNumber, t, tx } from "../i18n";
@@ -160,6 +160,7 @@ export default function LibraryMenu() {
   const presence = usePresence(open);
   const ref = useRef<HTMLDivElement>(null);
   useEscape(open, () => setOpen(false));
+  useFocusReturn(open, ref);
 
   useEffect(() => {
     if (!open) return;

@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isTextEntry, overlayOpen, useEscape, useModal } from "./useEscape";
+import { isTextEntry, overlayOpen, useEscape, useFocusReturn, useModal } from "./useEscape";
 
 const press = (key: string, init: KeyboardEventInit = {}) =>
   act(() => {
@@ -78,6 +78,22 @@ describe("overlay keys", () => {
 
     view.unmount();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("gives focus back from a menu that stays on the page to fade out", () => {
+    function Fading({ open }: { open: boolean }) {
+      const root = useRef<HTMLDivElement>(null);
+      useFocusReturn(open, root);
+      return <div ref={root}><button>item</button></div>;
+    }
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    opener.focus();
+    const view = render(<Fading open />);
+    view.getByText("item").focus();
+    view.rerender(<Fading open={false} />);
+    expect(document.activeElement).toBe(opener);
+    view.unmount();
   });
 
   it("treats a slider as a control, not a place to type", () => {

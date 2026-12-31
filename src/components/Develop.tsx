@@ -431,7 +431,9 @@ export default function Develop() {
   // Deleting asks first: it was one hover click, and a deleted LUT
   // quietly drops out of every photo whose look used it.
   const removeLut = async (name: string) => {
-    const used = await api.lutUsage(name).catch(() => 0);
+    // Unknown is not "no photo uses it".
+    const used = await attempt(() => api.lutUsage(name));
+    if (used === undefined) return;
     const yes = await confirm({
       title: t("develop.luts.deleteTitle", { name }),
       message:

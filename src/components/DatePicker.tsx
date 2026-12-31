@@ -3,7 +3,7 @@ import { Icon } from "../lib/icons";
 import { formatDate, intlLocale, t } from "../i18n";
 import { monthGrid, parseISO, shiftMonth, toISO, weekStart } from "../lib/calendar";
 import { describeISODay } from "../lib/captureTime";
-import { useEscape } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 
 /**
  * A small calendar date picker for the date filter — a theme-consistent popover
@@ -80,6 +80,7 @@ export default function DatePicker({ value, onChange, placeholder }: Props) {
   // key closes the calendar and stops there, rather than going on to clear
   // the grid's selection behind it.
   useEscape(open, () => setOpen(false), ref);
+  useFocusReturn(open, ref);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {

@@ -4,9 +4,10 @@ import { formatNumber, t } from "../i18n";
 import { tagFromLocal, tagName } from "../i18n/tags";
 import { createPortal } from "react-dom";
 import { useStore } from "../store";
+import { isFilterEmpty } from "../types";
 import { Icon } from "../lib/icons";
 import { confirm, prompt } from "../lib/dialogs";
-import { useEscape } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 import {
   buildKeywordTree,
   findInTree,
@@ -391,7 +392,7 @@ export default function KeywordTree() {
       )}
       {rows.length === 0 ? (
         <div className="px-2 py-1 text-caption leading-relaxed text-faint">
-          {searching ? t("filters.kw.noMatch") : t("filters.kw.noneYet")}
+          {t(searching ? "filters.kw.noMatch" : isFilterEmpty(filter) ? "filters.kw.noneYet" : "filters.facet.noneHere")}
         </div>
       ) : (
         rows.map(renderRow)
@@ -483,6 +484,7 @@ function KeywordMenu({
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useEscape(true, close);
+  useFocusReturn(true, ref);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {

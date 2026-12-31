@@ -49,6 +49,9 @@ export interface CullSlice {
    *  place in the queue. */
   cullSession: CullSession | null;
   setCullSession: (s: CullSession | null) => void;
+  /** The frames Cull is stepping through, in its order; null elsewhere.
+   *  Develop opened from it steps through the same ones. */
+  cullFrames: Photo[] | null;
   /** Whether Cull shows its suggested verdicts, persisted with the rest
    *  of the pass. The suggestions themselves are recomputed from the photos,
    *  so they follow every verdict made since. */
@@ -82,6 +85,7 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   setCullSort: (v) => set({ cullSort: v }),
   cullSession: null,
   setCullSession: (v) => set({ cullSession: v }),
+  cullFrames: null,
   cullSuggest: false,
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,
