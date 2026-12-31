@@ -201,4 +201,5 @@ export default {
   "transfer.phone.send": "Envoyer au téléphone",
   "transfer.phone.sendTitle": "Exporter les photos sélectionnées avec ces réglages dans la galerie du téléphone",
   "transfer.phone.sent": { one: "{count} photo est prête pour votre téléphone. Elle arrivera à sa prochaine connexion.", other: "{count} photos sont prêtes pour votre téléphone. Elles arriveront à sa prochaine connexion." },
+  "transfer.phone.tooLarge": { one: "{count} photo est trop volumineuse pour être envoyée. Exportez-la en JPEG ou dans une taille plus petite.", other: "{count} photos sont trop volumineuses pour être envoyées. Exportez-les en JPEG ou dans une taille plus petite." },
 } satisfies Catalogue;

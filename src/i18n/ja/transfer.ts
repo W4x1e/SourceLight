@@ -198,4 +198,5 @@ export default {
   "transfer.phone.send": "スマホに送る",
   "transfer.phone.sendTitle": "選択した写真をこの設定で書き出し、スマホのギャラリーに送ります",
   "transfer.phone.sent": { other: "{count}枚の写真をスマホに送る準備ができました。スマホが次に接続したときに届きます。" },
+  "transfer.phone.tooLarge": { other: "{count}枚の写真はサイズが大きすぎて送れません。JPEGで、または小さいサイズで書き出してください。" },
 } satisfies Catalogue;

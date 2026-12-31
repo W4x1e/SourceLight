@@ -619,6 +619,27 @@ and refuses to draft a release without one.
   the first one's results under the second one's name.
 - Typing Japanese, the Enter that accepts a word no longer runs the search, adds
   the keyword or answers the dialog with it half written.
+- An AI app that uses Auto or Undo at the same moment as another edit no longer
+  loses one of the two.
+- A phone that was removed on the computer can be paired again without forgetting
+  the computer first, which threw away the ratings and edits waiting to send.
+  Forget computer now says so when there are any.
+- The phone's "Can't reach" banner no longer comes and goes every ten seconds, moving
+  the photos under it, while the computer is off.
+- The guided tour closes Develop first. Started from there, it pointed at controls
+  hidden under it.
+- Quitting while a card is being imported says so when a model is also downloading.
+  It only mentioned the download.
+- An AI app is told when a LUT it names isn't installed, and that one of your own
+  presets has no amount or AI noise reduction its own tool. Each was reported as
+  applied and did nothing.
+- Colour masks an AI app makes pick the colour it asked for: the guide it reads now
+  says which scale hues are on, and that a radial mask's angle is in radians.
+- Undoing pasted Develop settings leaves alone any photo edited again since, in
+  Develop or on a phone. That newer edit was lost.
+- A photo over 256 MB sent to or added from a phone no longer stops everything after it
+  from syncing. Send to phone says which can't go, and the phone marks the photo
+  as not added.
 
 ## [0.2.1] - 2026-10-02
 

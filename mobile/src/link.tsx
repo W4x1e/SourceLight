@@ -62,7 +62,8 @@ export function LinkProvider({
   children,
 }: {
   desktop: string | null;
-  /** Pair with a computer, from the sheet when none is paired. */
+  /** Pair with a computer, from the sheet when none is paired or the one that
+   *  was has removed this phone. */
   onPair: () => void;
   /** The computer was forgotten. */
   onForgot: () => void;
@@ -87,8 +88,10 @@ export function LinkProvider({
   connRef.current = conn;
   // One at a time: the ticks, Sync now and connecting don't overlap.
   const busy = useRef(false);
-  const connect = useCallback(async () => {
-    setConn({ state: "connecting" });
+  const connect = useCallback(async (shown: boolean) => {
+    // A quiet try still reads as out of reach until it gets through: the
+    // library's banner went and came back with every one.
+    if (shown) setConn({ state: "connecting" });
     try {
       const c = await api.connect();
       setConn({ state: "syncing" });
@@ -105,7 +108,7 @@ export function LinkProvider({
       busy.current = true;
       try {
         if (connRef.current.state === "down" || connRef.current.state === "connecting") {
-          await connect();
+          await connect(shown);
           return;
         }
         if (shown) setConn({ state: "syncing" });
@@ -125,7 +128,7 @@ export function LinkProvider({
   useEffect(() => {
     if (!paired) return;
     busy.current = true;
-    void connect().finally(() => (busy.current = false));
+    void connect(true).finally(() => (busy.current = false));
     const timer = window.setInterval(() => void sync(false), TICK_MS);
     return () => window.clearInterval(timer);
   }, [paired, connect, sync]);
@@ -332,14 +335,21 @@ function SyncSheet({
               </div>
             </dl>
             {conn.state === "down" && <p className="mt-3 text-caption leading-relaxed text-muted">{refused?.hint ?? t("mobile.link.offlineHint")}</p>}
-            <button
-              className="btn-accent mt-5 min-h-12 w-full gap-2 text-body"
-              disabled={syncing}
-              onClick={() => void onSyncNow()}
-            >
-              <Icon name="sync" size={20} className={syncing ? "spin" : ""} />
-              {syncing ? t("mobile.sync.syncing") : t("mobile.sync.now")}
-            </button>
+            {/* Without forgetting it first, which drops what is waiting. */}
+            {conn.state === "down" && conn.error === "notPaired" ? (
+              <button className="btn-accent mt-5 min-h-12 w-full text-body" onClick={onPair}>
+                {t("mobile.sync.pairAgain")}
+              </button>
+            ) : (
+              <button
+                className="btn-accent mt-5 min-h-12 w-full gap-2 text-body"
+                disabled={syncing}
+                onClick={() => void onSyncNow()}
+              >
+                <Icon name="sync" size={20} className={syncing ? "spin" : ""} />
+                {syncing ? t("mobile.sync.syncing") : t("mobile.sync.now")}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -379,7 +389,11 @@ function SyncSheet({
       {confirmForget && desktop && (
         <ConfirmSheet
           title={t("mobile.sync.forgetTitle", { name: desktop })}
-          message={t("mobile.sync.forgetMessage")}
+          message={
+            waiting && waiting.decisions + waiting.edits > 0
+              ? `${t("mobile.sync.forgetMessage")} ${t("mobile.sync.forgetWaiting")}`
+              : t("mobile.sync.forgetMessage")
+          }
           confirm={t("mobile.link.forget")}
           cancel={t("common.cancel")}
           onConfirm={() => void onForget()}

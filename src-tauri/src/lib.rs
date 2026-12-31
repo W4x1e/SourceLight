@@ -207,10 +207,10 @@ const MAX_VERDICT_UNDO: usize = 200;
 enum UndoStep {
     /// Ratings, flags and colour labels.
     Verdicts(VerdictChange),
-    /// Develop settings copied onto other photos: each photo's own, before.
+    /// Develop settings copied onto other photos.
     Settings {
         label: String,
-        before: Vec<(i32, Option<develop::EditStack>)>,
+        changed: Vec<db::SettingsChange>,
     },
     /// A change Undo can't take back — keywords, a place, a collection — kept
     /// so Undo stops at it and says so, rather than reaching past it to undo

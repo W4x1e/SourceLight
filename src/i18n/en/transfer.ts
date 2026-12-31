@@ -235,4 +235,5 @@ export default {
   "transfer.phone.send": "Send to phone",
   "transfer.phone.sendTitle": "Export the selected photos with these settings into your phone's gallery",
   "transfer.phone.sent": { one: "{count} photo is ready for your phone. It arrives when the phone next connects.", other: "{count} photos are ready for your phone. They arrive when the phone next connects." },
+  "transfer.phone.tooLarge": { one: "{count} photo is too large to send. Export it as a JPEG, or at a smaller size.", other: "{count} photos are too large to send. Export them as JPEGs, or at a smaller size." },
 } as const;

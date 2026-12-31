@@ -186,6 +186,13 @@ fn installed_lut_names(dir: &std::path::Path) -> Vec<String> {
     out
 }
 
+/// Whether the LUTs folder holds a `.cube` of this name.
+pub(crate) fn lut_installed(state: &AppState, name: &str) -> bool {
+    installed_lut_names(&ensure_luts_dir(state))
+        .iter()
+        .any(|n| n == name)
+}
+
 /// Lists the installed LUTs (every `.cube` in the LUTs folder), name-sorted.
 #[tauri::command]
 #[specta::specta]
