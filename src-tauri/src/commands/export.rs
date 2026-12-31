@@ -61,6 +61,15 @@ pub(crate) async fn drag_photos_out(
             Some(path) => drag::Image::File(path),
             None => drag::Image::Raw(Vec::new()),
         };
+        // Not a platform the app ships for, but one contributors build it on.
+        #[cfg(target_os = "linux")]
+        let window = match window.gtk_window() {
+            Ok(window) => window,
+            Err(e) => {
+                let _ = tx.send(Err(e.to_string()));
+                return;
+            }
+        };
         let started = drag::start_drag(
             &window,
             drag::DragItem::Files(files),
@@ -171,11 +180,33 @@ fn refuse_photo_target(
         && (!db::rows_for_path(conn, &target.to_string_lossy())
             .map_err(err)?
             .is_empty()
-            || !db::same_file_rows(conn, target).map_err(err)?.is_empty())
+            || !db::same_file_rows(conn, target).map_err(err)?.is_empty()
+            || beside_its_raw(target))
     {
         return refuse();
     }
     Ok(())
+}
+
+/// Whether `target` has a raw of the same name beside it, so it may be that
+/// raw's camera JPEG: the library shows the pair as one photo and
+/// catalogues only the raw, so nothing else says the JPEG is an original.
+fn beside_its_raw(target: &Path) -> bool {
+    let (Some(dir), Some(stem)) = (target.parent(), target.file_stem()) else {
+        return false;
+    };
+    let stem = stem.to_string_lossy().to_lowercase();
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .any(|p| {
+            crate::scan::is_photo_file(&p)
+                && !crate::raster::is_raster(&p)
+                && p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem)
+        })
 }
 
 /// Why a batch export may not fit on its drive — see `export_space_check`.
@@ -558,7 +589,12 @@ pub(crate) fn run_export(
         #[cfg(feature = "ai")]
         let denoiser = |px: &[u16], w: u32, h: u32| -> anyhow::Result<Vec<u16>> {
             match &engine {
-                Some(Ok(engine)) => engine.denoise(px, w, h, |_, _| {}, cancel),
+                Some(Ok(engine)) => {
+                    // Its turn on the card, as in Develop: this and the vision
+                    // model running at once is what froze a PC.
+                    let _turn = crate::gpu_gate::GATE.local("export noise reduction");
+                    engine.denoise(px, w, h, |_, _| {}, cancel)
+                }
                 Some(Err(e)) => anyhow::bail!("AI noise reduction: {e}"),
                 None => anyhow::bail!("AI noise reduction is not available"),
             }
@@ -574,6 +610,16 @@ pub(crate) fn run_export(
             &gpu, &pipeline, &decoder, items, directory, options, rename, denoise, cancel,
             progress, finished,
         );
+        // Kept for the next photo in Develop; an export from the library has no
+        // next photo, and the model held its memory for the rest of the session.
+        #[cfg(feature = "ai")]
+        if engine.is_some()
+            && !state
+                .develop_open
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            *crate::sync::lock_recover(&state.denoiser) = None;
+        }
         Ok(outcome)
     }
     #[cfg(not(feature = "libraw"))]
@@ -725,6 +771,16 @@ mod tests {
         assert!(refuse_photo_target(&conn, &dir.join("DSC1.JPG"), Some(2)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("other.tif"), Some(1)).is_err());
         assert!(refuse_photo_target(&conn, &dir.join("IMG_0412-edit.jpg"), Some(1)).is_ok());
+
+        // Another raw's camera JPEG, which the catalogue doesn't list.
+        std::fs::write(dir.join("DSC9.ARW"), "raw").unwrap();
+        std::fs::write(dir.join("DSC9.JPG"), "camera jpeg").unwrap();
+        assert!(refuse_photo_target(&conn, &dir.join("DSC9.JPG"), Some(1)).is_err());
+        // An earlier export with no raw beside it is replaced, as asked.
+        std::fs::write(dir.join("print.jpg"), "export").unwrap();
+        assert!(refuse_photo_target(&conn, &dir.join("print.jpg"), Some(1)).is_ok());
+        // A new file beside a raw replaces nothing.
+        assert!(refuse_photo_target(&conn, &dir.join("DSC1.tif"), Some(2)).is_ok());
     }
 
     /// Nor on a photo reached by another name than the catalogue's: a share
