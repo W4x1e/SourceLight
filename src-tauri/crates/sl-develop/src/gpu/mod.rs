@@ -81,7 +81,6 @@ impl Gpu {
         // presenter cannot disturb the offscreen path every test depends on.
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = request_adapter(&instance).await?;
-        let info = adapter.get_info();
         let available = adapter.limits();
 
         // Sixteen-bit unorm targets, where the adapter can render to them
@@ -123,6 +122,17 @@ impl Gpu {
             .await
             .context("failed to create GPU device")?;
 
+        Ok(Self::with_device(instance, adapter, device, queue))
+    }
+
+    /// A `Gpu` on a device already made, for a caller that asks for its own
+    /// limits: the phone app, whose GPUs refuse the desktop's floor.
+    pub fn with_device(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
         // wgpu's default for an error nothing captured is to panic, and a
         // panic in a main-thread command aborts the whole app. Every
         // path that can fail on a photo's size or the GPU's memory runs
@@ -140,14 +150,14 @@ impl Gpu {
             flag.store(true, std::sync::atomic::Ordering::Release);
         });
 
-        Ok(Self {
+        Self {
+            info: adapter.get_info(),
             device,
             queue,
-            info,
             instance,
             adapter,
             lost,
-        })
+        }
     }
 
     /// Whether the device has gone: the driver was updated or reset, or the
