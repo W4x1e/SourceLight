@@ -274,6 +274,17 @@ describe("analyseNewPhotos", () => {
     expect(m.startTagging).toHaveBeenCalledOnce();
   });
 
+  it("doesn't tag the same photos twice when Tag now is pressed as its own pass loads", async () => {
+    m.ensureAiReady.mockResolvedValue(ready);
+    m.startTagging.mockImplementationOnce(async () => {
+      await useStore.getState().runTagging();
+      return 0 as never;
+    });
+    await useStore.getState().analyseNewPhotos();
+    expect(m.startTagging).toHaveBeenCalledOnce();
+    expect(useStore.getState().tagging).toBeNull();
+  });
+
   it("stops only the step that is switched off while it runs", async () => {
     m.ensureAiReady.mockResolvedValue(ready);
     m.indexForSearch.mockImplementation(async () => {

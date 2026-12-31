@@ -290,7 +290,17 @@ async function runAnalysis(
   const ai = get().ai;
   if (wanted("tags") && ai?.configured && ai.provider !== "none" && (await api.taggingStatus().catch(() => 0)) > 0) {
     if (!(ai.provider === "vision" && (await waitForPower())) && (await prepare("tags", "tagging"))) {
-      if (!(await step("tags", () => api.startTagging()))) return false;
+      const tag = async () => {
+        // Marked from here, as `runTagging` does, not from the first progress
+        // event: Tag now pressed before that ran a second pass over the photos.
+        set({ tagging: { phase: "loading", current: 0, total: 0, message: t("store.tagging.preparing") } });
+        try {
+          await api.startTagging();
+        } finally {
+          set({ tagging: null });
+        }
+      };
+      if (!(await step("tags", tag))) return false;
       await get().reload();
       void learnTagNames(get().facets, true);
     }
@@ -479,6 +489,8 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     // Set up whatever tagging needs first, rather than disabling the button
     // until someone finds Settings and does it by hand.
     if (!(await ensureAi("tagging"))) return;
+    // Automatic analysis got there first: its pass is the same photos.
+    if (get().tagging) return;
     set({
       error: null,
       tagging: { phase: "loading", current: 0, total: 0, message: t("store.tagging.preparing") },
@@ -511,6 +523,8 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     // AI setup is asked for before anything is reset, so declining it leaves
     // the library exactly as it was rather than queued with nothing running.
     if (!(await ensureAi("tagging"))) return;
+    // A pass under way would tag its own list and leave the photos reset here.
+    await waitUntil(store, (s) => s.tagging === null);
     try {
       await api.resetTagging();
     } catch (e) {

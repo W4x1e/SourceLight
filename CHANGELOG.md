@@ -644,6 +644,7 @@ and refuses to draft a release without one.
   came back empty, for an unnamed person.
 - Renaming someone to a name another person has asks once whether they are the same.
   It could ask again about merging two different names.
+- Tag now, pressed as automatic tagging starts, no longer tags the same photos twice.
 
 ## [0.2.1] - 2026-10-02
 
