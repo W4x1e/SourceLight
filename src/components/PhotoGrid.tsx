@@ -107,7 +107,7 @@ export default function PhotoGrid() {
   // name has nothing to do with time either: headings over them would
   // split the grid at arbitrary places.
   const dateOrdered = useStore(
-    (s) => s.searchResults === null && !s.committedFilter.semantic && sortIsByDate(s.committedFilter.sort),
+    (s) => s.searchResults === null && !s.committedFilter.semantic && sortIsByDate(s.committedFilter),
   );
 
   const parentRef = useRef<HTMLDivElement>(null);

@@ -384,7 +384,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     const onPage = new Set(st.photos.map((p) => p.id));
     if (
       !isFilterEmpty(st.committedFilter) ||
-      !sortIsByDate(st.committedFilter.sort) ||
+      !sortIsByDate(st.committedFilter) ||
       st.searchResults !== null ||
       ids.some((id) => !onPage.has(id))
     ) {

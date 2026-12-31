@@ -637,7 +637,9 @@ export const SORTS: { value: PhotoSort; labelKey: Key }[] = [
 ];
 
 /** Whether an order follows capture time, so date headings mean something over it. */
-export function sortIsByDate(sort: PhotoSort | undefined): boolean {
+export function sortIsByDate({ sort, collectionId }: Pick<PhotoFilter, "sort" | "collectionId">): boolean {
+  // A collection's own order is newest first once no collection is shown.
+  if (sort === "custom") return collectionId == null;
   return sort === undefined || sort === "newest" || sort === "oldest";
 }
 

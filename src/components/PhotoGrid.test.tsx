@@ -120,6 +120,16 @@ describe("PhotoGrid with photos", () => {
     expect(grid().scrollTop).toBe(0);
   });
 
+  it("keeps its date headings after a collection shown in its own order is let go", () => {
+    const dated = photos.map((p) => ({ ...p, captureDate: "2024-06-12 10:00:00" }));
+    const custom = { ...EMPTY_FILTER, sort: "custom" as const };
+    useStore.setState({ photos: dated, groupByDate: true, committedFilter: { ...custom, collectionId: 1 } });
+    render(<PhotoGrid />);
+    expect(screen.queryByText("June 2024")).toBeNull();
+    act(() => useStore.setState({ committedFilter: custom }));
+    expect(screen.getByText("June 2024")).toBeTruthy();
+  });
+
   it("doesn't take the timeline's last jump again on the way back from Cull", () => {
     const filter = { ...EMPTY_FILTER, minRating: 5 };
     useStore.setState({ photos, filter, committedFilter: filter, gridJump: { period: "2023-06", seq: 1 } });
