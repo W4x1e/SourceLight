@@ -609,6 +609,18 @@ pub fn run() {
         }
     })
     .invoke_handler(builder.invoke_handler())
+    // A page that loads again (Reload, after an error) starts out of Develop
+    // and never closes the photo the last one had open, which would hold
+    // analysis and tagging back until Develop was next opened and closed.
+    .on_page_load(|webview, page| {
+        if page.event() == tauri::webview::PageLoadEvent::Started {
+            if let Some(state) = webview.try_state::<AppState>() {
+                state
+                    .develop_open
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    })
     .setup(|app| {
         let dir = data_dir(app)?;
         std::fs::create_dir_all(&dir)?;
