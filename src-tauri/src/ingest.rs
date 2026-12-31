@@ -365,6 +365,60 @@ pub fn bytes_of<'a>(files: impl IntoIterator<Item = &'a PlannedFile>) -> u64 {
         .sum()
 }
 
+/// Bytes copying `files` to the backup needs free, what is there already let
+/// off: asked for the whole card again, a drive that had filled up near the end
+/// was refused until there was room for all of it twice.
+pub fn backup_bytes(opts: &ImportOptions, files: &[&PlannedFile], root: &Path) -> u64 {
+    bytes_not_in(files.iter().map(|f| {
+        let dir = target_for(opts, f, 0, root)
+            .parent()
+            .map_or_else(|| root.to_path_buf(), Path::to_path_buf);
+        (f.src.as_path(), f.companions.clone(), dir)
+    }))
+}
+
+/// [`backup_bytes`] of library photos, for [`finish_backup`].
+pub fn finish_backup_bytes(destination: &Path, backup: &Path, paths: &[String]) -> u64 {
+    bytes_not_in(paths.iter().map(|p| {
+        let src = Path::new(p);
+        let mut dir = backup.join(place_in_backup(src, destination));
+        dir.pop();
+        (src, crate::shell::companions(src), dir)
+    }))
+}
+
+/// Bytes of the photos and companions that the folder each goes to has no file
+/// of the same size and time as: a copy keeps both. Each file there stands for
+/// one: a burst of uncompressed raws shares them.
+fn bytes_not_in<'a>(files: impl Iterator<Item = (&'a Path, Vec<PathBuf>, PathBuf)>) -> u64 {
+    let stamp = |md: std::fs::Metadata| (md.len(), md.modified().ok());
+    let mut there: std::collections::HashMap<PathBuf, Vec<_>> = Default::default();
+    let mut bytes = 0;
+    for (src, companions, dir) in files {
+        let there = there.entry(dir).or_insert_with_key(|dir| {
+            let mut found: Vec<_> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| Some(stamp(e.ok()?.metadata().ok()?)))
+                .collect();
+            found.sort();
+            found
+        });
+        for file in std::iter::once(src).chain(companions.iter().map(PathBuf::as_path)) {
+            if let Ok(md) = std::fs::metadata(file) {
+                let md = stamp(md);
+                match there.binary_search(&md) {
+                    Ok(i) => {
+                        there.remove(i);
+                    }
+                    Err(_) => bytes += md.0,
+                }
+            }
+        }
+    }
+    bytes
+}
+
 /// The local calendar date and time of a modified time.
 fn local(modified: i64) -> chrono::DateTime<chrono::Local> {
     use chrono::TimeZone;
@@ -1903,6 +1957,13 @@ mod tests {
         let again = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
         assert_eq!(again.backed_up, 3);
         assert_eq!(rel(&backup).len(), 5, "nothing copied twice");
+
+        // And asks for no room for what is there, only for what isn't.
+        let needed = || finish_backup_bytes(&lib, &backup, &out.copied_paths);
+        assert_eq!(needed(), 0);
+        std::fs::remove_file(files_under(&backup).last().unwrap()).unwrap();
+        assert_eq!(needed(), 5);
+        finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
 
         // Another photo of the same name there: ours goes beside it, once.
         let first = Path::new(&out.copied_paths[0]);

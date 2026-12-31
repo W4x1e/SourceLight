@@ -724,6 +724,8 @@ and refuses to draft a release without one.
   the backup for one in the library. Either way it said both were made with one there.
 - Importing one folder of a card no longer ends with the whole card "safe to format".
   Raws outside its DCIM folder, and folders there that can't be read, are named too.
+- Finishing a backup after making room on a full drive asks for room for the photos still
+  to copy. It wanted enough for the whole shoot again.
 
 ## [0.2.1] - 2026-10-02
 

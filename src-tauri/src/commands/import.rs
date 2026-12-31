@@ -123,12 +123,19 @@ pub(crate) async fn import_run(
                     .filter(|f| !ingest::already_have(f, &|h| known.has(h))),
             ),
             // The backup gets the ones the library already has too.
-            ingest::bytes_of(wanted.iter().copied()),
+            backup
+                .as_deref()
+                .map_or(0, |b| ingest::backup_bytes(&options, &wanted, Path::new(b))),
         )
     };
     // Refused up front, not discovered at 90% of a card — the backup
     // too, which used to fill and fail every later frame.
-    hardware::ensure_space(Path::new(&dest), bytes, "the import").map_err(err)?;
+    let ensure_space = |dir: &str, bytes: u64, what: &str| match bytes {
+        // Nothing to write, however full the drive.
+        0 => Ok(()),
+        _ => hardware::ensure_space(Path::new(dir), bytes, what).map_err(err),
+    };
+    ensure_space(&dest, bytes, "the import")?;
     if let Some(b) = &backup {
         if !Path::new(b).is_dir() {
             return Err(format!(
@@ -142,7 +149,7 @@ pub(crate) async fn import_run(
                     .into(),
             );
         }
-        hardware::ensure_space(Path::new(b), backup_bytes, "the backup copy").map_err(err)?;
+        ensure_space(b, backup_bytes, "the backup copy")?;
     }
     let cancel = state.jobs.start("import");
     let emitter = app.clone();
@@ -268,11 +275,10 @@ pub(crate) async fn finish_shoot_backup(
             "The backup folder {backup} isn't there. Connect its drive and try again."
         ));
     }
-    let bytes = paths
-        .iter()
-        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
-        .sum();
-    hardware::ensure_space(Path::new(&backup), bytes, "the backup copy").map_err(err)?;
+    let bytes = ingest::finish_backup_bytes(Path::new(&destination), Path::new(&backup), &paths);
+    if bytes > 0 {
+        hardware::ensure_space(Path::new(&backup), bytes, "the backup copy").map_err(err)?;
+    }
     let cancel = state.jobs.start("import");
     let emitter = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
