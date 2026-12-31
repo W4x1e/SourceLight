@@ -717,6 +717,9 @@ and refuses to draft a release without one.
   took over three seconds, each was stopped by the next until the scan ended.
 - A colour label cleared here no longer comes back from darktable's own label when the
   sidecar is read again.
+- A photo rejected in Bridge or darktable (rated -1) and unflagged here stays unflagged
+  when its sidecar is read again, and one rejected there after being picked here comes in
+  rejected.
 
 ## [0.2.1] - 2026-10-02
 
