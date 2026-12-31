@@ -601,6 +601,9 @@ and refuses to draft a release without one.
   finish, which could take hours.
 - Insights opened on a content search counts the photos it found, not the whole
   library.
+- Compare's Select extras selects from the duplicates on screen. At another
+  similarity it selected photos that were never shown.
+- Compare stays closed when it is closed while another similarity loads.
 
 ## [0.2.1] - 2026-10-02
 
