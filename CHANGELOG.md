@@ -726,6 +726,8 @@ and refuses to draft a release without one.
   Raws outside its DCIM folder, and folders there that can't be read, are named too.
 - Finishing a backup after making room on a full drive asks for room for the photos still
   to copy. It wanted enough for the whole shoot again.
+- A raw imported where another photo's JPEG has its name keeps its own JPEG beside it.
+  The JPEG was numbered apart, and finishing the backup left it out.
 
 ## [0.2.1] - 2026-10-02
 

@@ -1273,6 +1273,11 @@ fn place_companions(f: &PlannedFile, dst: &Path) -> Result<bool> {
     failed.map_or(Ok(copied), Err)
 }
 
+fn is_sidecar(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+}
+
 /// Copies `companion` of `src` beside its copy at `dst`, unless it is there,
 /// and says whether it did.
 /// Another shot's JPEG under its name isn't it: ours goes under a numbered
@@ -1283,10 +1288,7 @@ fn place_companion(src: &Path, dst: &Path, companion: &Path) -> Result<bool> {
     if !to.exists() {
         return copy_verified(companion, &to).map(|_| true);
     }
-    let sidecar = companion
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("xmp"));
-    if sidecar {
+    if is_sidecar(companion) {
         return Ok(false);
     }
     let (to, held) = held_or_free(&to, &crate::scan::quick_hash(companion)?, free_path(&to));
@@ -1306,7 +1308,9 @@ fn place_companion(src: &Path, dst: &Path, companion: &Path) -> Result<bool> {
 ///
 /// A name that would pair it with another shot's raw or JPEG is not used: of
 /// the two only the raw is listed, and the other photo was in the library's
-/// folder, called imported, and nowhere to be seen in it.
+/// folder, called imported, and nowhere to be seen in it. Nor one under which
+/// its own JPEG would find another's: numbered apart from its raw, the JPEG
+/// was nobody's, and finishing the backup later left it out.
 fn place(
     opts: &ImportOptions,
     f: &PlannedFile,
@@ -1320,7 +1324,15 @@ fn place(
         target.display(),
         root.display()
     );
-    let free = free_path_unless(&target, &|to| crate::scan::pairs_with_another(&f.src, to));
+    let free = free_path_unless(&target, &|to| {
+        crate::scan::pairs_with_another(&f.src, to)
+            || f.companions.iter().any(|c| {
+                let beside = companion_target(&f.src, to, c);
+                !is_sidecar(c)
+                    && beside.exists()
+                    && crate::scan::quick_hash(&beside).ok() != crate::scan::quick_hash(c).ok()
+            })
+    });
     let (dst, held) = held_or_free(&target, &f.hash, free);
     if held {
         let companions = place_companions(f, &dst).map(|_| ());
@@ -1329,8 +1341,12 @@ fn place(
     copy_verified(&f.src, &dst)?;
     let mut companions = Ok(());
     for c in &f.companions {
-        let copied = copy_verified(c, &free_path(&companion_target(&f.src, &dst, c)));
-        companions = companions.and(copied.map(|_| ()));
+        let copied = if is_sidecar(c) {
+            copy_verified(c, &free_path(&companion_target(&f.src, &dst, c))).map(|_| ())
+        } else {
+            place_companion(&f.src, &dst, c).map(|_| ())
+        };
+        companions = companions.and(copied);
     }
     Ok((dst, companions))
 }
