@@ -493,6 +493,16 @@ pub(crate) async fn start_tagging(
     }
 }
 
+/// How many photos still need tagging, in the whole library.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn tagging_status(state: State<'_, AppState>) -> Result<u32, String> {
+    let conn = state.conn()?;
+    db::untagged_count(&conn)
+        .map(|n| n.max(0) as u32)
+        .map_err(err)
+}
+
 /// How many photos still need a caption — the "N to caption" status line.
 #[tauri::command(async)]
 #[specta::specta]

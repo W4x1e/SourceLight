@@ -591,6 +591,34 @@ and refuses to draft a release without one.
 - When an import can't copy the JPEG or sidecar beside a raw, the raw joins the
   shoot and the backup, and trying again copies what is missing. It called the
   card safe to format with the JPEG still only there.
+- New photos are tagged automatically whatever the grid is filtered to. A filter
+  with no untagged photos in it made the step skip them, and a virtual copy left
+  Settings offering to tag one photo for ever.
+- Switching off a step of automatic analysis stops it if it is running, and the
+  steps after it carry on. It used to run anyway.
+- Automatic analysis switched off and on again while Develop is open runs once
+  Develop closes. It did nothing until the next scan.
+- Typing "émile" or "österreich" in the search box finds Émile and Österreich,
+  and "_DSC" only the names with an underscore. Naming a face or a place that way
+  uses the one there is, not a second.
+- A saved view of a place still shows its photos after that place is merged into
+  another. After renaming a keyword, a saved view with it no longer comes up empty
+  until the app is restarted.
+- Undo after merging people twice in a row takes back the merge it names. The
+  first message's Undo took back the second merge.
+- Going back to People or Places after naming a face or deleting photos there
+  shows the new names and counts.
+- Erasing face data stops a face pass that is running. It waited for the pass to
+  finish, which could take hours.
+- Insights opened on a content search counts the photos it found, not the whole
+  library.
+- Compare's Select extras selects from the duplicates on screen. At another
+  similarity it selected photos that were never shown.
+- Compare stays closed when it is closed while another similarity loads.
+- Similar shows the photo last asked about. Two in quick succession could show
+  the first one's results under the second one's name.
+- Typing Japanese, the Enter that accepts a word no longer runs the search, adds
+  the keyword or answers the dialog with it half written.
 
 ## [0.2.1] - 2026-10-02
 

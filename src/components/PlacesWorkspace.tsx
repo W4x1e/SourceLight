@@ -305,6 +305,14 @@ export default function PlacesWorkspace() {
         });
         if (!merge) return;
         await api.mergePlaces([p.id], clash);
+        // Browse and the saved views follow it to the place it is now.
+        const s = useStore.getState();
+        const follow = (f: PhotoFilter): PhotoFilter =>
+          f.placeIds.includes(p.id)
+            ? { ...f, placeIds: [...new Set(f.placeIds.map((id) => (id === p.id ? clash : id)))] }
+            : f;
+        useStore.setState({ filter: follow(s.filter), committedFilter: follow(s.committedFilter) });
+        void s.loadSmartCollections();
         if (isOpen) setViewing(null);
         toast(t("places.merge.done", { name: localPlaceName(p.name), called }), "success");
       }
@@ -324,6 +332,9 @@ export default function PlacesWorkspace() {
     if (!ok) return;
     try {
       await api.deletePlace(p.id);
+      const s = useStore.getState();
+      if (s.filter.placeIds.includes(p.id))
+        s.setFilter({ ...s.filter, placeIds: s.filter.placeIds.filter((id) => id !== p.id) });
       if (viewing?.key === `place:${p.id}`) setViewing(null);
     } catch (e) {
       toast(String(e), "error");
@@ -466,7 +477,12 @@ export default function PlacesWorkspace() {
           subtitle={viewing.subtitle}
           backLabel={view === "map" ? t("places.view.map") : t("places.view.trips")}
           filter={viewing.filter}
-          onBack={() => setViewing(null)}
+          onBack={() => {
+            setViewing(null);
+            // Photos deleted from the Lightbox meanwhile.
+            refreshPlaces();
+            void loadClusters();
+          }}
         />
       )}
 

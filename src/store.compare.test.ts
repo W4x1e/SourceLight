@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./lib/api", () => ({ api: { setFlag: vi.fn(), setFlags: vi.fn(), undoVerdict: vi.fn() } }));
+vi.mock("./lib/api", () => ({ 
+  api: {
+    setFlag: vi.fn(),
+    setFlags: vi.fn(),
+    undoVerdict: vi.fn(),
+    duplicateGroups: vi.fn(),
+    getPhotosByIds: vi.fn(),
+    similarColours: vi.fn(),
+  },
+}));
 vi.mock("./lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));
 
 import { api } from "./lib/api";
@@ -48,6 +57,35 @@ describe("Keep this one", () => {
     );
     expect(s().compare?.sets[0]?.map((p) => p.flag)).toEqual([-1, 1, -1]);
     expect(s().compare?.index).toBe(1);
+  });
+});
+
+describe("another similarity", () => {
+  it("doesn't open Compare again once it was closed", async () => {
+    let found: (groups: number[][]) => void = () => {};
+    m.duplicateGroups.mockReturnValue(new Promise((r) => (found = r)));
+    m.getPhotosByIds.mockResolvedValue([photo(1), photo(2)]);
+    const review = s().reviewDuplicates(0.97);
+    s().closeCompare();
+    found([[1, 2]]);
+    await review;
+    expect(s().compare).toBeNull();
+    expect(s().compareBusy).toBe(false);
+  });
+});
+
+describe("find similar", () => {
+  it("shows the last photo asked about, however late the first answers", async () => {
+    const answer: ((photos: Photo[]) => void)[] = [];
+    m.similarColours.mockImplementation(() => new Promise((r) => answer.push(r)));
+    const first = s().findSimilarColours(1, "one.arw");
+    const second = s().findSimilarColours(2, "two.arw");
+    answer[1]!([photo(20)]);
+    answer[0]!([photo(10)]);
+    await Promise.all([first, second]);
+    expect(s().searchResults?.map((p) => p.id)).toEqual([20]);
+    expect(s().searchLabel).toContain("two.arw");
+    expect(s().searchBusy).toBe(false);
   });
 });
 

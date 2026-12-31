@@ -92,8 +92,9 @@ fn tally(
 /// the photos — by day, so the busiest days come from it too, and by whole mm
 /// as well as by range, so the lenses' focal lengths do. What each lens took
 /// is [`lens_keywords`], asked for after, as it reads every keyword.
-pub fn insights(conn: &Connection, f: &PhotoFilter) -> Result<Insights> {
-    let (where_sql, p) = build_where(f, None, None);
+/// `whitelist` is a content search's results, as in [`facets`].
+pub fn insights(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> Result<Insights> {
+    let (where_sql, p) = build_where(f, None, whitelist);
     let keep = "(p.flag = 1 OR p.rating >= 3)";
     let sql = format!(
         "SELECT substr(p.capture_date, 1, 10), NULLIF(p.camera, ''), NULLIF(p.lens, ''),
@@ -205,12 +206,13 @@ pub fn insights(conn: &Connection, f: &PhotoFilter) -> Result<Insights> {
 pub fn lens_keywords(
     conn: &Connection,
     f: &PhotoFilter,
+    whitelist: Option<&[i32]>,
     lenses: &[String],
 ) -> Result<Vec<LensKeywords>> {
     if lenses.is_empty() {
         return Ok(Vec::new());
     }
-    let (where_sql, mut p) = build_where(f, None, None);
+    let (where_sql, mut p) = build_where(f, None, whitelist);
     let first = p.len() + 1;
     let marks: Vec<String> = (first..first + lenses.len())
         .map(|i| format!("?{i}"))
@@ -401,7 +403,7 @@ mod tests {
             add_manual_tag(&conn, id, kw, "subject").unwrap();
         }
 
-        let i = insights(&conn, &PhotoFilter::default()).unwrap();
+        let i = insights(&conn, &PhotoFilter::default(), None).unwrap();
         let pairs = |c: &[InsightCount]| {
             c.iter()
                 .map(|c| (c.key.clone(), c.count, c.keepers))
@@ -442,7 +444,7 @@ mod tests {
         let zoom = &i.lens_detail[0];
         assert_eq!(zoom.lens, z);
         assert_eq!(pairs(&zoom.focals), vec![s("24", 1, 1), s("70", 2, 1)]);
-        let kw = lens_keywords(&conn, &PhotoFilter::default(), &[z.to_string()]).unwrap();
+        let kw = lens_keywords(&conn, &PhotoFilter::default(), None, &[z.to_string()]).unwrap();
         assert_eq!(
             pairs(&kw[0].subjects),
             vec![s("beach", 2, 2), s("dog", 1, 0)]
@@ -453,7 +455,7 @@ mod tests {
             flags: vec![1],
             ..Default::default()
         };
-        let i = insights(&conn, &picks).unwrap();
+        let i = insights(&conn, &picks, None).unwrap();
         assert_eq!((i.total, i.cameras.len()), (1, 1));
     }
 }

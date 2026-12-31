@@ -50,6 +50,9 @@ interface ToastItem {
 export interface ToastAction {
   label: string;
   run: () => void;
+  /** Takes down the toast still up with the same key: only the last merge can
+   *  be undone, so an older merge's Undo would take back the newer one. */
+  replaces?: string;
 }
 
 interface DialogsStore {
@@ -91,6 +94,8 @@ const useDialogs = create<DialogsStore>((set, get) => ({
   },
   pushToast: (message, kind, action) => {
     const id = nextToastId++;
+    const replaced = action?.replaces && get().toasts.find((t) => t.action?.replaces === action.replaces);
+    if (replaced) get().dismissToast(replaced.id);
     set((s) => ({ toasts: [...s.toasts, { id, message, kind, action }] }));
     get().releaseToast(id);
   },

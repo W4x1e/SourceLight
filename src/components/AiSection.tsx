@@ -284,8 +284,11 @@ function EditServerRow() {
 export default function AiSection() {
   const ai = useStore((s) => s.ai);
   const refreshAi = useStore((s) => s.refreshAi);
-  const untagged = useStore((s) => s.facets?.untagged ?? null);
-  const photoCount = useStore((s) => s.photos.length);
+  // The library's, not the grid's: a filter that hides every photo left the
+  // note that there are none.
+  const noPhotos = useStore(
+    (s) => s.libraryFolders !== null && s.libraryFolders.unfiled + s.libraryFolders.folders.reduce((n, f) => n + f.photos, 0) === 0,
+  );
   const tagging = useStore((s) => s.tagging);
   const runTagging = useStore((s) => s.runTagging);
   const runIndexing = useStore((s) => s.runIndexing);
@@ -324,11 +327,13 @@ export default function AiSection() {
   ];
 
   // --- Backlogs ------------------------------------------------------------
+  const [untagged, setUntagged] = useState<number | null>(null);
   const [uncaptioned, setUncaptioned] = useState<number | null>(null);
   const [unindexed, setUnindexed] = useState<number | null>(null);
   const [unanalysed, setUnanalysed] = useState<number | null>(null);
 
   const refreshBacklogs = useCallback(() => {
+    void api.taggingStatus().then(setUntagged).catch(() => setUntagged(null));
     void api.captionStatus().then(setUncaptioned).catch(() => setUncaptioned(null));
     void api.searchIndexStatus().then(setUnindexed).catch(() => setUnindexed(null));
     void api.facesStatus().then((s) => setUnanalysed(peopleBacklog(s))).catch(() => setUnanalysed(null));
@@ -582,7 +587,7 @@ export default function AiSection() {
             <Row key={cap.id} cap={cap} waitingFor={waitingFor} off={off} />
           ))}
         </div>
-        {photoCount === 0 && (
+        {noPhotos && (
           <p className="mt-2 text-label leading-relaxed text-faint">
             {t("settings.ai.capabilities.noPhotos")}
           </p>

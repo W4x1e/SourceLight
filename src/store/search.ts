@@ -46,6 +46,10 @@ export interface SearchSlice {
   clearSearch: () => void;
 }
 
+/** The latest "find similar" asked for: two in quick succession can answer out
+ *  of order, and the first photo's results then showed under the second's name. */
+let similarSeq = 0;
+
 export const createSearchSlice: Slice<SearchSlice> = (set, get) => ({
   searchResults: null,
   searchLabel: "",
@@ -158,18 +162,20 @@ export const createSearchSlice: Slice<SearchSlice> = (set, get) => ({
   },
 
   findSimilarColours: async (photoId, label) => {
-    set({ searchBusy: true, searchLabel: t("store.colours.label", { label }) });
+    const mine = ++similarSeq;
+    set({ searchBusy: true });
     try {
       const results = await api.similarColours(photoId, 300);
-      set({ searchResults: results, lightboxIndex: null });
+      if (mine !== similarSeq) return;
+      set({ searchResults: results, searchLabel: t("store.colours.label", { label }), lightboxIndex: null });
       get().clearSelection();
       if (results.length === 0) {
         toast(t("store.colours.noneClose"), "info");
       }
     } catch (e) {
-      toast(String(e).replace(/^Error: /, ""), "error");
+      if (mine === similarSeq) toast(String(e).replace(/^Error: /, ""), "error");
     } finally {
-      set({ searchBusy: false });
+      if (mine === similarSeq) set({ searchBusy: false });
     }
   },
 
@@ -177,21 +183,27 @@ export const createSearchSlice: Slice<SearchSlice> = (set, get) => ({
     // Same model and same failure mode as content search: without CLIP this
     // returns nothing and looks broken. See `runSemanticSearch`.
     if (!(await ensureAi("search"))) return;
-    set({ searchBusy: true, searchLabel: t("store.similar.label", { label }) });
+    const mine = ++similarSeq;
+    set({ searchBusy: true });
     try {
       const results = await api.similarPhotos(photoId, 300, SIMILAR_THRESHOLD);
-      set({ searchResults: results, lightboxIndex: null });
+      if (mine !== similarSeq) return;
+      set({ searchResults: results, searchLabel: t("store.similar.label", { label }), lightboxIndex: null });
       get().clearSelection();
       if (results.length === 0) {
         toast(t("store.similar.none"), "info");
       }
     } catch (e) {
       console.error("find similar failed", e);
-      set({ error: String(e) });
+      if (mine === similarSeq) set({ error: String(e) });
     } finally {
-      set({ searchBusy: false });
+      if (mine === similarSeq) set({ searchBusy: false });
     }
   },
 
-  clearSearch: () => set({ searchResults: null, searchLabel: "" }),
+  clearSearch: () => {
+    // One still being looked for would come back over what was asked for since.
+    similarSeq++;
+    set({ searchResults: null, searchLabel: "", searchBusy: false });
+  },
 });

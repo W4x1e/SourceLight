@@ -339,7 +339,7 @@ export default function CompareView() {
             <button
               onClick={() => {
                 closeCompare();
-                void selectDuplicates();
+                void selectDuplicates(compare.threshold);
               }}
               className="btn-ghost text-muted"
               title={t("cull.compare.selectExtrasTip")}

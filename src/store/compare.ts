@@ -69,8 +69,9 @@ export interface CompareSlice {
   /** True while duplicate groups are being fetched for review. */
   compareBusy: boolean;
   /** Select the extra copies in each near-duplicate group (keeping the first),
-   *  ready to flag or reject. */
-  selectDuplicates: () => Promise<void>;
+   *  ready to flag or reject. From Compare, the groups it is showing: at the
+   *  similarity chosen there. */
+  selectDuplicates: (threshold?: number) => Promise<void>;
 
   /** Open the compare view on every near-duplicate group, one set at a time. */
   reviewDuplicates: (threshold?: number) => Promise<void>;
@@ -118,6 +119,10 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
   },
 
   reviewDuplicates: async (threshold = DUPLICATE_THRESHOLD) => {
+    // Asked from Compare itself, at another similarity: closed meanwhile, it
+    // stays closed rather than opening again over whatever came next.
+    const from = get().compare;
+    const left = () => from !== null && get().compare === null;
     set({ compareBusy: true, error: null });
     try {
       const groups = await api.duplicateGroups(threshold, duplicateScope(get()));
@@ -125,6 +130,7 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
       // One round trip for every group's photos — and by id rather than by
       // filter, since a duplicate can sit outside whatever the grid shows.
       const sets = hydrateGroups(groups, ids.length > 0 ? await api.getPhotosByIds(ids) : []);
+      if (left()) return;
       if (sets.length === 0) {
         // Close on the way out, so tightening the threshold to nothing does
         // not leave the previous sets on screen with no explanation. The
@@ -264,9 +270,9 @@ export const createCompareSlice: Slice<CompareSlice> = (set, get) => ({
     get().compareGoTo(compare.index + 1);
   },
 
-  selectDuplicates: async () => {
+  selectDuplicates: async (threshold = DUPLICATE_THRESHOLD) => {
     try {
-      const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, duplicateScope(get()));
+      const groups = await api.duplicateGroups(threshold, duplicateScope(get()));
       // Keep the sharpest of each group, select the softer rest for review.
       const ordered = orderGroupsBySharpness(groups, get().searchResults ?? get().photos);
       const dupes = new Set<number>();

@@ -1225,6 +1225,8 @@ export const commands = {
 	 *  never errors on stray punctuation or FTS operators (see `fts::build_query`).
 	 */
 	captionSearch: (query: string, limit: number) => typedError<Photo[], string>(__TAURI_INVOKE("caption_search", { query, limit })),
+	/**  How many photos still need tagging, in the whole library. */
+	taggingStatus: () => typedError<number, string>(__TAURI_INVOKE("tagging_status")),
 	/**  How many photos still need a caption — the "N to caption" status line. */
 	captionStatus: () => typedError<number, string>(__TAURI_INVOKE("caption_status")),
 	/**

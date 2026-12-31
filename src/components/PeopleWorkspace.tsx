@@ -633,6 +633,8 @@ export default function PeopleWorkspace() {
     () => () => {
       if (loads.current < 2) return;
       const s = useStore.getState();
+      // A saved view of someone merged into another shows who they are now.
+      void s.loadSmartCollections();
       if (s.filter.personIds?.length) void s.reload();
       else void s.refreshExtraFacets();
     },
@@ -801,6 +803,7 @@ export default function PeopleWorkspace() {
       toast(String(e), "error");
       return;
     }
+    setNames(({ [p.id]: _, ...rest }) => rest);
     // A name someone else already has is usually the same person split in
     // two — but not always, so it is a question, never a merge by name.
     const namesake = (people ?? [])
@@ -848,14 +851,18 @@ export default function PeopleWorkspace() {
       confirmLabel: t("people.merge.confirm"),
     });
   };
-  /** Every merge's toast can take it back. */
+  /** Every merge's toast can take it back, until the next merge. */
   const undoMerge = {
     label: t("common.undo"),
+    replaces: "merge",
     run: () =>
       void api
         .undoMerge()
-        .then(() => load())
-        .then(() => toast(t("people.merge.undone"), "success"))
+        .then(async (undone) => {
+          await load();
+          if (undone) toast(t("people.merge.undone"), "success");
+          else toast(t("store.undo.nothing"), "info");
+        })
         .catch((e) => toast(String(e), "error")),
   };
 
@@ -1026,7 +1033,11 @@ export default function PeopleWorkspace() {
           title={viewing.title}
           backLabel={t("people.workspace.title")}
           filter={viewing.filter}
-          onBack={() => setViewing(null)}
+          onBack={() => {
+            setViewing(null);
+            // Faces named, and photos deleted, from the Lightbox meanwhile.
+            void load();
+          }}
         />
       )}
       {/* The page is hidden rather than unmounted while a person is open, so
@@ -1278,7 +1289,8 @@ export default function PeopleWorkspace() {
                         edge of the card. */}
                     <div className="p-1.5">
                       <input
-                        key={p.id}
+                        // Named elsewhere, the box takes the new name.
+                        key={`${p.id}:${p.name ?? ""}`}
                         className="input h-7 text-caption"
                         placeholder={t("people.workspace.namePlaceholder")}
                         defaultValue={p.name ?? ""}

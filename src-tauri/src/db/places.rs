@@ -6,13 +6,30 @@ use super::*;
 /// The place with this name, ignoring case — "skye" is the "Skye" already
 /// there, not a second place a letter apart.
 fn place_named(conn: &Connection, name: &str) -> Result<Option<i32>> {
-    Ok(conn
+    let name = name.trim();
+    let found = conn
         .query_row(
             "SELECT id FROM places WHERE name = ?1 COLLATE NOCASE ORDER BY name = ?1 DESC LIMIT 1",
-            params![name.trim()],
+            params![name],
             |r| r.get(0),
         )
-        .optional()?)
+        .optional()?;
+    // `NOCASE` folds ASCII only: "évora" is the "Évora" already there too.
+    if found.is_some() || name.is_ascii() {
+        return Ok(found);
+    }
+    let lower = name.to_lowercase();
+    let mut stmt = conn.prepare_cached("SELECT id, name FROM places")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if r.get_ref(1)?
+            .as_str()
+            .is_ok_and(|n| n.to_lowercase() == lower)
+        {
+            return Ok(Some(r.get(0)?));
+        }
+    }
+    Ok(None)
 }
 
 pub fn upsert_place(
@@ -61,6 +78,7 @@ pub fn rename_place(conn: &Connection, id: i32, name: &str) -> Result<Option<i32
 /// Folds places into one: their photos move to `into` and they are deleted.
 /// `into` keeps its own pin, or takes the first merged place's when it has
 /// none — a hand-named place merged into a GPS town should not lose the map.
+/// Saved views of a merged place follow it, as they do a merged keyword.
 pub fn merge_places(conn: &mut Connection, from: &[i32], into: i32) -> Result<()> {
     let tx = conn.transaction()?;
     for &id in from.iter().filter(|&&id| id != into) {
@@ -80,6 +98,7 @@ pub fn merge_places(conn: &mut Connection, from: &[i32], into: i32) -> Result<()
             params![id, into],
         )?;
         tx.execute("DELETE FROM places WHERE id = ?1", params![id])?;
+        replace_in_saved_views(&tx, &["placeIds"], &id.into(), &into.into())?;
     }
     tx.commit()?;
     Ok(())
@@ -593,6 +612,9 @@ mod tests {
         assign_place(&mut conn, &[1], skye).unwrap();
         // Typed with different case, it is the same place — not a second one.
         assert_eq!(upsert_place(&conn, "  skye ", None, None).unwrap(), skye);
+        let evora = upsert_place(&conn, "Évora", None, None).unwrap();
+        assert_eq!(upsert_place(&conn, "évora", None, None).unwrap(), evora);
+        delete_place(&conn, evora).unwrap();
         let isle = upsert_place(&conn, "Isle of Skye", Some(57.3), Some(-6.2)).unwrap();
         assign_place(&mut conn, &[2, 3], isle).unwrap();
         let find = |conn: &Connection, id: i32| {
@@ -613,9 +635,18 @@ mod tests {
         assert_eq!(find(&conn, skye).unwrap().name, "skye, scotland");
 
         // Merging the pinned place into the unpinned one moves the photos and
-        // the pin, and removes the old place.
+        // the pin, and removes the old place. A saved view of it follows.
+        let view = PhotoFilter {
+            place_ids: vec![skye, isle],
+            ..Default::default()
+        };
+        save_smart_collection(&conn, "Skye", &view).unwrap();
         merge_places(&mut conn, &[isle], skye).unwrap();
         assert!(find(&conn, isle).is_none());
+        assert_eq!(
+            list_smart_collections(&conn).unwrap()[0].filter.place_ids,
+            vec![skye]
+        );
         let merged = find(&conn, skye).unwrap();
         assert_eq!(merged.count, 3);
         assert_eq!((merged.lat, merged.lon), (Some(57.3), Some(-6.2)));

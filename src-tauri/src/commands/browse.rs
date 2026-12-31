@@ -322,25 +322,40 @@ pub(crate) fn get_genres() -> Vec<String> {
     GENRES.iter().map(|g| g.to_string()).collect()
 }
 
+/// A content search's results, for counts that describe what the grid shows.
+fn searched(
+    app: &AppHandle,
+    state: &AppState,
+    filter: &PhotoFilter,
+) -> Result<Option<Vec<i32>>, String> {
+    semantic_query(filter)
+        .map(|q| fused_search_ids(app, state, q, Some(filter)))
+        .transpose()
+}
+
 /// What the photos in view say about how they were made.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn insights(
+    app: AppHandle,
     state: State<'_, AppState>,
     filter: PhotoFilter,
 ) -> Result<models::Insights, String> {
-    db::insights(&state.conn()?, &filter).map_err(err)
+    let ranked = searched(&app, &state, &filter)?;
+    db::insights(&state.conn()?, &filter, ranked.as_deref()).map_err(err)
 }
 
 /// What each of these lenses took, among the photos in view.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn lens_keywords(
+    app: AppHandle,
     state: State<'_, AppState>,
     filter: PhotoFilter,
     lenses: Vec<String>,
 ) -> Result<Vec<models::LensKeywords>, String> {
-    db::lens_keywords(&state.conn()?, &filter, &lenses).map_err(err)
+    let ranked = searched(&app, &state, &filter)?;
+    db::lens_keywords(&state.conn()?, &filter, ranked.as_deref(), &lenses).map_err(err)
 }
 
 /// Photos in view by month, or by day between two dates.

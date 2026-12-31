@@ -119,7 +119,10 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
     const byId = new Map(undone.restored.map((v) => [v.id, v]));
     const apply = (p: Photo): Photo => {
       const v = byId.get(p.id);
-      return v ? { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel } : p;
+      if (!v) return p;
+      // Its flag put back is no longer the one Cull suggested.
+      const flagSuggested = p.flagSuggested && v.flag === p.flag;
+      return { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel, flagSuggested };
     };
     noteVerdict(apply);
     const compare = get().compare;

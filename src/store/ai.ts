@@ -58,6 +58,13 @@ export const ANALYSIS_JOB: Record<AnalysisStep, string> = {
   faces: "faces",
   descriptions: "caption",
 };
+
+/** Stops the job a step is running, keeping what it has done. */
+async function stopStep(step: AnalysisStep, get: () => State): Promise<void> {
+  if (step === "tags") get().cancelTagging();
+  else if (canCancel(ANALYSIS_JOB[step])) await cancelJob(ANALYSIS_JOB[step]).catch(() => undefined);
+}
+
 /** Remembered per machine: automatic analysis sets AI up once, not per scan. */
 const OFFERED_KEY = "northlight.autoAnalyseOffered";
 
@@ -183,7 +190,9 @@ async function runAnalysis(
   store: StoreApi<State>,
   force = false,
 ): Promise<boolean> {
-  const auto = get().autoSteps;
+  // Read as each step comes up, not once: a pass over a large library runs for
+  // hours, and a step switched off meanwhile still ran.
+  const wanted = (name: AutoStep) => get().autoSteps[name];
   set({ heldForPower: false });
   // The vision model is seconds of GPU a photo: a laptop describing its
   // library on battery would be flat by the end of it. Its passes wait for the
@@ -206,6 +215,8 @@ async function runAnalysis(
     // Stopped while waiting, or by the step before: nothing more starts. A
     // stopped step returned normally, so the run went straight on.
     if (analysisStopped) return false;
+    // Switched off while it waited its turn: the steps after it still run.
+    if (name in get().autoSteps && !wanted(name as AutoStep)) return true;
     set({ autoAnalysis: name });
     try {
       await run();
@@ -260,8 +271,8 @@ async function runAnalysis(
     if (!(await step("palette", () => api.readPalettes()))) return false;
   }
 
-  const toIndex = auto.search ? await api.searchIndexStatus().catch(() => 0) : 0;
-  const faces = auto.faces ? facesBacklog(await api.facesStatus().catch(() => null)) : 0;
+  const toIndex = wanted("search") ? await api.searchIndexStatus().catch(() => 0) : 0;
+  const faces = wanted("faces") ? facesBacklog(await api.facesStatus().catch(() => null)) : 0;
   if (toIndex > 0 || faces > 0) await setUpAnalysisOnce();
   if (analysisStopped) return false;
 
@@ -277,7 +288,7 @@ async function runAnalysis(
   // whether tagging is ready would otherwise pick one for them.
   await get().refreshAi();
   const ai = get().ai;
-  if (auto.tags && ai?.configured && ai.provider !== "none" && (get().facets?.untagged ?? 0) > 0) {
+  if (wanted("tags") && ai?.configured && ai.provider !== "none" && (await api.taggingStatus().catch(() => 0)) > 0) {
     if (!(ai.provider === "vision" && (await waitForPower())) && (await prepare("tags", "tagging"))) {
       if (!(await step("tags", () => api.startTagging()))) return false;
       await get().reload();
@@ -286,7 +297,7 @@ async function runAnalysis(
   }
 
   if (
-    auto.faces &&
+    wanted("faces") &&
     facesBacklog(await api.facesStatus().catch(() => null)) > 0 &&
     (await preparedFor("faces"))
   ) {
@@ -300,7 +311,7 @@ async function runAnalysis(
   // fetches the model, as a rule. Not always: with a yes on file and an
   // unmetered connection, whatever is missing downloads right here — on an
   // install upgraded from Ollama, the llama.cpp runtime and the model both.
-  if (auto.descriptions && ai?.provider === "vision") {
+  if (wanted("descriptions") && ai?.provider === "vision") {
     const before = await api.captionStatus().catch(() => 0);
     if (before > 0 && !(await waitForPower()) && (await prepare("descriptions", "captions"))) {
       // Counted again each batch, so photos imported during the run join the total.
@@ -410,6 +421,8 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
   setAutoStep: (step, on) => {
     set({ autoSteps: { ...get().autoSteps, [step]: on } });
     if (on) void get().analyseNewPhotos();
+    // Off stops it if it is running now; the steps after it carry on.
+    else if (analysisRun && get().autoAnalysis === step) void stopStep(step, get);
   },
   holdOnBattery: true,
   setHoldOnBattery: (on) => {
@@ -429,11 +442,17 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     analysisStopped = true;
     analysisAgain = false;
     const step = get().autoAnalysis;
-    if (step === "tags") get().cancelTagging();
-    else if (step && canCancel(ANALYSIS_JOB[step])) await cancelJob(ANALYSIS_JOB[step]).catch(() => undefined);
+    if (step) await stopStep(step, get);
   },
   analyseNewPhotos: async (force = false) => {
     if (!force && !get().autoAnalyse) return;
+    // A run told to stop can take a while to end: it waits for Develop to
+    // close. Joining it did nothing at all, so off and on again left new
+    // photos unanalysed until the next scan.
+    if (analysisRun && analysisStopped) {
+      await analysisRun.catch(() => undefined);
+      return get().analyseNewPhotos(force);
+    }
     if (analysisRun) {
       analysisAgain = true;
       return analysisRun;

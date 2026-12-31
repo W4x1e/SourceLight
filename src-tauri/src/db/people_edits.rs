@@ -412,13 +412,7 @@ pub fn name_face(conn: &mut Connection, face_id: i32, name: &str) -> Result<bool
     if current.is_some() {
         bail!("that face is already someone's — take it out with “Not them” first");
     }
-    let known: Option<i32> = conn
-        .query_row(
-            "SELECT id FROM people WHERE name = ?1 COLLATE NOCASE ORDER BY size DESC, id LIMIT 1",
-            params![name],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let known = person_named(conn, name)?;
     match (person, known) {
         (Some(p), None) => {
             set_person_name(conn, p, name)?;
@@ -745,6 +739,17 @@ mod tests {
         let bo = face_on(&conn, 3);
         assert!(name_face(&mut conn, bo, "ada").unwrap(), "a merge regroups");
         assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Ada"));
+    }
+
+    /// `NOCASE` folds ASCII only.
+    #[test]
+    fn a_face_joins_an_accented_name_typed_in_lower_case() {
+        let mut conn = open_memory().unwrap();
+        let (ada, _) = ada_and_bo(&mut conn, 4);
+        set_person_name(&conn, ada, "Émile").unwrap();
+        let bo = face_on(&conn, 3);
+        assert!(name_face(&mut conn, bo, "émile").unwrap());
+        assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Émile"));
     }
 
     /// Faces grouping left out can be named too, and it lasts: by a link to

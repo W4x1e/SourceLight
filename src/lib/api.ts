@@ -362,6 +362,8 @@ export const api = {
   localVlmStorage: () => unwrap(commands.localVlmStorage()),
   /** Turns detailed descriptions off and deletes the runtime and its models. */
   removeLocalVlm: () => unwrap(commands.removeLocalVlm()),
+  /** How many photos still need tagging, whatever the grid is filtered to. */
+  taggingStatus: () => unwrap(commands.taggingStatus()),
   /** How many photos still need a caption (the captioning job's denominator). */
   captionStatus: () => unwrap(commands.captionStatus()),
   /** Captions every uncaptioned photo with the configured VLM; progress on the
