@@ -1,6 +1,7 @@
 import type { Catalogue } from "..";
 
 export default {
+  "store.backup.dailyFailed": "La copia de seguridad diaria del catálogo ha fallado: {error}",
   "store.resolve.done": { one: "Rechazada {count} foto {groups}.", other: "Rechazadas {count} fotos {groups}." },
   "store.resolve.groups": { one: "en {count} grupo", other: "en {count} grupos" },
   "store.resolve.skipped": { one: "Se dejó {count} ya valorado como estaba.", other: "Se dejaron {count} ya valorados como estaban." },

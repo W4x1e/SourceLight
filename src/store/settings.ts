@@ -1,6 +1,8 @@
 import { api } from "../lib/api";
 import type { UpdateCheck } from "../bindings";
-import { resolveLocale, setLocale, type LanguagePref } from "../i18n";
+import { resolveLocale, setLocale, t, type LanguagePref } from "../i18n";
+import { errorText } from "../lib/aiReady";
+import { toast } from "../lib/dialogs";
 import { learnTagNames } from "../lib/tagNames";
 import { IS_MAC } from "../lib/platform";
 import { DEFAULT_KEYMAP, type ActionId } from "../lib/keymap";
@@ -39,6 +41,10 @@ export interface SettingsSlice {
   /** Take a catalogue backup a day, at launch (Settings › Library). */
   autoBackup: boolean;
   setAutoBackup: (on: boolean) => void;
+  /** Takes the day's catalogue backup if one is due, unless switched off, and
+   *  says so when it can't: it failed unseen, a day at a time, until the
+   *  backup was needed. */
+  takeDailyBackup: () => Promise<void>;
   /** The interface language (Settings › About): one the app ships, or
    *  whatever the system uses. The active locale itself lives in `i18n`. */
   language: LanguagePref;
@@ -62,7 +68,19 @@ export const createSettingsSlice: Slice<SettingsSlice> = (set, get) => ({
   autoBackup: true,
   setAutoBackup: (on) => {
     set({ autoBackup: on });
-    if (on) void api.backupCatalogueIfDue().catch(() => undefined);
+    void get().takeDailyBackup();
+  },
+  takeDailyBackup: async () => {
+    if (!get().autoBackup) return;
+    try {
+      await api.backupCatalogueIfDue();
+    } catch (e) {
+      console.error("daily catalogue backup failed", e);
+      toast(t("store.backup.dailyFailed", { error: errorText(e) }), "error", {
+        label: t("shell.catalogue.seeBackups"),
+        run: () => get().openSettings("library"),
+      });
+    }
   },
   language: "system",
   setLanguage: async (pref) => {
