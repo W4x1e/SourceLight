@@ -88,6 +88,7 @@ export default {
     semaine: "week",
     mois: "month",
     annee: "year",
+    an: "year",
     noel: "christmas",
     printemps: "spring",
     ete: "summer",

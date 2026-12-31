@@ -59,6 +59,8 @@ export default {
     una: "the",
     unos: "the",
     unas: "the",
+    // The sea, not March: "fotos del mar 2023".
+    mar: "sea",
     // Dates — "el verano pasado": the parser takes "pasado" after its noun too.
     pasado: "last",
     pasada: "last",

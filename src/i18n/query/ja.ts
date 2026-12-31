@@ -25,6 +25,8 @@ export default {
     [/(1[0-2]|0?[1-9])月(3[01]|[12]\d|0?[1-9])日/, (m) => [m[2]!, MONTHS[Number(m[1]) - 1]!]],
     [/((?:19|20)\d\d)年(1[0-2]|0?[1-9])月/, (m) => [MONTHS[Number(m[2]) - 1]!, m[1]!]],
     [/((?:19|20)\d\d)年の?(春|夏|秋|冬|クリスマス)/, (m) => [SEASON[m[2]!]!, m[1]!]],
+    // The 2020s are not the year 2020.
+    [/(?:19|20)\d\d年代/, (m) => [m[0]]],
     [/((?:19|20)\d\d)年/, (m) => [m[1]!]],
     [/(1[0-2]|0?[1-9])月/, (m) => [MONTHS[Number(m[1]) - 1]!]],
     // After what they are about: since, after, before, until; and "except".

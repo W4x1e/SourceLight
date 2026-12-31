@@ -7,6 +7,7 @@ import fr from "../i18n/query/fr";
 import ja from "../i18n/query/ja";
 import { tagName } from "../i18n/tags";
 import { conditionName } from "./content";
+import { countryName } from "./countries";
 
 /**
  * Reading a search.
@@ -51,7 +52,7 @@ import { conditionName } from "./content";
  * ("Paris" the place first, "Paris" the person as the alternative). A longer
  * match beats a shorter one; then a date, a place, a person, gear, a genre, a
  * condition, in that order; a month without a year comes last, since "June"
- * is as often a person.
+ * is as often a person, unless it is one end of a range ("June to August").
  */
 
 export interface Vocabulary {
@@ -96,6 +97,9 @@ interface Token {
   /** The word the parser reads: lower-cased, and in English where the active
    *  language's lexicon knows it (see `i18n/query`). */
   norm: string;
+  /** The word itself, lower-cased, for a name that holds one the parser reads
+   *  as something else: "Palma de Mallorca", "Frankfurt am Main". */
+  plain: string;
   /** Which comma-separated part of the query it is in. */
   segment: number;
 }
@@ -118,7 +122,9 @@ function localMonths(locale: string): ReadonlyMap<string, string> {
         const at = Date.UTC(2020, m, 15);
         for (const month of ["long", "short"] as const) {
           const name = fold(new Intl.DateTimeFormat(locale, { month, timeZone: "UTC" }).format(at)).replace(/\.$/, "");
-          if (!/\d/.test(name)) map.set(name, MONTHS[m]!);
+          // A short name is one only with its year, as "dec" is in English:
+          // Spanish "mar" is the sea, French "sept" seven, German "Jan" a man.
+          if (!/\d/.test(name) && !map.has(name)) map.set(name, month === "long" ? MONTHS[m]! : MONTHS[m]!.slice(0, 3));
         }
       }
     }
@@ -145,9 +151,12 @@ function canonical(raw: string, lex: QueryLexicon | undefined, months: ReadonlyM
 function segmentWords(text: string, locale: string): string[] {
   const Segmenter = (Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
   if (!Segmenter) return [text];
-  return [...new Segmenter(locale, { granularity: "word" }).segment(text)]
-    .filter((s) => s.isWordLike)
-    .map((s) => s.segment);
+  const segmenter = new Segmenter(locale, { granularity: "word" });
+  // Only what is written in Japanese: "2024-06-15" and "ILCE-6400" are one
+  // word each there too, and the segmenter would take them apart.
+  return (text.match(/[!-~\u00c0-\u024f]+|[^!-~\u00c0-\u024f]+/g) ?? []).flatMap((run) =>
+    /^[!-~\u00c0-\u024f]/.test(run) ? [run] : [...segmenter.segment(run)].filter((s) => s.isWordLike).map((s) => s.segment),
+  );
 }
 
 function tokenize(query: string): Token[] {
@@ -157,7 +166,7 @@ function tokenize(query: string): Token[] {
   const out: Token[] = [];
   let segment = 0;
   const push = (raw: string, norms: readonly string[]) =>
-    norms.forEach((norm, i) => out.push({ raw: i === 0 ? raw : "", norm, segment }));
+    norms.forEach((norm, i) => out.push({ raw: i === 0 ? raw : "", norm, plain: i === 0 ? normalise(raw) : "", segment }));
   for (const m of query.matchAll(/[^\s,;、，]+|[,;、，]/g)) {
     const t = m[0];
     if (t === "," || t === ";" || t === "、" || t === "，") {
@@ -191,7 +200,10 @@ function tokenize(query: string): Token[] {
 function words(name: string): string[] {
   return name
     .split(/[\s,;]+/)
-    .map((w) => normalise(strip(w)))
+    .map((w) => strip(w))
+    // A name is split as the query is, or 山田花子 would never be found.
+    .flatMap((w) => (LEXICONS[getLocale()]?.segment ? segmentWords(w, getLocale()) : [w]))
+    .map(normalise)
     .filter(Boolean);
 }
 
@@ -363,17 +375,45 @@ function dayRange(y: number, m: number, d: number): Range {
   return { from: day, to: day, label: day };
 }
 
-function monthIn(word: string, needsYear: boolean): number | null {
+/** The month a word names. "Mar" is one only where the words round it say so. */
+function monthIn(word: string): number | null {
   const full = MONTHS.indexOf(word);
-  // "May" alone is as often a verb.
-  if (full >= 0) return needsYear || word !== "may" ? full : null;
-  return needsYear && word in MONTH_ABBR ? (MONTH_ABBR[word] ?? null) : null;
+  return full >= 0 ? full : (MONTH_ABBR[word] ?? null);
+}
+
+/** Words between the two ends of a range: "June to August", French "de juin à août". */
+const TO = new Set(["to", "through", "thru", "until", "till", "at", "-", "–", "—", "~", "@from"]);
+
+/**
+ * What says that a month without a year is a month: the other end of a range
+ * ("May to July 2024", "between April and June"), or — `both` false — also
+ * another month, or a word that dates it ("in May").
+ */
+function saysMonth(toks: Token[], i: number, now: Date, both: boolean): boolean {
+  const word = (j: number) => toks[j]?.norm ?? "";
+  const month = (j: number) => monthIn(word(j)) !== null;
+  const year = (j: number) => yearIn(word(j), now) !== null;
+  const and = (j: number) => word(j) === "and" || word(j) === "&" || word(j) === "or";
+  if (TO.has(word(i + 1)) && month(i + 2)) return true;
+  if (TO.has(word(i - 1)) && (month(i - 2) || (year(i - 2) && month(i - 3)))) return true;
+  const between = word(i - 1) === "between" || word(i - 3) === "between";
+  const past = (j: number) => (word(j) === "of" ? j + 1 : j);
+  if (and(i + 1) && month(i + 2) && (between || !both || year(past(i + 3)))) return true;
+  if (and(i - 1) && month(i - 2) && (between || !both)) return true;
+  return !both && ["in", "from", "during", "since", "after", "before", "until", "till", "early", "late", "mid"].includes(word(i - 1));
 }
 
 function yearIn(word: string, now: Date): number | null {
   if (word === LAST_YEAR) return now.getFullYear() - 1;
   if (word === THIS_YEAR) return now.getFullYear();
   return /^(19|20)\d\d$/.test(word) ? Number(word) : null;
+}
+
+/** "Last year", and French "l'année dernière": which one, and how many words it takes. */
+function namedYear(toks: Token[], i: number, now: Date): { year: number; len: number } | null {
+  const [w0, w1] = [toks[i]?.norm, toks[i + 1]?.norm];
+  const which = w1 === "year" ? w0 : w0 === "year" && LEXICONS[getLocale()]?.postfix ? w1 : null;
+  return which === "last" || which === "this" ? { year: now.getFullYear() - (which === "last" ? 1 : 0), len: 2 } : null;
 }
 
 function monthRange(y: number, m: number): Range {
@@ -414,8 +454,8 @@ function datesAt(toks: Token[], i: number, now: Date): Found[] {
       // This winter is the one under way in January, else the one to come.
       const thisYear = noun === "winter" && m <= 1 ? y - 1 : y;
       r = last ? lastOf((yy) => seasonRange(yy, noun)) : seasonRange(thisYear, noun);
-    } else if (monthIn(noun, true) !== null) {
-      const mm = monthIn(noun, true) ?? 0;
+    } else if (monthIn(noun) !== null) {
+      const mm = monthIn(noun) ?? 0;
       r = last ? lastOf((yy) => monthRange(yy, mm)) : monthRange(y, mm);
     } else if (noun === "christmas" || noun === "xmas") {
       r = last ? lastOf(christmasRange) : christmasRange(y);
@@ -432,27 +472,33 @@ function datesAt(toks: Token[], i: number, now: Date): Found[] {
         ? { from: ymd(y, m, monday - 7), to: ymd(y, m, monday - 1), label: t("filters.reading.lastWeek") }
         : { from: ymd(y, m, monday), to: today, label: t("filters.reading.thisWeek") };
     }
-    if (r) out.push({ len: 2, range: r, weak: false });
+    if (r) out.push({ len: 2, range: r, weak: false, year: namedYear(toks, i, now)?.year });
   }
 
   const year1 = yearIn(w1, now);
   if (year1 !== null) {
     if (w0 in SEASONS) out.push({ len: 2, range: seasonRange(year1, w0), weak: false });
-    const mm = monthIn(w0, true);
+    const mm = monthIn(w0);
     if (mm !== null) out.push({ len: 2, range: monthRange(year1, mm), weak: false });
     if (w0 === "christmas" || w0 === "xmas") out.push({ len: 2, range: christmasRange(year1), weak: false });
   }
 
+  // "Christmas last year", French "l'été de l'année dernière".
+  const at = i + (w1 === "of" ? 2 : 1);
+  const named = namedYear(toks, at, now);
+  const make = w0 in SEASONS ? (year: number) => seasonRange(year, w0) : w0 === "christmas" || w0 === "xmas" ? christmasRange : null;
+  if (named && make) out.push({ len: at + named.len - i, range: make(named.year), weak: false });
+
   // Spanish "agosto de 2024".
   const ofYear = w1 === "of" ? yearIn(toks[i + 2]?.norm ?? "", now) : null;
-  if (ofYear !== null && monthIn(w0, true) !== null)
-    out.push({ len: 3, range: monthRange(ofYear, monthIn(w0, true) ?? 0), weak: false });
+  if (ofYear !== null && monthIn(w0) !== null)
+    out.push({ len: 3, range: monthRange(ofYear, monthIn(w0) ?? 0), weak: false });
 
   // A day: "June 12 2024", "12th of June", Spanish "12 de junio de 2024".
   const past = (j: number) => (toks[j]?.norm === "of" ? j + 1 : j);
   const second = past(i + 1);
   const w2 = toks[second]?.norm ?? "";
-  const [d0, m0] = dayIn(w0) !== null ? [dayIn(w0), monthIn(w2, true)] : [dayIn(w2), monthIn(w0, true)];
+  const [d0, m0] = dayIn(w0) !== null ? [dayIn(w0), monthIn(w2)] : [dayIn(w2), monthIn(w0)];
   if (d0 !== null && m0 !== null) {
     const third = past(second + 1);
     const yy = yearIn(toks[third]?.norm ?? "", now);
@@ -488,9 +534,19 @@ function datesAt(toks: Token[], i: number, now: Date): Found[] {
     out.push({ len: 1, range: { from: day, to: day, label: t("filters.reading.yesterday") }, weak: false });
   }
   // A month alone is the latest one that has begun.
-  const bare = monthIn(w0, false);
-  if (bare !== null)
-    out.push({ len: 1, range: monthRange(bare <= m ? y : y - 1, bare), weak: true, inYear: (year) => monthRange(year, bare) });
+  const bare = monthIn(w0);
+  // English "may" is as often a verb, "the march of the penguins" is no month,
+  // and nor is "mar" often.
+  const typed = toks[i]?.plain;
+  const walk = typed === "march" && (w1 === "of" || ARTICLES.has(toks[i - 1]?.norm ?? ""));
+  const certain = MONTHS.includes(w0) && typed !== "may" && !walk;
+  if (bare !== null && (certain || saysMonth(toks, i, now, false)))
+    out.push({
+      len: 1,
+      range: monthRange(bare <= m ? y : y - 1, bare),
+      weak: !saysMonth(toks, i, now, true),
+      inYear: (year) => monthRange(year, bare),
+    });
   return out;
 }
 
@@ -529,16 +585,16 @@ function entries(v: Vocabulary): Entry[] {
   }
   const firsts = new Map<string, { id: number; name: string } | null>();
   for (const p of people.values()) {
-    const ws = words(p.name);
-    if (ws.length < 2 || !ws[0]) continue;
-    firsts.set(ws[0], firsts.has(ws[0]) ? null : p);
+    const first = key(words(p.name.trim().split(/\s+/)[0] ?? ""));
+    if (!first || first === key(words(p.name))) continue;
+    firsts.set(first, firsts.has(first) ? null : p);
   }
   for (const [k, p] of people) {
     out.push({ words: k.split(" "), make: (text) => ({ kind: "person", text, id: p.id, label: p.name }) });
   }
   for (const [first, p] of firsts) {
     if (p && !people.has(first)) {
-      out.push({ words: [first], make: (text) => ({ kind: "person", text, id: p.id, label: p.name }) });
+      out.push({ words: first.split(" "), make: (text) => ({ kind: "person", text, id: p.id, label: p.name }) });
     }
   }
 
@@ -557,7 +613,11 @@ function entries(v: Vocabulary): Entry[] {
     add(words(p.name), p.id, p.name);
     const head = p.name.split(",")[0]?.trim() ?? "";
     if (head && head !== p.name) add(words(head), p.id, head);
-    if (p.country) add(words(p.country), p.id, p.country);
+    if (p.country) {
+      add(words(p.country), p.id, p.country);
+      // "Frankreich" is France.
+      add(words(countryName(p.country)), p.id, p.country);
+    }
   }
   for (const [k, p] of places) {
     out.push({ words: k.split(" "), make: (text) => ({ kind: "place", text, ids: [...p.ids], label: p.label }) });
@@ -595,10 +655,6 @@ function entries(v: Vocabulary): Entry[] {
 
   // Genres and conditions answer to their English words and, in another
   // language, to their names there too ("Landschaft" is landscape).
-  const local = (english: string, name: string) => {
-    const ws = words(name);
-    return ws.length && key(ws) !== key(words(english)) ? [ws] : [];
-  };
   for (const g of v.genres) {
     const make = (text: string): Part => ({ kind: "genre", text, value: g, label: tagName(g) });
     out.push({ words: words(g), make, structural: true });
@@ -613,15 +669,23 @@ function entries(v: Vocabulary): Entry[] {
   return out;
 }
 
+/** A tag's name in the interface's language, where that is not its English one. */
+function local(english: string, name: string): string[][] {
+  const ws = words(name);
+  return ws.length && ws.join(" ") !== words(english).join(" ") ? [ws] : [];
+}
+
 /** Words that turn what follows into something to leave out. */
 const NEGATIONS = new Set(["not", "without", "except", "excluding", "no"]);
 
 /** What can be left out, genres first so a word that is both is read as one. */
 function excludable(v: Vocabulary): { words: string[]; facet: "genre" | "subject" | "condition"; value: string }[] {
+  const both = <F extends "genre" | "subject" | "condition">(facet: F, value: string, name: string) =>
+    [words(value), ...local(value, name)].map((ws) => ({ words: ws, facet, value }));
   return [
-    ...v.genres.map((g) => ({ words: words(g), facet: "genre" as const, value: g })),
-    ...v.conditions.map((c) => ({ words: words(c), facet: "condition" as const, value: c })),
-    ...(v.keywords ?? []).map((k) => ({ words: words(k), facet: "subject" as const, value: k })),
+    ...v.genres.flatMap((g) => both("genre", g, tagName(g))),
+    ...v.conditions.flatMap((c) => both("condition", c, conditionName(c))),
+    ...(v.keywords ?? []).flatMap((k) => both("subject", k, tagName(k))),
   ].filter((e) => e.words.length > 0);
 }
 
@@ -742,7 +806,7 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
     for (const e of known) {
       const n = e.words.length;
       if (i + n > t.length) continue;
-      if (e.words.every((w, k) => t[i + k]?.norm === w)) {
+      if (e.words.every((w, k) => t[i + k]?.norm === w || t[i + k]?.plain === w)) {
         all.push({
           start: i,
           end: i + n,
@@ -764,10 +828,11 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
     const dashed = !negated && tok.norm.length > 1 && tok.norm.startsWith("-");
     if (!negated && !dashed) continue;
     const from = negated ? skip(i + 1) : i;
-    const norm = (k: number) => (dashed && k === 0 ? tok.norm.slice(1) : t[from + k]?.norm);
+    const is = (k: number, w: string) =>
+      dashed && k === 0 ? tok.plain.slice(1) === w : t[from + k]?.norm === w || t[from + k]?.plain === w;
     for (const e of leaveOut) {
       const n = e.words.length;
-      if (from + n > t.length || !e.words.every((w, k) => norm(k) === w)) continue;
+      if (from + n > t.length || !e.words.every((w, k) => is(k, w))) continue;
       all.push({
         start: i,
         end: from + n,
@@ -778,6 +843,22 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
       });
     }
   }
+  // Japanese says it after: 犬なし, 犬以外.
+  t.forEach((tok, i) => {
+    if (tok.norm !== NOT_BEFORE) return;
+    for (const e of leaveOut) {
+      const start = i - e.words.length;
+      if (start < 0 || !e.words.every((w, k) => t[start + k]?.norm === w || t[start + k]?.plain === w)) continue;
+      all.push({
+        start,
+        end: i + 1,
+        part: { kind: "exclude", text: text(start, i + 1), facet: e.facet, value: e.value, label: `not ${e.value}` },
+        rank: PRIORITY.exclude,
+        structural: false,
+        plural: false,
+      });
+    }
+  });
 
   // What was turned away but can't be left out: a name or a date the filter
   // only knows how to ask for. Read, "without Anna" showed Anna's photos; so
@@ -794,7 +875,7 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
         if (!and(c.end)) break;
         at = skip(c.end + 1);
       }
-    } else if (tok.norm === NOT_BEFORE) {
+    } else if (tok.norm === NOT_BEFORE && !all.some((c) => c.part.kind === "exclude" && c.end === i + 1)) {
       // Japanese turns away what it has just named: Anna以外.
       for (let at = i; at > 0; ) {
         const end = GLUE.has(t[at - 1]!.norm) && !and(at - 1) ? at - 1 : at;
@@ -859,10 +940,15 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
 
   // What is left, less the words that only tied an entity into the sentence.
   const covered = (i: number) => taken.some((c) => i >= c.start && i < c.end);
-  const startsPart = (i: number) => taken.some((c) => c.start === i);
+  // "In" Edinburgh, Anna "or" Ben, "nach" Paris, "antes de" Anna.
+  const ties = (i: number): boolean => {
+    const w = t[i]?.norm ?? "";
+    if (covered(i) || !(GLUE.has(w) || ARTICLES.has(w) || JOINS.has(w) || TO.has(w) || w in SIDES)) return false;
+    return taken.some((c) => c.start === i + 1) || ties(i + 1);
+  };
   let rest = t
     .map((x, i) => ({ x, i }))
-    .filter(({ x, i }) => !covered(i) && !(GLUE.has(x.norm) && startsPart(i + 1)))
+    .filter(({ i }) => !covered(i) && !ties(i))
     .map(({ x }) => x);
   while (rest.length && FILLER(rest[0]?.norm ?? "")) rest = rest.slice(1);
   while (rest.length && FILLER(rest[rest.length - 1]?.norm ?? "")) rest = rest.slice(0, -1);
@@ -871,7 +957,8 @@ export function readQuery(query: string, vocab: Vocabulary, now: Date): Reading 
     // One date, though it may be in two places in the query.
     parts: [...new Set(taken.sort((a, b) => a.start - b.start).map((c) => c.part))],
     rest: join(rest.map((x) => x.raw)),
-    alternatives,
+    // Not of a date since made one with another: there is no taking it back out.
+    alternatives: alternatives.filter((a) => taken.some((c) => c.part === a.chosen)),
   };
 }
 
