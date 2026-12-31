@@ -142,13 +142,13 @@ pollster = "1.0.1"
 quick-xml = "0.41.0"
 rayon = "1.10.0"
 reqwest = { version = "0.13.3", features = ["json"] }
-rusqlite = { version = "0.40.1", features = ["bundled", "backup", "hooks"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup", "hooks"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # preserve_order is REQUIRED, not a preference: serde_json's default Map is a
 # BTreeMap that serialises keys alphabetically, which silently emits `genre`
 # before `main_subject` and defeats the schema ordering the tagger depends on.
 # Covered by tagger::tests::the_combined_schema_adds_the_description_last.
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 # SHA-256 verification of downloaded models and the llama.cpp runtime before they
 # are installed/executed. Already in the tree transitively; permissive (MIT/Apache).
 sha2 = "0.11"
@@ -161,7 +161,7 @@ sl-link = { path = "crates/sl-link", optional = true }
 sl-develop = { path = "crates/sl-develop" }
 # The editing server (`mcp.rs`): the Model Context Protocol SDK, served over
 # localhost HTTP with axum, which is already in the tree. Apache-2.0 / MIT.
-rmcp = { version = "3.7", features = ["transport-streamable-http-server"] }
+rmcp = { version = "3.9", features = ["transport-streamable-http-server"] }
 axum = "0.8"
 json-patch = "4"
 # The QR code a phone scans to pair. SVG only, no image dependency.

@@ -21,7 +21,6 @@ record="$here/src-tauri/vendor/onnxruntime/VERSION"
 dest="${1:-$here/src-tauri/vendor/onnxruntime}"
 
 [ -f "$record" ] || { echo "no record at $record" >&2; exit 1; }
-command -v unzip >/dev/null 2>&1 || { echo "needs unzip (Git for Windows has it)" >&2; exit 1; }
 
 # A value from VERSION. The tr drops the carriage return a CRLF checkout adds.
 value() {
@@ -35,6 +34,24 @@ value() {
 digest() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+# extract <zip> <folder> <file in it>... — with unzip, or with the tar Windows
+# has had since 2018, which reads zips. Git for Windows no longer always brings
+# unzip, and its own tar is GNU tar, which doesn't.
+extract() {
+  local zip="$1" into="$2"
+  shift 2
+  mkdir -p "$into"
+  local windows_tar="${SYSTEMROOT:-}\\System32\\tar.exe"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip" "$@" -d "$into"
+  elif command -v cygpath >/dev/null 2>&1 && [ -f "$(cygpath -u "$windows_tar")" ]; then
+    "$(cygpath -u "$windows_tar")" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$into")" "$@"
+  else
+    echo "needs unzip" >&2
+    exit 1
   fi
 }
 
@@ -75,7 +92,7 @@ fetch() {
   local out="$tmp/$lower"
   local inside=()
   for pair in "$@"; do inside+=("${pair%%=*}"); done
-  unzip -q "$pkg" "${dll_pair%%=*}" "${inside[@]}" -d "$out"
+  extract "$pkg" "$out" "${dll_pair%%=*}" "${inside[@]}"
   rm -f "$pkg"
 
   actual=$(digest "$out/${dll_pair%%=*}")

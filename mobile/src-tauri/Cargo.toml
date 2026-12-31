@@ -26,7 +26,7 @@ tokio = { version = "1.53.1", features = ["sync", "time"] }
 sl-link = { path = "../../src-tauri/crates/sl-link" }
 # The phone's copy of the library. Bundled, so every phone has the same
 # SQLite; the desktop's version.
-rusqlite = { version = "0.40.1", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # Scanning the desktop's pairing code with the camera: ZXing on Android
 # (Apache-2.0), not the official plugin's closed-source ML Kit.
 tauri-plugin-qr-scan = { path = "../plugins/qr-scan" }

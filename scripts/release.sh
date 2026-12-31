@@ -9,13 +9,11 @@
 # installer is also signed for the updater and a `latest.json` manifest is
 # written for it — see docs/UPDATES.md.
 #
-# Local, not a GitHub Actions workflow, on purpose. Windows runners bill at
-# twice the rate and a cold build of this tree is about seventy minutes — a
-# tag-triggered workflow building both configurations would cost a few hundred
-# minutes per release on an account that has already nearly run out once. This
-# machine builds the same installers incrementally in a quarter of an hour.
-# When the planned self-hosted runner exists, this script is what that
-# workflow should call.
+# Local, not a GitHub Actions workflow, on purpose. The updater's signing key
+# stays on one machine, the checks before a release need a hardware GPU, which
+# hosted Windows runners lack, and a build that takes a hosted runner over an
+# hour takes a warm one here a quarter of that. A self-hosted runner's
+# workflow should call this script.
 #
 # Nothing here becomes public. The release is created as a draft, and a draft
 # does not even create its tag until it is published — so review the notes and
