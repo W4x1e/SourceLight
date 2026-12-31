@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, State};
 
 use super::common::{ai_models_dir, count, err, wait_while_developing};
+use super::tagging::{known_good_image, MAX_CONSECUTIVE_FAILURES};
 use crate::models::{Facets, Photo, PhotoFilter, ScanProgress, SearchVocabulary, GENRES};
 use crate::sync::lock_recover;
 use crate::{ai_models, db, gpu_gate, hardware, models, search, tagger, AppState, SearchCache};
@@ -425,6 +426,7 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
     }
     let conn = db::connect(&db_path).map_err(err)?;
     let mut model_gone = None;
+    let mut consecutive_failures = 0;
     // This thread decodes each preview and takes part in each model run, so
     // it gives way to the window like the model's own threads do
     // (`develop::ai::cpu_threads`).
@@ -438,18 +440,27 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
         // search typed while the library indexes needs it too, and waited
         // for every photo left — with the window frozen, while searches ran
         // on the main thread.
-        match std::fs::read(&image_path)
+        let embed = |bytes: &[u8]| {
+            // Before the model's lock, so a search typed meanwhile does
+            // not wait on the vision model too.
+            let _gpu = gpu_gate::GATE.local("search index");
+            with_embedder(&app, &state, |embedder| {
+                embedder
+                    .image_blob(bytes)
+                    .map_err(|e| format!("embedding {photo_id}: {e:#}"))
+            })
+        };
+        let embedded = std::fs::read(&image_path)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
-                // Before the model's lock, so a search typed meanwhile does
-                // not wait on the vision model too.
-                let _gpu = gpu_gate::GATE.local("search index");
-                with_embedder(&app, &state, |embedder| {
-                    embedder
-                        .image_blob(&bytes)
-                        .map_err(|e| format!("embedding {photo_id}: {e:#}"))
-                })
-            }) {
+                let embedded = embed(&bytes);
+                consecutive_failures = match embedded {
+                    Ok(_) => 0,
+                    Err(_) => consecutive_failures + 1,
+                };
+                embedded
+            });
+        match embedded {
             Ok(blob) => match db::set_embedding(&conn, photo_id, &blob) {
                 Ok(()) => indexed += 1,
                 Err(e) => eprintln!("index: cannot store embedding for {photo_id}: {e}"),
@@ -457,6 +468,20 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
             // The model went mid-run — deleted in Settings, now that the run
             // no longer holds it: every photo left would fail the same way.
             Err(e) if lock_recover(&state.search_embedder).is_none() => {
+                model_gone = Some(e);
+                break;
+            }
+            // Photo after photo failed, and so does a picture known to be
+            // fine: the model is broken (a graphics driver that reset), and
+            // would fail on every photo left. Dropped, so the next run loads it.
+            Err(e)
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES && {
+                    consecutive_failures = 0;
+                    embed(&known_good_image()).is_err()
+                } =>
+            {
+                *lock_recover(&state.search_embedder) = None;
+                search::forget_model();
                 model_gone = Some(e);
                 break;
             }

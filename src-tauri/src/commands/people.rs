@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::common::{ai_models_dir, count, err, wait_while_developing};
+use super::tagging::{known_good_image, MAX_CONSECUTIVE_FAILURES};
 use crate::models::ScanProgress;
 use crate::sync::lock_recover;
 use crate::{ai_models, backup, db, faces, gpu_gate, hardware, jobs, models, AppState};
@@ -125,7 +126,8 @@ pub(crate) fn analyze_faces(
     // Below normal priority, like the face models' own threads
     // (`develop::ai::cpu_threads`): this one decodes and takes part too.
     let _below_normal = hardware::BackgroundPriority::begin();
-    with_face_engine(&app, &state, |engine| {
+    let mut consecutive_failures = 0;
+    let ran = with_face_engine(&app, &state, |engine| {
         for (photo_id, image_path) in queue {
             wait_while_developing(&state, &cancel);
             if cancel.is_cancelled() {
@@ -144,9 +146,11 @@ pub(crate) fn analyze_faces(
                         .to_rgb8();
                     // Every face model for this photo in one turn.
                     let _gpu = gpu_gate::GATE.local("faces");
-                    let found = engine
-                        .detect_rgb(&rgb)
-                        .map_err(|e| format!("faces {photo_id}: {e:#}"))?;
+                    let found = engine.detect_rgb(&rgb).map_err(|e| {
+                        consecutive_failures += 1;
+                        format!("faces {photo_id}: {e:#}")
+                    })?;
+                    consecutive_failures = 0;
                     // Embed each face for people grouping when the embedder is
                     // present; a failed embed stores NULL for that face. It is
                     // counted and reported, never swallowed: a pass whose every
@@ -186,6 +190,16 @@ pub(crate) fn analyze_faces(
                     {
                         eprintln!("faces: cannot store for {photo_id}: {e}");
                     }
+                }
+                // Photo after photo failed, and so does a picture known to be
+                // fine: the model is broken, and would fail on all the rest.
+                Err(e) if consecutive_failures >= MAX_CONSECUTIVE_FAILURES => {
+                    consecutive_failures = 0;
+                    let _gpu = gpu_gate::GATE.local("faces");
+                    if engine.detect(&known_good_image()).is_err() {
+                        return Err(e);
+                    }
+                    eprintln!("faces: {e}");
                 }
                 // One odd file (or the pending decode) must not abort the run.
                 Err(e) => eprintln!("faces: {e}"),
@@ -238,7 +252,7 @@ pub(crate) fn analyze_faces(
             }
         }
         Ok(())
-    })?;
+    });
     // The face models go with the pass: only this pass uses them, and kept
     // they held about half a gigabyte (AuraFace's weights and its working
     // memory, measured on the CPU) for the rest of the session, on a PC
@@ -253,9 +267,15 @@ pub(crate) fn analyze_faces(
             phase: "done".into(),
             current: count(done),
             total: count(total),
-            message: if stopped { "Stopped" } else { "Faces analysed" }.into(),
+            message: if stopped || ran.is_err() {
+                "Stopped"
+            } else {
+                "Faces analysed"
+            }
+            .into(),
         },
     );
+    ran?;
     summary.photos = count(done);
     summary.stopped = stopped;
     Ok(summary)

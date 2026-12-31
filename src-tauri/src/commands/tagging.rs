@@ -86,7 +86,7 @@ async fn run_bounded<I, T, Fut>(
 }
 
 /// How many photos in a row a model may fail on before it is itself suspect.
-const MAX_CONSECUTIVE_FAILURES: usize = 5;
+pub(super) const MAX_CONSECUTIVE_FAILURES: usize = 5;
 
 /// How one photo of a batch ended, for [`run_batch`].
 #[derive(Debug, PartialEq)]
@@ -152,7 +152,7 @@ where
 
 /// A plain picture any working model can answer for, at the size photos are
 /// sent, so one too big for the graphics card's memory still counts as broken.
-fn known_good_image() -> Vec<u8> {
+pub(super) fn known_good_image() -> Vec<u8> {
     let img = image::RgbImage::from_fn(1280, 960, |x, y| {
         image::Rgb([(x / 5) as u8, (y / 4) as u8, 160])
     });
