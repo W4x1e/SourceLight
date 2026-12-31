@@ -609,12 +609,14 @@ pub fn rows_for_path(conn: &Connection, path: &str) -> Result<Vec<(i32, i32)>> {
     Ok(rows)
 }
 
+/// A row [`same_file_rows`] finds: `(path, (id, flag))`.
+pub type SameFileRow = (String, (i32, i32));
+
 /// Catalogue rows whose path is another name for `file`: the same file
 /// reached by a different path, by the file system's own identity (volume and
 /// file index), not by string. Candidates share its file name, which a share
 /// and its mapped drive, or two spellings of a drive root, always do.
-/// `(path, (id, flag))`.
-pub fn same_file_rows(conn: &Connection, file: &Path) -> Result<Vec<(String, (i32, i32))>> {
+pub fn same_file_rows(conn: &Connection, file: &Path) -> Result<Vec<SameFileRow>> {
     let mut all = same_file_rows_of(conn, &[file.to_string_lossy().to_string()])?;
     Ok(all.pop().unwrap_or_default())
 }
@@ -622,10 +624,7 @@ pub fn same_file_rows(conn: &Connection, file: &Path) -> Result<Vec<(String, (i3
 /// [`same_file_rows`] for each of `files`, in one pass over the catalogue: a
 /// file name can't be looked up whatever its case, so asking file by file read
 /// every photo each time.
-pub fn same_file_rows_of(
-    conn: &Connection,
-    files: &[String],
-) -> Result<Vec<Vec<(String, (i32, i32))>>> {
+pub fn same_file_rows_of(conn: &Connection, files: &[String]) -> Result<Vec<Vec<SameFileRow>>> {
     let mut by_name: std::collections::HashMap<String, Vec<usize>> = Default::default();
     for (i, file) in files.iter().enumerate() {
         if let Some(name) = Path::new(file).file_name() {
