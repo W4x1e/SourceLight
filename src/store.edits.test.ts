@@ -41,9 +41,9 @@ vi.mock("./lib/api", () => ({
     setDevelopStack: change("setDevelopStack", ([, stack]) => stack as Record<string, unknown>),
     // Moves the masks with the content, from the frame the edit is in now.
     reframeDevelop: change("reframeDevelop", ([, stack], was) => {
-      const next = stack as { geometry: { quarterTurns: number }; masks: { turned: number }[] };
+      const next = stack as { geometry: { quarterTurns: number }; masks: { components: { turned: number }[] }[] };
       const by = next.geometry.quarterTurns - (was.geometry as { quarterTurns: number }).quarterTurns;
-      return { ...next, masks: next.masks.map((m) => ({ turned: m.turned + by })) };
+      return { ...next, masks: next.masks.map((m) => ({ ...m, components: m.components.map((c) => ({ turned: c.turned + by })) })) };
     }),
     resetDevelop: change("resetDevelop", () => ({ exposure: 0 })),
     undoDevelop: change("undoDevelop", () => ({ exposure: 0 })),
@@ -152,13 +152,13 @@ describe("a command pressed while the next photo opens", () => {
 
 describe("one change at a time", () => {
   it("turns the masks as far as the photo when it is turned twice at once", async () => {
-    core.saved[1] = { geometry: { quarterTurns: 0 }, masks: [{ turned: 0 }], spots: [] };
+    core.saved[1] = { geometry: { quarterTurns: 0 }, masks: [{ components: [{ turned: 0 }] }], spots: [] };
     await st().openDevelop(1);
     const was = st().develop!.stack;
     const once = { ...was, geometry: { ...was.geometry, quarterTurns: 1 } } as typeof was;
     const twice = { ...was, geometry: { ...was.geometry, quarterTurns: 2 } } as typeof was;
     await Promise.all([st().adjust("Rotate", once, was), st().adjust("Rotate", twice, once)]);
-    expect(core.saved[1]).toMatchObject({ geometry: { quarterTurns: 2 }, masks: [{ turned: 2 }] });
+    expect(core.saved[1]).toMatchObject({ geometry: { quarterTurns: 2 }, masks: [{ components: [{ turned: 2 }] }] });
   });
 
   it("keeps a change that failed for the next one, and drops the banner once saved", async () => {
@@ -171,6 +171,15 @@ describe("one change at a time", () => {
     expect(core.saved[1]).toMatchObject({ exposure: 2, contrast: 0.3 });
     expect(st().developError).toBeNull();
   });
+});
+
+it("opens the photo again, and saves the change, once the core has lost it", async () => {
+  // Its graphics device went (a driver update): it began afresh, nothing open.
+  core.open = 0;
+  await st().adjust("Exposure", { exposure: 2 });
+  expect(core.saved[1]).toEqual({ exposure: 2, tag: "one" });
+  expect(st().develop).toMatchObject({ photoId: 1, stack: { exposure: 2 } });
+  expect(toast).not.toHaveBeenCalled();
 });
 
 it("says why when Undo fails", async () => {

@@ -111,6 +111,7 @@ export default function Develop() {
   const commitEdit = useStore((s) => s.adjust);
   const changeEdit = useStore((s) => s.changeEdit);
   const close = useStore((s) => s.closeDevelop);
+  const developLost = useStore((s) => s.developLost);
   const undo = useStore((s) => s.undoDevelop);
   const redo = useStore((s) => s.redoDevelop);
   const toggleAuto = useStore((s) => s.toggleAuto);
@@ -891,7 +892,7 @@ export default function Develop() {
   // The direct surface (lib/directCanvas): the photo drawn straight onto the
   // GPU beneath a transparent page, where the platform has it — the split
   // view too, both halves in one frame.
-  const directUp = useDirectSurface(useStore((s) => s.directCanvas));
+  const [directUp, directAgain] = useDirectSurface(useStore((s) => s.directCanvas));
   // Only over a photo: Develop can be up before one has loaded, and a
   // transparent page with nothing drawn beneath it is an empty window.
   const direct = directUp && develop !== null;
@@ -982,6 +983,7 @@ export default function Develop() {
           ? null
           : { zoom: f.zoom, cx: f.cx ?? 0.5, cy: f.cy ?? 0.5, width: f.width, height: f.height },
       ),
+    directAgain,
   );
 
   /** Zooming also re-clamps the pan, since zooming out narrows the legal range. */
@@ -1983,7 +1985,11 @@ export default function Develop() {
           className="flex shrink-0 flex-col border-l border-line bg-panel"
         >
           <>
-          <Histogram frame={develop.frame} draft={draft === committedDraft.current ? null : draft} />
+          <Histogram
+            frame={develop.frame}
+            draft={draft === committedDraft.current ? null : draft}
+            onNoPhoto={developLost}
+          />
           {/* A JPEG, PNG or TIFF: the camera has already rendered it,
               so blown highlights and blocked shadows are gone for good. */}
           {!develop.fromRaw && (

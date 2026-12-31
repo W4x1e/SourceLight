@@ -133,6 +133,9 @@ export interface DevelopSlice {
    *  or older than what is here: erase and noise reduction answer minutes
    *  after they were asked. */
   setDevelopInfo: (info: DevelopInfo) => void;
+  /** The core has no photo open though one is on screen: its graphics device
+   *  was lost and it began afresh. Opens the photo again. */
+  developLost: () => void;
   /** The photo Develop was last asked to open, which may not be open yet:
    *  stepping goes on from it, and a slower answer for another is dropped. */
   developWanted: number | null;
@@ -211,6 +214,35 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     }
   };
 
+  /** The photo being opened again after the core let go of it. */
+  let reopening: Promise<void> | null = null;
+  const reopen = (photoId: number): Promise<void> => {
+    reopening ??= api
+      .openDevelop(photoId)
+      .then((info) => get().setDevelopInfo(info))
+      .finally(() => (reopening = null));
+    return reopening;
+  };
+
+  /** Whether the page is on `photoId` and going nowhere else. */
+  const staying = (photoId: number) => {
+    const { develop, developWanted } = get();
+    return opening === null && develop?.photoId === photoId && developWanted === photoId;
+  };
+
+  /** Runs a change on `photoId`. Refused for a photo that is on screen and
+   *  staying there, the core has none open: its graphics device was lost and
+   *  it began afresh. The photo is opened again and the change sent again. */
+  const onPhoto = async <T,>(photoId: number, send: () => Promise<T>): Promise<T> => {
+    try {
+      return await send();
+    } catch (e) {
+      if (!isOtherPhoto(e) || !staying(photoId)) throw e;
+      await reopen(photoId);
+      return send();
+    }
+  };
+
   const open = async (photoId: number) => {
     // The photo asked for last wins: stepping fast asks for several
     // before the first is open, and an answer for one since passed over
@@ -240,6 +272,8 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       developTouched.add(photoId);
       const previous = lastOpened !== null && lastOpened !== photoId ? { previousDevelopId: lastOpened } : {};
       lastOpened = photoId;
+      // Its sliders show the edit as saved, not a change that failed before.
+      unsaved = null;
       set({ develop: opened, lightboxIndex: null, ...previous });
     } catch (e) {
       if (get().developWanted !== photoId || String(e).includes("superseded by a later open")) return;
@@ -273,6 +307,14 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       const shown = get().develop;
       if (shown?.photoId !== info.photoId || info.frame < shown.frame) return;
       set({ develop: info });
+    },
+
+    developLost: () => {
+      const photoId = get().develop?.photoId;
+      if (photoId === undefined || !staying(photoId)) return;
+      reopen(photoId).catch((e) => {
+        if (staying(photoId)) set({ developError: errorText(e) });
+      });
     },
 
     developWanted: null,
@@ -328,7 +370,9 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
               ((next.masks?.length ?? 0) > 0 || (next.spots?.length ?? 0) > 0) &&
               same(next.masks, now.masks) &&
               same(next.spots, now.spots);
-            return reframed ? api.reframeDevelop(photoId, label, next) : api.setDevelopStack(photoId, label, next);
+            return onPhoto(photoId, () =>
+              reframed ? api.reframeDevelop(photoId, label, next) : api.setDevelopStack(photoId, label, next),
+            );
           },
           (info) => show(photoId, info),
         );
@@ -345,7 +389,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       if (photoId === null) return;
       try {
         await inTurn(
-          () => send(photoId),
+          () => onPhoto(photoId, () => send(photoId)),
           (info) => show(photoId, info),
         );
       } catch (e) {
@@ -378,12 +422,12 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
               const dst = restored as Record<string, number>;
               const src = active.before as unknown as Record<string, number>;
               for (const f of AUTO_FIELDS) dst[f] = src[f]!;
-              return api.setDevelopStack(photoId, "Auto off", restored);
+              return onPhoto(photoId, () => api.setDevelopStack(photoId, "Auto off", restored));
             }
             // Otherwise apply (fresh, snapshotting whatever's current — so a manual
             // edit since the last Auto is never discarded, just re-based).
             before = dev.stack;
-            return api.autoAllDevelop(photoId);
+            return onPhoto(photoId, () => api.autoAllDevelop(photoId));
           },
           (info) => {
             if (!info) return;
@@ -423,7 +467,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       try {
         let copy!: DevelopInfo;
         await inTurn(
-          () => api.saveDevelopAsCopy(original, name),
+          () => onPhoto(original, () => api.saveDevelopAsCopy(original, name)),
           (info) => {
             copy = info;
             // The session now follows the copy, so the info that comes back is

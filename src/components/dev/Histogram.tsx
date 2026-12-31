@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { useLatestFrame } from "../../lib/useLatestFrame";
 import { t, formatNumber } from "../../i18n";
@@ -47,7 +47,19 @@ const clip = (v: number | null | undefined) =>
 const clipPct = (v: number | null | undefined) =>
   formatNumber((v ?? 0) / 100, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-export default function Histogram({ frame, draft }: { frame: number; draft: EditStack | null }) {
+export default function Histogram({
+  frame,
+  draft,
+  onNoPhoto,
+}: {
+  frame: number;
+  draft: EditStack | null;
+  /** The core has no photo open. Asked for beside every frame, so this is
+   *  where that shows first. */
+  onNoPhoto?: () => void;
+}) {
+  const noPhoto = useRef(onNoPhoto);
+  noPhoto.current = onNoPhoto;
   const [data, setData] = useState<HistogramData | null>(null);
   const [asked, settled] = useLatestFrame(draft ? `draft ${JSON.stringify(draft)}` : `frame ${frame}`);
 
@@ -59,7 +71,9 @@ export default function Histogram({ frame, draft }: { frame: number; draft: Edit
       .developHistogram(draftAsked)
       .then(setData)
       // A failed histogram must never take the panel down — leave the last one up.
-      .catch(() => {})
+      .catch((e) => {
+        if (String(e).includes("no photo is open")) noPhoto.current?.();
+      })
       .finally(settled);
   }, [asked, settled]);
 

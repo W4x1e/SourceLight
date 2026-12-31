@@ -17,6 +17,15 @@ use crate::raw::decoder::RawDecoder;
 /// How many photos' histories are kept for going back to.
 const KEPT_HISTORIES: usize = 50;
 
+/// Preview-frame counter, **shared across photos**, and across editors when
+/// one is made afresh. The frame number is a cache-buster in the preview URL, so
+/// it must never repeat for a different render — including when a new photo is
+/// opened. Resetting it per photo made switching to a freshly-opened photo reuse
+/// the previous photo's URL, and the webview served the stale cached image (the
+/// filmstrip looked dead). The page also takes the larger for the newer, so
+/// starting again at nothing had it drop every answer.
+static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// GPU context plus whichever photo is open.
 ///
 /// The GPU and pipeline are built on first use rather than at startup: someone
@@ -34,13 +43,6 @@ pub struct DevelopState {
     /// `develop://` handler, on a webview thread, never touches a swapchain.
     direct: Option<Box<dyn Presenter>>,
     open: Option<OpenPhoto>,
-    /// Monotonic preview-frame counter, **shared across photos**. The frame
-    /// number is a cache-buster in the preview URL, so it must never repeat for a
-    /// different render — including when a new photo is opened. Resetting it per
-    /// photo made switching to a freshly-opened photo reuse the previous photo's
-    /// URL, and the webview served the stale cached image (the filmstrip looked
-    /// dead).
-    frame_seq: u32,
     /// The histories of photos left this session, so going back to one
     /// keeps its undo steps rather than starting again at "Open".
     /// Most recent last; bounded by [`KEPT_HISTORIES`].
@@ -265,7 +267,6 @@ impl DevelopState {
             presenter,
             direct: None,
             open: None,
-            frame_seq: 0,
             left: Vec::new(),
             draft: None,
             draft_seq: 0,
@@ -546,8 +547,19 @@ impl DevelopState {
 
     /// The next never-before-used preview-frame number.
     fn next_frame(&mut self) -> u32 {
-        self.frame_seq = self.frame_seq.wrapping_add(1);
-        self.frame_seq
+        FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    /// The histories to go back to, the open photo's among them, for the
+    /// editor that replaces this one when its graphics device is lost.
+    pub fn take_histories(&mut self) -> Vec<(i32, History)> {
+        self.leave();
+        std::mem::take(&mut self.left)
+    }
+
+    /// Takes over what [`Self::take_histories`] gave.
+    pub fn set_histories(&mut self, left: Vec<(i32, History)>) {
+        self.left = left;
     }
 
     /// Turns the direct surface on (`Some`) or off, keeping the open photo
