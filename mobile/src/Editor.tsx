@@ -4,7 +4,7 @@ import { t, type Key } from "../../src/i18n";
 import { Icon, type IconName } from "../../src/lib/icons";
 import { fromView, toView } from "../../src/lib/cropView";
 import CropOverlay from "../../src/components/CropOverlay";
-import { DEFAULT_STACK, FULL_FRAME, withStackDefaults, type Stack } from "../../src/types";
+import { DEFAULT_STACK, withStackDefaults, type Stack } from "../../src/types";
 import { api, editFrameUrl, type DevicePhoto, type LookInfo, type PresetGroupInfo } from "./api";
 import { pushStep } from "./back";
 import {
@@ -66,8 +66,9 @@ export function libraryEditError(e: unknown): string {
  *  photo. */
 type View = { k: number; cx: number; cy: number };
 const WHOLE: View = { k: 1, cx: 0.5, cy: 0.5 };
-/** A frame being asked for: the edit, how sharp, and zoomed in how far. */
-type Want = { stack: object; settled: boolean; view?: View };
+/** A frame being asked for: the edit, how sharp, zoomed in how far, and
+ *  whether uncropped. */
+type Want = { stack: object; settled: boolean; view?: View; whole: boolean };
 /** What a frame on the canvas shows: its pixels, its size on screen when
  *  zoomed (fitted to the area otherwise), and the view it was drawn at. */
 type Frame = { width: number; height: number; css: { width: number; height: number } | null; view: View };
@@ -279,6 +280,7 @@ export default function Editor({
         asked.settled ? 85 : 70,
         asked.stack,
         asked.view,
+        asked.whole,
       );
       const res = await fetch(url);
       if (!res.ok) {
@@ -319,11 +321,8 @@ export default function Editor({
 
   const show = useCallback(
     (s: object, settled: boolean) => {
-      const framed = s as Partial<Stack>;
-      const view =
-        croppingRef.current && framed.geometry ? { ...framed, geometry: { ...framed.geometry, crop: FULL_FRAME } } : s;
       const zoomed = viewRef.current.k > 1.001 ? viewRef.current : undefined;
-      want.current = { stack: view, settled, view: zoomed };
+      want.current = { stack: s, settled, view: zoomed, whole: croppingRef.current };
       void pump();
     },
     [pump],
@@ -784,7 +783,11 @@ export default function Editor({
   // off. Undo brings it all back.
   const resetAll = () => {
     const s = current();
-    if (s) change({ ...DEFAULT_STACK, version: s.version, masks: s.masks, spots: s.spots, erases: s.erases }, true);
+    if (!s) return;
+    // The crop goes too, and with it what a zoomed view shows.
+    viewRef.current = WHOLE;
+    setViewState(WHOLE);
+    change({ ...DEFAULT_STACK, version: s.version, masks: s.masks, spots: s.spots, erases: s.erases }, true);
   };
 
   // The frame's size on screen: a zoomed one at the size it was drawn for,

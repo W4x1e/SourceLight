@@ -175,6 +175,16 @@ pub fn reframe_kept(
     }
 }
 
+/// `stack` from an editor with no masks or spots of its own to change, the
+/// phone's, with those of the edit it was made on, `now`, kept on the content.
+/// It sends back the ones it was given, which are where an earlier framing put
+/// them.
+pub fn keep_local(stack: &mut EditStack, now: &EditStack, width: u32, height: u32) {
+    stack.masks = now.masks.clone();
+    stack.spots = now.spots.clone();
+    reframe(stack, &now.geometry, width, height);
+}
+
 /// `stack` with its crop released to the whole frame, still turned, flipped
 /// and straightened, its masks and spots kept on the content: what the crop
 /// tool shows.
@@ -313,6 +323,40 @@ mod tests {
             feather: 0.5,
             heal: true,
         }
+    }
+
+    /// The phone crops twice, sending back the mask it opened with each time:
+    /// the mask stays on the subject.
+    #[test]
+    fn a_crop_from_an_editor_with_stale_masks_keeps_them_on_the_subject() {
+        let opened = with(
+            spot(0.6, 0.4, 0.02),
+            MaskShape::Linear {
+                x1: 0.6,
+                y1: 0.4,
+                x2: 0.6,
+                y2: 0.8,
+            },
+        );
+        let subject = image_of(&opened.geometry, (0.6, 0.4));
+        let mut now = opened.clone();
+        for crop in [cropped(0.2, 0.1, 0.7, 0.6), cropped(0.4, 0.2, 0.5, 0.5)] {
+            let mut sent = EditStack {
+                geometry: crop,
+                ..opened.clone()
+            };
+            keep_local(&mut sent, &now, W, H);
+            now = sent;
+        }
+        let s = &now.spots[0];
+        assert!(close(
+            image_of(&now.geometry, (s.target_x, s.target_y)),
+            subject
+        ));
+        let MaskShape::Linear { x1, y1, .. } = now.masks[0].components[0].shape else {
+            unreachable!()
+        };
+        assert!(close(image_of(&now.geometry, (x1, y1)), subject));
     }
 
     /// A spot and a radial on a subject, then a

@@ -648,6 +648,9 @@ and refuses to draft a release without one.
   the whole photo back at once.
 - LUT files with an accented or © character in an older encoding, or saved by an editor
   that marks its text files, can be imported. They were refused as unreadable.
+- Cropping, straightening, turning or resetting a photo on the phone keeps the masks and
+  retouching made on the computer on what they were put on. They stayed in place in the
+  frame, so a mask on a face landed beside it, on the phone and the computer.
 
 ## [0.2.1] - 2026-10-02
 
