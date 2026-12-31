@@ -717,6 +717,9 @@ and refuses to draft a release without one.
   and its place has a long name.
 - Escape with the composition grid's list open closes the list. It closed the Lightbox or
   Compare underneath and left the list no way to be put away but choosing from it.
+- The arrow keys work in the grid again after closing a photo's right-click menu or the
+  command palette, and move through that menu when the right-click also selected the photo.
+  The library menu, keyword menu, date picker and Add to collection list give focus back too.
 
 ## [0.2.1] - 2026-10-02
 

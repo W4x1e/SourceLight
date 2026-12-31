@@ -4,7 +4,7 @@ import { ensureAi } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
 import { describePeopleRun, findPeople, followMerge, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
-import { scrimOpen, useEscape, useModal } from "../lib/useEscape";
+import { scrimOpen, useEscape, useModal, useReturnFocus } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { Icon } from "../lib/icons";
 import { confirm, toast } from "../lib/dialogs";
@@ -118,6 +118,7 @@ function MoreMenu({
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useEscape(open, close);
+  useReturnFocus(open, ref);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
