@@ -58,6 +58,7 @@ export default {
   "settings.phone.allowMessage": "Podrá ver esta biblioteca, incluidas las personas y los lugares, cambiar valoraciones, marcas y ediciones, y añadir fotos y rutas GPS.",
   "settings.phone.allow": "Permitir",
   "settings.phone.decline": "Rechazar",
+  "settings.phone.tooLate": "«{name}» ya no estaba esperando y no se ha vinculado. Crea un código nuevo y vuelve a escanearlo.",
   "settings.version": "Versión {version}",
   "settings.ai.pill.readyWhenNeeded": "Listo cuando se necesite",
   "settings.ai.pill.offDetail": "Nada se ejecuta hasta que lo actives",

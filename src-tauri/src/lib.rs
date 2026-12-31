@@ -259,6 +259,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::app::on_battery,
         commands::app::take_opened_folders,
         commands::app::check_for_update,
+        commands::app::download_update,
         commands::app::install_update,
         commands::phone::phone_outbox_start,
         commands::phone::phone_outbox_queue,

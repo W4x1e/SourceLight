@@ -44,9 +44,11 @@ export const commands = {
 	 *  a check the user asked for says what went wrong.
 	 */
 	checkForUpdate: () => typedError<UpdateCheck, string>(__TAURI_INVOKE("check_for_update")),
+	/**  Downloads and verifies the newer release, for [`install_update`]. */
+	downloadUpdate: () => typedError<null, string>(__TAURI_INVOKE("download_update")),
 	/**
-	 *  Downloads, verifies and runs the newer release. On Windows the installer
-	 *  takes over and this process exits.
+	 *  Runs the release [`download_update`] fetched. On Windows the installer takes
+	 *  over and this process exits.
 	 */
 	installUpdate: () => typedError<null, string>(__TAURI_INVOKE("install_update")),
 	/**
@@ -82,8 +84,11 @@ export const commands = {
 	startPhonePairing: () => typedError<PhonePairing, string>(__TAURI_INVOKE("start_phone_pairing")),
 	/**  Retires the pairing code on screen. */
 	cancelPhonePairing: () => typedError<null, string>(__TAURI_INVOKE("cancel_phone_pairing")),
-	/**  The answer to a `phone-pair-request` event. */
-	answerPhonePairing: (phone: string, allow: boolean) => __TAURI_INVOKE<void>("answer_phone_pairing", { phone, allow }),
+	/**
+	 *  The answer to a `phone-pair-request` event. False when it came too late: the
+	 *  phone was told no, two minutes after asking.
+	 */
+	answerPhonePairing: (phone: string, allow: boolean) => __TAURI_INVOKE<boolean>("answer_phone_pairing", { phone, allow }),
 	/**  Forgets a paired phone; it is refused from its next request. */
 	removePhone: (phone: string) => typedError<PhoneLinkStatus, string>(__TAURI_INVOKE("remove_phone", { phone })),
 	/**
@@ -438,10 +443,13 @@ export const commands = {
 	setCollectionGroup: (id: number, smart: boolean, groupId: number | null) => typedError<null, string>(__TAURI_INVOKE("set_collection_group", { id, smart, groupId })),
 	/**  Moves photos within a collection's own order, before another or to the end. */
 	moveInCollection: (collectionId: number, photoIds: number[], before: number | null) => typedError<null, string>(__TAURI_INVOKE("move_in_collection", { collectionId, photoIds, before })),
-	/**  What the photos in view say about how they were made. */
-	insights: (filter: PhotoFilter) => typedError<Insights, string>(__TAURI_INVOKE("insights", { filter })),
+	/**
+	 *  What the photos in view say about how they were made. `similar` is a Similar
+	 *  view's photos, which no filter describes.
+	 */
+	insights: (filter: PhotoFilter, similar: number[] | null) => typedError<Insights, string>(__TAURI_INVOKE("insights", { filter, similar })),
 	/**  What each of these lenses took, among the photos in view. */
-	lensKeywords: (filter: PhotoFilter, lenses: string[]) => typedError<LensKeywords[], string>(__TAURI_INVOKE("lens_keywords", { filter, lenses })),
+	lensKeywords: (filter: PhotoFilter, similar: number[] | null, lenses: string[]) => typedError<LensKeywords[], string>(__TAURI_INVOKE("lens_keywords", { filter, similar, lenses })),
 	/**  Photos in view by month, or by day between two dates. */
 	timeline: (filter: PhotoFilter, dayFrom: string | null, dayTo: string | null) => typedError<TimelineBar[], string>(__TAURI_INVOKE("timeline", { filter, dayFrom, dayTo })),
 	/**  One photo's own title, caption and rights. */

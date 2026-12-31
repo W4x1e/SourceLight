@@ -669,6 +669,21 @@ and refuses to draft a release without one.
 - Cropping, straightening, turning or resetting a photo on the phone keeps the masks and
   retouching made on the computer on what they were put on. They stayed in place in the
   frame, so a mask on a face landed beside it, on the phone and the computer.
+- Browse filtered on a person who is merged into another shows who they are now. It
+  came back empty, for an unnamed person.
+- Renaming someone to a name another person has asks once whether they are the same.
+  It could ask again about merging two different names.
+- Tag now, pressed as automatic tagging starts, no longer tags the same photos twice.
+- Activity counts the library's photos as a scan adds them and as photos are deleted,
+  and offers Re-tag everything whatever the grid is filtered to. One virtual copy hid
+  it for good.
+- Insights opened on a Similar view counts those photos, not the whole library.
+- Allowing a phone more than two minutes after it asked says it is not paired and to
+  make a new code. It did nothing.
+- Installing an update asks again about an export or import started while it
+  downloaded, instead of cutting it off.
+- A rating or edit waiting on a phone for a photo deleted on the computer can't reach
+  the next photo added there.
 
 ## [0.2.1] - 2026-10-02
 

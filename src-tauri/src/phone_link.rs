@@ -776,12 +776,18 @@ pub async fn cancel_pairing(state: &State) {
     let _ = state;
 }
 
-/// The person at the desktop's answer to a `phone-pair-request`.
-pub fn answer_pairing(state: &State, phone: &str, allow: bool) {
+/// The person at the desktop's answer to a `phone-pair-request`. False when the
+/// phone is no longer waiting for one.
+pub fn answer_pairing(state: &State, phone: &str, allow: bool) -> bool {
     #[cfg(feature = "phone-link")]
-    state.live.answer(phone, allow);
+    {
+        state.live.answer(phone, allow)
+    }
     #[cfg(not(feature = "phone-link"))]
-    let _ = (state, phone, allow);
+    {
+        let _ = (state, phone, allow);
+        false
+    }
 }
 
 /// Forgets a phone. It is refused from its very next request.
@@ -969,10 +975,11 @@ mod live {
             lock_recover(&self.pending).clear();
         }
 
-        pub fn answer(&self, phone: &str, allow: bool) {
-            if let Some(tx) = lock_recover(&self.pending).remove(phone) {
-                let _ = tx.send(allow);
-            }
+        pub fn answer(&self, phone: &str, allow: bool) -> bool {
+            // Sending fails once the link has given up on an answer.
+            lock_recover(&self.pending)
+                .remove(phone)
+                .is_some_and(|tx| tx.send(allow).is_ok())
         }
 
         pub fn forget(&self, phone: &str) {

@@ -58,6 +58,7 @@ export default {
   "settings.phone.allowMessage": "Es kann dann diese Bibliothek mit Personen und Orten sehen, Bewertungen, Markierungen und Bearbeitungen ändern und Fotos und GPS-Tracks hinzufügen.",
   "settings.phone.allow": "Erlauben",
   "settings.phone.decline": "Ablehnen",
+  "settings.phone.tooLate": "„{name}“ hat nicht mehr gewartet und ist nicht gekoppelt. Erstellen Sie einen neuen Code und scannen Sie ihn erneut.",
   "settings.version": "Version {version}",
   "settings.ai.pill.readyWhenNeeded": "Bei Bedarf bereit",
   "settings.ai.pill.offDetail": "Nichts läuft, bis Sie es einschalten",

@@ -58,6 +58,7 @@ export default {
   "settings.phone.allowMessage": "Il pourra voir cette bibliothèque, personnes et lieux compris, modifier les notes, les marqueurs et les retouches, et ajouter des photos et des traces GPS.",
   "settings.phone.allow": "Autoriser",
   "settings.phone.decline": "Refuser",
+  "settings.phone.tooLate": "« {name} » n'attendait plus et n'est pas associé. Créez un nouveau code et scannez-le à nouveau.",
   "settings.version": "Version {version}",
   "settings.ai.pill.readyWhenNeeded": "Prête au besoin",
   "settings.ai.pill.offDetail": "Rien ne s’exécute tant que vous ne l’activez pas",

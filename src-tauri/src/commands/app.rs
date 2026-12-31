@@ -176,12 +176,19 @@ pub(crate) fn third_party_licences(app: AppHandle) -> Result<String, String> {
         .map_err(|e| err(anyhow::Error::new(e).context(format!("cannot read {}", path.display()))))
 }
 
-/// Downloads, verifies and runs the newer release. On Windows the installer
-/// takes over and this process exits.
+/// Downloads and verifies the newer release, for [`install_update`].
 #[tauri::command]
 #[specta::specta]
-pub(crate) async fn install_update(app: AppHandle) -> Result<(), String> {
-    updates::install(&app).await
+pub(crate) async fn download_update(app: AppHandle) -> Result<(), String> {
+    updates::download(&app).await
+}
+
+/// Runs the release [`download_update`] fetched. On Windows the installer takes
+/// over and this process exits.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn install_update(app: AppHandle) -> Result<(), String> {
+    updates::install(&app)
 }
 
 /// Whether the machine is on its battery (`hardware::on_battery`); unknown is

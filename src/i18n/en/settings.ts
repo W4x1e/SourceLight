@@ -57,6 +57,7 @@ export default {
   "settings.phone.allowMessage": "It will be able to see this library, its people and places included, change ratings, flags and edits, and add photos and GPS tracks.",
   "settings.phone.allow": "Allow",
   "settings.phone.decline": "Decline",
+  "settings.phone.tooLate": "“{name}” had stopped waiting and isn't paired. Make a new code and scan it again.",
   "settings.version": "Version {version}",
   "settings.ai.pill.readyWhenNeeded": "Ready when needed",
   "settings.ai.pill.offDetail": "Nothing runs until you turn it on",

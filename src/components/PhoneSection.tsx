@@ -4,7 +4,7 @@ import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
 import { t, type Key } from "../i18n";
 import { api } from "../lib/api";
 import { describeDay } from "../lib/captureTime";
-import { confirm } from "../lib/dialogs";
+import { confirm, toast } from "../lib/dialogs";
 import type { PhoneImportFolder, PhoneLinkStatus, PhonePairing, PhonePairRequest } from "../bindings";
 import OnOff from "./OnOff";
 
@@ -91,7 +91,9 @@ export default function PhoneSection() {
         confirmLabel: t("settings.phone.allow"),
         cancelLabel: t("settings.phone.decline"),
       });
-      await api.answerPhonePairing(phone.id, allow);
+      const waiting = await api.answerPhonePairing(phone.id, allow);
+      // Allowed too late, it did nothing, and no phone appeared in the list.
+      if (allow && !waiting) toast(t("settings.phone.tooLate", { name: phone.deviceName }), "error");
       // The code is spent either way.
       setPairing(null);
       refresh();
