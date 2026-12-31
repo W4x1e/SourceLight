@@ -585,6 +585,8 @@ and refuses to draft a release without one.
 - A phone that was removed on the computer can be paired again without forgetting
   the computer first, which threw away the ratings and edits waiting to send.
   Forget computer now says so when there are any.
+- The phone's "Can't reach" banner no longer comes and goes every ten seconds, moving
+  the photos under it, while the computer is off.
 
 ## [0.2.1] - 2026-10-02
 

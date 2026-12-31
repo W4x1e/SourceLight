@@ -88,8 +88,10 @@ export function LinkProvider({
   connRef.current = conn;
   // One at a time: the ticks, Sync now and connecting don't overlap.
   const busy = useRef(false);
-  const connect = useCallback(async () => {
-    setConn({ state: "connecting" });
+  const connect = useCallback(async (shown: boolean) => {
+    // A quiet try still reads as out of reach until it gets through: the
+    // library's banner went and came back with every one.
+    if (shown) setConn({ state: "connecting" });
     try {
       const c = await api.connect();
       setConn({ state: "syncing" });
@@ -106,7 +108,7 @@ export function LinkProvider({
       busy.current = true;
       try {
         if (connRef.current.state === "down" || connRef.current.state === "connecting") {
-          await connect();
+          await connect(shown);
           return;
         }
         if (shown) setConn({ state: "syncing" });
@@ -126,7 +128,7 @@ export function LinkProvider({
   useEffect(() => {
     if (!paired) return;
     busy.current = true;
-    void connect().finally(() => (busy.current = false));
+    void connect(true).finally(() => (busy.current = false));
     const timer = window.setInterval(() => void sync(false), TICK_MS);
     return () => window.clearInterval(timer);
   }, [paired, connect, sync]);
