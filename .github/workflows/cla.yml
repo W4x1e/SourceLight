@@ -5,6 +5,13 @@
 # request from a fork, so the CLA check can comment and set a status. That is
 # safe here only because this job never checks out or runs the pull request's
 # code. Keep it that way.
+#
+# Since 2 December 2026 GitHub refuses pull_request_target in a public
+# repository unless a policy there allows it, and a refused run ends in
+# `startup_failure` with no log. Nothing in this file can allow it: the policy
+# is made under Settings > Actions > Policies, active, for this workflow file
+# alone, with "Restrict events" allowing the two events below.
+# https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution
 name: CLA
 
 on:
