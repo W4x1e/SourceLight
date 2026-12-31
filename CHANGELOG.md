@@ -567,6 +567,8 @@ and refuses to draft a release without one.
   backwards.
 - A diagonal gradient mask stays put when a crop changes the photo's shape. It
   swung round to another angle.
+- Auto and Auto white balance leave your own white balance alone on a photo with
+  nothing grey to judge by. They set it back to zero.
 
 ## [0.2.1] - 2026-10-02
 
