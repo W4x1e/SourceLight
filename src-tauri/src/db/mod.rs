@@ -123,9 +123,10 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     forget_retired_settings(&conn)?;
     repair_drive_roots(&conn)?;
-    // A restored catalogue can name previews deleted since it was backed up:
-    // the next scan makes them again.
-    if restored {
+    // A restored catalogue can name previews deleted since it was backed up,
+    // and one copied from another computer names that one's folder: the next
+    // scan makes them again.
+    if restored || previews_are_elsewhere(&conn)? {
         ask_for_missing_previews(&conn);
     }
     // An optimisation, not a precaution: a catalogue that cannot be analysed
@@ -170,6 +171,21 @@ fn ask_for_missing_previews(conn: &Connection) {
     if let Err(e) = rederive_missing(conn) {
         eprintln!("could not check the restored catalogue's previews: {e:#}");
     }
+}
+
+/// Whether the catalogue's thumbnails are in a folder this computer hasn't got.
+fn previews_are_elsewhere(conn: &Connection) -> Result<bool> {
+    let one: Option<String> = conn
+        .query_row(
+            "SELECT thumb_path FROM photos WHERE thumb_path IS NOT NULL LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(one
+        .as_deref()
+        .and_then(|p| Path::new(p).parent())
+        .is_some_and(|dir| !dir.exists()))
 }
 
 /// Reads the whole schema: where this catalogue's damage was, and cheap.
