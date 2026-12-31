@@ -640,10 +640,12 @@ and refuses to draft a release without one.
 - A photo over 256 MB sent to or added from a phone no longer stops everything after it
   from syncing. Send to phone says which can't go, and the phone marks the photo
   as not added.
-- Photos given another photo's settings with Copy to selected show their new look in the
-  grid. They kept the old one until the library was reloaded.
+- Settings copied to other selected photos from Develop show in the grid at once. Those
+  photos kept their old look until the library was reloaded.
 - Undoing a crop or pasting one while something is selected to erase clears the
   selection. It stayed where it was in the frame, and Erase took out something else.
+- AI noise reduction shows on the photo as it works on a Mac too, and cancelling it puts
+  the whole photo back at once.
 
 ## [0.2.1] - 2026-10-02
 

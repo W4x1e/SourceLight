@@ -985,7 +985,9 @@ export default function Develop() {
           draft: draft === committedDraft.current ? null : draft,
         }
       : null,
-    develop?.frame ?? 0,
+    // Not only the edit's own: AI noise reduction's looks are frames too, and
+    // drawn by number alone they never reached the surface.
+    frame,
     // As with the images: the mask overlay follows the frame on screen, not
     // the one asked for.
     (f) =>
