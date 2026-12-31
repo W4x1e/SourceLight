@@ -161,6 +161,21 @@ describe("one change at a time", () => {
     expect(core.saved[1]).toMatchObject({ geometry: { quarterTurns: 2 }, masks: [{ components: [{ turned: 2 }] }] });
   });
 
+  it("keeps the masks on the photo when one's slider moves before a turn is answered", async () => {
+    const mask = (name: string) => ({ name, components: [{ turned: 0 }] });
+    core.saved[1] = { geometry: { quarterTurns: 0 }, masks: [mask("Sky"), mask("Face")], spots: [] };
+    await st().openDevelop(1);
+    const was = st().develop!.stack;
+    const turned = { ...was, geometry: { ...was.geometry, quarterTurns: 1 } } as typeof was;
+    const brighter = { ...was.masks![1]!, adjustments: { exposure: 1 } };
+    const moved = { ...turned, masks: [was.masks![0]!, brighter] } as typeof was;
+    await Promise.all([st().adjust("Rotate", turned, was), st().adjust("Exposure", moved, turned)]);
+    expect(core.saved[1]!.masks).toEqual([
+      { name: "Sky", components: [{ turned: 1 }] },
+      { name: "Face", components: [{ turned: 1 }], adjustments: { exposure: 1 } },
+    ]);
+  });
+
   it("keeps a change that failed for the next one, and drops the banner once saved", async () => {
     core.hold = () => Promise.reject(new Error("database is locked"));
     await st().adjust("Exposure", { exposure: 2 });

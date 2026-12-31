@@ -3,7 +3,7 @@ import { errorText } from "../lib/aiReady";
 import type { Group } from "../bindings";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
-import type { DevelopInfo, EditStack, Photo } from "../types";
+import { maskComponents, type DevelopInfo, type EditStack, type Mask, type Photo } from "../types";
 import type { Slice, State } from "./types";
 
 /**
@@ -74,6 +74,22 @@ export function changedFields<T extends Partial<EditStack>>(was: Partial<EditSta
   return Object.fromEntries(
     Object.entries(now).filter(([k, v]) => !same(v, was[k as keyof EditStack])),
   ) as Partial<T>;
+}
+
+/**
+ * `edited`, a change to the masks `was`, made on `now`: the same masks, carried
+ * to a new framing by an answer that came after the change was begun. One whose
+ * shape the change left alone takes the shape it has now. A turn of the photo
+ * and a mask's slider straight after put every mask back where it was before
+ * the turn.
+ */
+export function masksOnto(edited: Mask[], was: Mask[], now: Mask[]): Mask[] {
+  const rest = (m: Mask) => ({ ...m, components: null });
+  if (same(was, now) || was.length !== now.length || !was.every((m, i) => same(rest(m), rest(now[i]!)))) return edited;
+  return edited.map((m) => {
+    const i = was.findIndex((w) => same(maskComponents(w), maskComponents(m)));
+    return i < 0 ? m : { ...m, components: now[i]!.components };
+  });
 }
 
 /** The photos Develop steps through and shows along its foot: the set it was
@@ -369,6 +385,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
             const now =
               shown?.photoId === photoId ? shown.stack : answered?.photoId === photoId ? answered.stack : from.stack;
             const next = { ...now, ...(unsaved?.photoId === photoId ? unsaved.fields : {}), ...changed };
+            if (changed.masks) next.masks = masksOnto(changed.masks, (base ?? from.stack).masks ?? [], now.masks ?? []);
             // A new framing, with the masks and spots as they were: they are
             // carried along with the content. They used to stay put in the
             // frame while the photo moved under them.

@@ -29,6 +29,7 @@ import {
   developSubject,
   editsPending,
   editsSettled,
+  masksOnto,
 } from "../store";
 import { t, formatList } from "../i18n";
 import type {
@@ -1039,6 +1040,7 @@ export default function Develop() {
     // A slider moved, or a dab painted, since the last commit goes on top. It
     // was thrown away, and letting go then committed the old value.
     const moved = here ? changedFields(draftBase.current, draftRef.current) : {};
+    if (moved.masks) moved.masks = masksOnto(moved.masks, draftBase.current.masks, committed.masks);
     draftPhoto.current = develop.photoId;
     draftBase.current = committed;
     committedDraft.current = committed;
@@ -1599,6 +1601,10 @@ export default function Develop() {
     (k) => k !== "version" && !same(draft[k], DEFAULT_STACK[k]),
   );
 
+  // A turn or crop not answered yet: the masks and spots are not where the
+  // photo will have them, so there is nothing to take hold of until they are.
+  const reframing = editsPending() && !same(draft.geometry, develop.stack.geometry);
+
   // Per-group "modified" flags, for the header dots.
   const nz = (...v: number[]) => v.some((x) => x !== 0);
   const mod = {
@@ -1804,7 +1810,7 @@ export default function Develop() {
               />
             )}
 
-            {masking && selMask && selComp && (
+            {masking && selMask && selComp && !reframing && (
               <MaskOverlay
                 // Masks live in the cropped output's UV; the overlay places that
                 // frame using the live view, so handles track zoom and pan.
@@ -1924,7 +1930,7 @@ export default function Develop() {
               </div>
             )}
 
-            {spotting && !erasing && (
+            {spotting && !erasing && !reframing && (
               <SpotOverlay
                 frameAspect={develop.width / develop.height}
                 spots={spots}
