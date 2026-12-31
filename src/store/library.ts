@@ -340,7 +340,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       .then(() => get().analyseNewPhotos());
     // A catalogue backup a day, taken in the background. The catalogue is
     // the only copy of everything decided in it.
-    if (get().autoBackup) void api.backupCatalogueIfDue().catch(() => undefined);
+    void get().takeDailyBackup();
   },
 
   reload: async () => {

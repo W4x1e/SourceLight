@@ -310,6 +310,8 @@ describe("focusBand", () => {
   it("returns null with no score or no set to compare against", () => {
     expect(focusBand(photo(9), sorted)).toBeNull();
     expect(focusBand(photo(9, 0.5), [])).toBeNull();
+    // The only frame, or only copies of it.
+    expect(focusBand(photo(9, 0.5), [0.5, 0.5])).toBeNull();
   });
 });
 

@@ -298,11 +298,15 @@ export default function PlacesMap({
       )}
 
       {placingPlace && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md bg-chip px-3 py-1.5 text-caption text-ink backdrop-blur">
-          {tx("places.map.placingPrompt", {
-            name: <span className="font-semibold">{placingPlace.name}</span>,
-            cancel: <span className="text-faint">{t("places.map.placingCancel")}</span>,
-          })}
+        // Beside the tray (`w-60`), which is always up while one waits: centred
+        // on the map, it ran under it in a small window.
+        <div className="pointer-events-none absolute left-3 right-[16.5rem] top-3 flex justify-center">
+          <div className="rounded-md bg-chip px-3 py-1.5 text-caption text-ink backdrop-blur">
+            {tx("places.map.placingPrompt", {
+              name: <span className="font-semibold">{localPlaceName(placingPlace.name, placingPlace.country)}</span>,
+              cancel: <span className="text-faint">{t("places.map.placingCancel")}</span>,
+            })}
+          </div>
         </div>
       )}
 

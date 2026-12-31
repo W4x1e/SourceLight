@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { describeISODay } from "../lib/captureTime";
 import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
 import { useModal } from "../lib/useEscape";
@@ -203,7 +204,7 @@ export default function GpxDialog({
                 <div className={`mt-2 space-y-1 ${loading ? "opacity-50" : ""}`}>
                   {preview?.days.map((d) => (
                     <div key={d.date} className="flex items-center gap-2 text-caption">
-                      <span className="w-24 shrink-0 font-mono tabular-nums text-muted">{d.date}</span>
+                      <span className="w-28 shrink-0 whitespace-nowrap font-mono tabular-nums text-muted">{describeISODay(d.date)}</span>
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-base">
                         <div
                           className="h-full rounded-full bg-accent"

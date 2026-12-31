@@ -27,7 +27,7 @@ export default function ExportQueuePanel() {
   const retry = retryRequest();
 
   return (
-    <div className="queue-in fixed bottom-3 right-3 z-[51] w-[320px] overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
+    <div data-export-queue className="queue-in fixed bottom-3 right-3 z-[51] w-[320px] overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
         <Icon name="layers" size={14} className="text-muted" />
         <span className="flex-1 text-caption font-semibold">{t("transfer.queue.title")}</span>

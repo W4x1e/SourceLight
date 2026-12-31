@@ -129,3 +129,15 @@ it("a photo deleted from a Similar view leaves it, and the Lightbox moves on", a
   expect(s().searchResults?.map((p) => p.id)).toEqual([1, 3]);
   expect(s().searchResults?.[s().lightboxIndex!]?.id).toBe(3);
 });
+
+it("a delete goes on to the photo after, and keeps the selection when it fails", async () => {
+  useStore.setState({ mode: "browse", selected: new Set([4, 5]), focusId: 5 });
+  m.deletePhotos.mockRejectedValueOnce("The Recycle Bin is not available");
+  await s().deletePhotos([photo(4), photo(5)]);
+  expect([...s().selected]).toEqual([4, 5]);
+
+  m.getPhotos.mockResolvedValue(page().filter((p) => p.id !== 4 && p.id !== 5) as never);
+  await s().deletePhotos([photo(4), photo(5)]);
+  expect([...s().selected]).toEqual([6]);
+  expect(s().focusId).toBe(6);
+});

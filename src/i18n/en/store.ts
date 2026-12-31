@@ -1,5 +1,6 @@
 /** English strings for the store area. See ../index.ts for the message format. */
 export default {
+  "store.backup.dailyFailed": "Today's catalogue backup failed: {error}",
   "store.resolve.done": { one: "Rejected {count} photo {groups}.", other: "Rejected {count} photos {groups}." },
   "store.resolve.groups": { one: "in {count} group", other: "in {count} groups" },
   "store.resolve.skipped": { one: "Left {count} already judged alone.", other: "Left {count} already judged alone." },

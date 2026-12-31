@@ -1,6 +1,7 @@
 import type { Catalogue } from "..";
 
 export default {
+  "store.backup.dailyFailed": "本日のカタログのバックアップに失敗しました：{error}",
   "store.resolve.done": { other: "{groups}で{count}枚を除外しました。" },
   "store.resolve.groups": { other: "{count}グループ" },
   "store.resolve.skipped": { other: "判定済みの{count}件はそのままにしました。" },
