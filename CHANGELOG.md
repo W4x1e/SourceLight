@@ -583,6 +583,10 @@ and refuses to draft a release without one.
 - New photos are tagged automatically whatever the grid is filtered to. A filter
   with no untagged photos in it made the step skip them, and a virtual copy left
   Settings offering to tag one photo for ever.
+- Switching off a step of automatic analysis stops it if it is running, and the
+  steps after it carry on. It used to run anyway.
+- Automatic analysis switched off and on again while Develop is open runs once
+  Develop closes. It did nothing until the next scan.
 
 ## [0.2.1] - 2026-10-02
 
