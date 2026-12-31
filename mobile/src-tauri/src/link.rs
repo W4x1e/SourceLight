@@ -231,6 +231,7 @@ impl Link {
                     editor.no_library()?;
                     continue;
                 }
+                replica.deleted(&deleted).map_err(|e| e.to_string())?;
                 replica
                     .apply(&rows, &removed, next)
                     .map_err(|e| e.to_string())?

@@ -653,6 +653,8 @@ and refuses to draft a release without one.
   make a new code. It did nothing.
 - Installing an update asks again about an export or import started while it
   downloaded, instead of cutting it off.
+- A rating or edit waiting on a phone for a photo deleted on the computer can't reach
+  the next photo added there.
 
 ## [0.2.1] - 2026-10-02
 
