@@ -571,6 +571,8 @@ and refuses to draft a release without one.
   nothing grey to judge by. They set it back to zero.
 - A logo watermark keeps its colours in Display P3 and Adobe RGB exports, and has
   no dark line round its edge.
+- LUTs exported from DaVinci Resolve can be imported. A line it writes in them
+  was not understood.
 
 ## [0.2.1] - 2026-10-02
 

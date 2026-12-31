@@ -67,7 +67,8 @@ pub struct CubeLut {
 
 impl CubeLut {
     /// Parses `.cube` text. Tolerates comments (`#`), a `TITLE`, blank lines and
-    /// arbitrary whitespace; understands `LUT_3D_SIZE`, `DOMAIN_MIN`/`DOMAIN_MAX`.
+    /// arbitrary whitespace; understands `LUT_3D_SIZE`, `DOMAIN_MIN`/`DOMAIN_MAX`,
+    /// `LUT_3D_INPUT_RANGE`.
     /// A 1D LUT (`LUT_1D_SIZE`) is rejected with a clear message rather than
     /// silently mishandled — creative looks are effectively always 3D.
     pub fn parse(text: &str) -> Result<CubeLut> {
@@ -105,6 +106,14 @@ impl CubeLut {
                 }
                 "DOMAIN_MIN" => domain_min = parse_triple(&mut toks, n)?,
                 "DOMAIN_MAX" => domain_max = parse_triple(&mut toks, n)?,
+                // Resolve's way of saying the same, once for all channels.
+                "LUT_3D_INPUT_RANGE" => {
+                    let mut value = || toks.next().and_then(|t| t.parse::<f32>().ok());
+                    let (Some(lo), Some(hi)) = (value(), value()) else {
+                        bail!("line {}: bad LUT_3D_INPUT_RANGE", n + 1);
+                    };
+                    (domain_min, domain_max) = ([lo; 3], [hi; 3]);
+                }
                 _ => {
                     // A data row: three floats. `key` is the first of them.
                     let r: f32 = key
@@ -361,6 +370,15 @@ LUT_3D_SIZE 2
         assert_eq!(lut.domain_max, [1.0, 1.0, 1.0]);
         // Red varies fastest: index 1 is the +red corner.
         assert_eq!(lut.data[1], [1.0, 0.0, 0.0]);
+    }
+
+    /// The header DaVinci Resolve writes.
+    #[test]
+    fn a_resolve_lut_is_read_over_the_range_it_names() {
+        let text = IDENTITY_2.replace("LUT_3D_SIZE 2", "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.0 2.0");
+        assert_ne!(text, IDENTITY_2);
+        let lut = CubeLut::parse(&text).unwrap();
+        approx(lut.sample([1.0, 0.5, 0.0]), [0.5, 0.25, 0.0]);
     }
 
     #[test]
