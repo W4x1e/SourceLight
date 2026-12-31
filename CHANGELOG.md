@@ -711,6 +711,8 @@ and refuses to draft a release without one.
   again on restarting. A notification says the track stopped, and what was recorded is kept.
 - Finishing a backup copies the JPEG beside a raw even when another photo's JPEG has its
   name there. It was left out and counted as backed up.
+- The map in Places moves with a trackpad's scroll and zooms smoothly with a pinch. Any
+  swipe over it jumped between the whole world and the closest zoom.
 
 ## [0.2.1] - 2026-10-02
 

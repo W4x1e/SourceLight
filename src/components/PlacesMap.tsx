@@ -5,6 +5,7 @@ import { Icon } from "../lib/icons";
 import { WORLD_PATH } from "../lib/worldMap";
 import { formatNumber, t, tx } from "../i18n";
 import { localPlaceName } from "../lib/countries";
+import { wheelIntent } from "../lib/wheel";
 
 /**
  * The places on a map — offline: the land is one Natural Earth path in
@@ -17,8 +18,8 @@ import { localPlaceName } from "../lib/countries";
  * own, and used to be listed but never drawn, so a library shot entirely on
  * one had an empty map with nothing to do about it. They now wait in a tray on
  * the map: pick one and click where it is. Any pin can be dragged to move it,
- * and the map zooms (wheel) and pans (drag) so a pin can go down on a town
- * rather than a continent.
+ * and the map zooms (wheel, pinch) and pans (drag, trackpad scroll) so a pin can
+ * go down on a town rather than a continent.
  */
 
 /** The smallest span the view zooms to, in degrees — closer and the 1:110m
@@ -147,15 +148,27 @@ export default function PlacesMap({
       return clampView({ x: px - (px - v.x) * k, y: py - (py - v.y) * k, w, h: w / 2 });
     });
 
-  // Wheel zoom, around the pointer. A native listener: React's is passive, and
-  // the wheel would otherwise also scroll whatever holds the map.
+  // A wheel's notch or a pinch zooms around the pointer, and a trackpad's scroll
+  // moves the map (lib/wheel.ts). It stepped the zoom on every one of its many
+  // small events, from the whole world to one country in a swipe. A native
+  // listener: React's is passive, and the wheel would otherwise also scroll
+  // whatever holds the map.
   useEffect(() => {
     const el = svg.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const at = toMap(e.clientX, e.clientY) ?? undefined;
-      zoomAt(e.deltaY > 0 ? 1.25 : 0.8, at);
+      const intent = wheelIntent(e, true);
+      if (intent.kind === "step") zoomAt(intent.zoomIn ? 0.8 : 1.25, at);
+      else if (intent.kind === "smooth") zoomAt(1 / intent.factor, at);
+      else if (intent.kind === "pan") {
+        const u = unitsPerPx();
+        setOwn((cur) => {
+          const v = cur ?? fit;
+          return clampView({ ...v, x: v.x + intent.dx * u, y: v.y + intent.dy * u });
+        });
+      }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
