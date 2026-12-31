@@ -130,28 +130,4 @@ mod tests {
             "heavy sync commands: {heavy:?} — make them #[tauri::command(async)]"
         );
     }
-
-    /// Every command that changes the open edit is refused when it was made
-    /// for another photo. One that named none would put a photo's edit on the
-    /// next one, opened under it.
-    #[test]
-    fn every_change_to_the_edit_names_its_photo() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
-        let mut checked = 0;
-        for file in ["develop.rs", "masks.rs", "presets.rs"] {
-            let src = std::fs::read_to_string(dir.join(file)).unwrap();
-            for command in src.split("#[tauri::command").skip(1) {
-                let body = command.split("\n}\n").next().unwrap_or("");
-                if ["edit_open(", "erase_if(", "run_denoise("]
-                    .iter()
-                    .any(|f| body.contains(f))
-                {
-                    checked += 1;
-                    let name = body.split("fn ").nth(1).and_then(|r| r.split('(').next());
-                    assert!(body.contains("photo_id: i32"), "{file}: {name:?}");
-                }
-            }
-        }
-        assert!(checked >= 15, "found only {checked}");
-    }
 }

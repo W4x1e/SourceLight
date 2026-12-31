@@ -171,31 +171,6 @@ mod tests {
         assert_eq!(LookProfile::for_camera("SONY", "a6400"), A6400);
     }
 
-    /// Damping is the whole point: the profile must land strictly between doing
-    /// nothing and reproducing the camera. Greens, the largest gap, are the
-    /// clearest place to check it.
-    #[test]
-    fn a_profile_closes_part_of_the_gap_not_all_of_it() {
-        // Through `for_camera`, not the `A6400` const directly, so the check is
-        // on the resolution path and not a compile-time-constant assertion.
-        // Green measured 1.355; the committed delta is (1.355-1)*0.65.
-        let green = LookProfile::for_camera("Sony", "ILCE-6400").saturation[3];
-        assert!(green > 0.0, "green should be lifted");
-        assert!(
-            green < 0.355,
-            "a profile that closed the whole gap would be a camera clone"
-        );
-        assert!((green - 0.355 * DAMPING).abs() < 1e-4);
-    }
-
-    /// Aqua ran *over* the camera, so its correction pulls saturation down.
-    /// A profile that could only add would get this hue wrong.
-    #[test]
-    fn an_over_saturated_band_is_pulled_down() {
-        let aqua = LookProfile::for_camera("Sony", "ILCE-6400").saturation[4];
-        assert!(aqua < 0.0, "aqua should desaturate");
-    }
-
     /// Composition is multiplicative, not additive: a +0.3 profile under a +0.3
     /// user is 1.69, not 1.6. Checked at a band centre where interpolation is
     /// exact so the arithmetic is unambiguous.

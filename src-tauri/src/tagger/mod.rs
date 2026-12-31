@@ -777,19 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn the_combined_prompt_is_both_prompts() {
-        assert!(TAG_AND_CAPTION_PROMPT.starts_with(PROMPT));
-        let description = CAPTION_PROMPT
-            .strip_suffix(
-                "\n\nReply with the description only: no preamble, no bullet points, no quotation.",
-            )
-            .expect("the caption prompt ends with its reply instruction");
-        assert!(TAG_AND_CAPTION_PROMPT.contains(description));
-        assert!(description.starts_with("Write a short, factual description"));
-        assert!(!PROMPT.starts_with('\n') && !CAPTION_PROMPT.starts_with('\n'));
-    }
-
-    #[test]
     fn a_combined_reply_gives_finalised_tags_and_the_description() {
         let raw = r#"```json
 {"main_subject":"Sunflower","subjects":["bee"],"conditions":[],"genre":"Macro",

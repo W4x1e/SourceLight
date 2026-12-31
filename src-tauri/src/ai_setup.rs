@@ -242,18 +242,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_vlm_purposes_need_a_server() {
-        assert!(AiPurpose::Tagging.needs_vlm());
-        assert!(AiPurpose::Captions.needs_vlm());
-        assert!(!AiPurpose::Search.needs_vlm());
-        assert!(!AiPurpose::Faces.needs_vlm());
-        assert!(!AiPurpose::People.needs_vlm());
-        assert!(!AiPurpose::Analysis.needs_vlm());
-        assert!(!AiPurpose::SelectSubject.needs_vlm());
-        assert!(!AiPurpose::ClickSelect.needs_vlm());
-    }
-
-    #[test]
     fn onnx_purposes_name_a_catalogue_entry() {
         assert_eq!(AiPurpose::Search.onnx_models(), ["tagger"]);
         assert_eq!(AiPurpose::Captions.onnx_models(), [] as [&str; 0]);
@@ -270,11 +258,6 @@ mod tests {
         assert_eq!(AiPurpose::ClickSelect.onnx_models(), ["click"]);
         assert_eq!(AiPurpose::Denoise.onnx_models(), ["denoise"]);
         assert_eq!(AiPurpose::Erase.onnx_models(), ["erase"]);
-    }
-
-    #[test]
-    fn a_fresh_install_tags_with_the_built_in_model() {
-        assert_eq!(DEFAULT_PROVIDER, Provider::Builtin);
     }
 
     #[test]

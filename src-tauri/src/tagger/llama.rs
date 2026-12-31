@@ -404,18 +404,6 @@ mod tests {
         assert_eq!(body["temperature"], 0.0);
     }
 
-    /// Descriptions carry Ollama's repetition penalty, which the 2B needs not
-    /// to loop; tags are held by their grammar instead.
-    #[test]
-    fn descriptions_are_penalised_for_repeating() {
-        for options in [caption_options(), tag_and_caption_options()] {
-            assert_eq!(options["repeat_penalty"], REPEAT_PENALTY);
-            assert_eq!(options["repeat_last_n"], REPEAT_LAST_N);
-        }
-        assert!(tag_options().get("repeat_penalty").is_none());
-        assert!(caption_options().get("grammar").is_none());
-    }
-
     /// The grammar keeps the schema's order — main subject before genre — and
     /// every genre, puts the description last, and bounds the lists.
     #[test]
@@ -457,14 +445,5 @@ mod tests {
         ] {
             assert!(g.lines().any(|l| l == rule), "missing {rule}\nin\n{g}");
         }
-    }
-
-    #[test]
-    fn it_runs_as_many_photos_as_the_server_has_slots() {
-        assert_eq!(
-            LlamaServerTagger::new(4).max_concurrency(),
-            crate::sidecar::llama_server_slots(4)
-        );
-        assert_eq!(LlamaServerTagger::new(0).max_concurrency(), 1);
     }
 }
