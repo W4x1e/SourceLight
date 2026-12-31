@@ -692,6 +692,8 @@ and refuses to draft a release without one.
   window's edge in German, French, Spanish or Japanese.
 - Stopping Finish the backup says which photos are not on the backup yet. It said they
   all were, and that the card could be formatted.
+- Importing the JPEGs from a camera's second card after the raws from its first makes a
+  shoot of those photos. It stayed empty, "still scanning", and Cull did nothing.
 
 ## [0.2.1] - 2026-10-02
 

@@ -854,7 +854,8 @@ pub struct ImportOutcome {
     pub not_reached: Vec<String>,
     /// Folders the files went into, for the caller to scan.
     pub folders: Vec<String>,
-    /// Where each raw was copied to in the library, for the shoot.
+    /// Where each raw was copied to in the library, for the shoot; for a JPEG
+    /// that went beside its raw, the raw.
     /// Not sent to the page.
     #[serde(skip)]
     pub copied_paths: Vec<String>,
@@ -1031,6 +1032,7 @@ fn quick_hashes_in(dir: &Path) -> HeldFiles {
         .map(|entries| {
             entries
                 .flatten()
+    out.copied_paths = crate::scan::as_listed(std::mem::take(&mut out.copied_paths));
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .filter_map(|e| Some((crate::scan::quick_hash(&e.path()).ok()?, e.path())))
                 .collect()
@@ -1482,6 +1484,32 @@ mod tests {
         for n in 1..=3 {
             std::fs::write(folder.join(format!("DSC0000{n}.ARW")), format!("raw {n}")).unwrap();
         }
+    /// Raws on one card and JPEGs on the other: the JPEGs go beside the raws,
+    /// so the second card's shoot is of the raws, the photos the library lists.
+    #[test]
+    fn jpegs_from_a_second_card_join_their_raws() {
+        let dir = scratch("two-slots");
+        let lib = dir.join("lib");
+        let mut listed = Vec::new();
+        for (card, ext) in [("one", "ARW"), ("two", "JPG")] {
+            let dcim = dir.join(card).join("DCIM");
+            std::fs::create_dir_all(&dcim).unwrap();
+            std::fs::write(dcim.join(format!("DSC00001.{ext}")), card).unwrap();
+            let plan = plan(&dcim).unwrap();
+            let out = run(
+                &opts(&dcim, &lib),
+                &plan,
+                &|_: &str| false,
+                &token(),
+                |_, _| {},
+            );
+            listed.push(out.unwrap().copied_paths);
+        }
+        assert!(listed[0][0].ends_with("DSC00001.ARW"), "{listed:?}");
+        assert_eq!(listed[0], listed[1]);
+        assert_eq!(files_under(&lib).len(), 2);
+    }
+
         std::fs::write(folder.join("DSC00001.JPG"), "jpeg").unwrap();
         std::fs::write(folder.join("DSC00001.ARW.xmp"), "<x/>").unwrap();
         dcim

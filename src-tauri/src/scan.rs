@@ -92,25 +92,61 @@ pub fn is_photo_file(path: &Path) -> bool {
 /// grid twice. A TIFF or PNG there is an editor's work and stays: nothing else
 /// lists it, and an import that dropped it called the card safe to format.
 pub(crate) fn without_raw_partners(files: Vec<PathBuf>) -> Vec<PathBuf> {
-    let key = |p: &Path| {
-        let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
-        (p.parent().map(Path::to_path_buf), stem)
-    };
-    let is_partner = |p: &Path| {
-        p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
-            crate::shell::PARTNER_EXTENSIONS
-                .iter()
-                .any(|e| x.eq_ignore_ascii_case(e))
-        })
-    };
     let raws: std::collections::HashSet<_> = files
         .iter()
         .filter(|p| !crate::raster::is_raster(p))
-        .map(|p| key(p))
+        .map(|p| frame_key(p))
         .collect();
     files
         .into_iter()
-        .filter(|p| !is_partner(p) || !raws.contains(&key(p)))
+        .filter(|p| !is_partner(p) || !raws.contains(&frame_key(p)))
+        .collect()
+}
+
+/// What a raw and the JPEG beside it share: their folder and name.
+fn frame_key(p: &Path) -> (Option<PathBuf>, Option<String>) {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+    (p.parent().map(Path::to_path_buf), stem)
+}
+
+/// Whether this is a JPEG or HEIF, which a raw of its name takes for its own.
+fn is_partner(p: &Path) -> bool {
+    p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+        crate::shell::PARTNER_EXTENSIONS
+            .iter()
+            .any(|e| x.eq_ignore_ascii_case(e))
+    })
+}
+
+/// `paths` as the library will list them: a JPEG or HEIF that landed beside
+/// its raw is that raw's. A camera with two slots can write raws to one card
+/// and JPEGs to the other, and a shoot of the second card's own files would
+/// hold no photo at all.
+pub(crate) fn as_listed(paths: Vec<String>) -> Vec<String> {
+    let mut raws: std::collections::HashMap<_, String> = Default::default();
+    let dirs: std::collections::BTreeSet<PathBuf> = paths
+        .iter()
+        .map(Path::new)
+        .filter(|p| is_partner(p))
+        .filter_map(|p| p.parent().map(Path::to_path_buf))
+        .collect();
+    for entry in dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        if is_photo_file(&path) && !crate::raster::is_raster(&path) {
+            raws.insert(frame_key(&path), path.to_string_lossy().to_string());
+        }
+    }
+    paths
+        .into_iter()
+        .map(|p| match raws.get(&frame_key(Path::new(&p))) {
+            Some(raw) if is_partner(Path::new(&p)) => raw.clone(),
+            _ => p,
+        })
         .collect()
 }
 
