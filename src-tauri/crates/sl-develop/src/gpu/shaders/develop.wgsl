@@ -1142,7 +1142,12 @@ fn apply_pixel_detail(rgb: vec3<f32>, uv: vec2<f32>, lod: f32) -> vec3<f32> {
                 let mid = mean - blur2;
                 hp = fine + detail * (fine - mid);
             }
-            out = out + hp * amount * 2.0 * mask;
+            // A smaller render shows less of it: averaging `f` pixels into one
+            // takes back most of what sharpening one-pixel detail added. Full
+            // strength at every size made Fit and the library far crisper than
+            // a full-size export scaled down to the same size.
+            let shown = min(1.0, exp2(2.0 - 2.0 * lod));
+            out = out + hp * amount * 2.0 * mask * shown;
         }
     }
 

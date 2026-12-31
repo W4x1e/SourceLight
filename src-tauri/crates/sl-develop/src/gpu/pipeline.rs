@@ -4906,6 +4906,68 @@ mod tests {
         }
     }
 
+    /// Sharpening in a fitted view adds about what it adds to the full-size
+    /// photo scaled down to it. It was added in full at any size.
+    #[test]
+    fn a_fitted_view_is_no_sharper_than_the_photo_scaled_down() {
+        use crate::raster::{Pixels, RenderedImage, Source};
+        let Some(gpu) = gpu() else { return };
+        let (w, h) = (960u32, 640u32);
+        // Detail at every scale from three pixels up.
+        let source = Source::Rendered(RenderedImage::new(
+            Pixels::Eight(image::ImageBuffer::from_fn(w, h, |x, y| {
+                let waves: f32 = [3.0f32, 7.0, 13.0, 29.0, 61.0]
+                    .iter()
+                    .map(|p| {
+                        let turn = std::f32::consts::TAU / p;
+                        (x as f32 * turn + p).sin() * (y as f32 * turn).cos()
+                    })
+                    .sum();
+                image::Rgb([(110.0 + 14.0 * waves) as u8; 3])
+            })),
+            1,
+            None,
+        ));
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline.prepare_source(gpu, &source).expect("prepare");
+        let render = |sharpen: f32, w: u32, h: u32| {
+            let stack = EditStack {
+                detail: crate::develop::Detail {
+                    sharpen,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            pipeline
+                .render_to_pixels(gpu, &session, &stack, w, h)
+                .expect("render")
+        };
+        let spread = |v: Vec<f64>| {
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            (v.iter().map(|a| (a - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+        };
+        for by in [3u32, 8] {
+            let (fw, fh) = (w / by, h / by);
+            let fitted = |sharpen: f32| {
+                let px = render(sharpen, fw, fh);
+                spread(px.chunks_exact(4).map(|p| p[0] as f64).collect())
+            };
+            let scaled = |sharpen: f32| {
+                let px = render(sharpen, w, h);
+                let mut sums = vec![0.0; (fw * fh) as usize];
+                for y in 0..fh * by {
+                    for x in 0..fw * by {
+                        sums[(y / by * fw + x / by) as usize] +=
+                            px[((y * w + x) * 4) as usize] as f64;
+                    }
+                }
+                spread(sums.iter().map(|s| s / (by * by) as f64).collect())
+            };
+            let gains = (fitted(0.8) / fitted(0.0), scaled(0.8) / scaled(0.0));
+            assert!((gains.0 - gains.1).abs() < 0.08, "at 1/{by}: {gains:?}");
+        }
+    }
+
     /// Film grain is as rough across a 3:2 frame as down it. Grain on a
     /// framed-UV grid had cells the frame's aspect wide, half as wide again as
     /// tall, which read as a brick grid: across/down came out at 0.67.
