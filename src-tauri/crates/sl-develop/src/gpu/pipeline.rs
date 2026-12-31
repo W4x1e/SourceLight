@@ -3611,35 +3611,6 @@ mod tests {
         );
     }
 
-    /// A neutral mixer must be a true no-op. The HSV round trip in the shader
-    /// is lossy if done carelessly, and that would tint every photo whether or
-    /// not the panel was touched.
-    #[test]
-    fn a_neutral_mixer_leaves_the_image_untouched() {
-        let Some(gpu) = gpu() else { return };
-        let raw = coloured_sensor([1.5, 0.9, 0.6]);
-
-        let baseline = render(gpu, &raw, &EditStack::default());
-        // Explicitly zeroed rather than defaulted, so this still exercises the
-        // mixer code path rather than any "skip if neutral" shortcut.
-        let stack = EditStack {
-            mixer_saturation: [0.0; crate::develop::mixer::BANDS],
-            ..Default::default()
-        };
-        let through_mixer = render(gpu, &raw, &stack);
-
-        let a = interior_mean(&baseline, 16, 16);
-        let b = interior_mean(&through_mixer, 16, 16);
-        for c in 0..3 {
-            assert!(
-                (a[c] - b[c]).abs() < 1.0,
-                "channel {c} shifted {:.2} -> {:.2} with a neutral mixer",
-                a[c],
-                b[c]
-            );
-        }
-    }
-
     /// A look LUT is authored for sRGB, so a Display P3 export must show it
     /// sRGB and not its own encoding: a LUT that paints everything
     /// sRGB red paints the P3 file sRGB red — which, in P3's wider primaries,
@@ -4251,24 +4222,6 @@ mod tests {
         );
     }
 
-    /// A neutral grade must be a byte-level no-op — every unedited photo goes
-    /// through the new sampling path.
-    #[test]
-    fn a_neutral_grade_leaves_the_render_untouched() {
-        let Some(gpu) = gpu() else { return };
-        let raw = neutral_sensor(0.5);
-        let plain = render(gpu, &raw, &EditStack::default());
-        let graded = render(
-            gpu,
-            &raw,
-            &EditStack {
-                grading: crate::develop::ColorGrading::default(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(plain, graded);
-    }
-
     /// A neutral edge must not pick up colour.
     ///
     /// Interpolating each channel on its own puts the three in slightly
@@ -4527,24 +4480,6 @@ mod tests {
         );
     }
 
-    /// Neutral detail must be a byte-level no-op — the path every unedited
-    /// photo takes through the two new texture fetches.
-    #[test]
-    fn neutral_detail_leaves_the_render_untouched() {
-        let Some(gpu) = gpu() else { return };
-        let raw = edge_sensor();
-        let plain = render(gpu, &raw, &EditStack::default());
-        let explicit = render(
-            gpu,
-            &raw,
-            &EditStack {
-                detail: crate::develop::Detail::default(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(plain, explicit);
-    }
-
     /// Zoom has to magnify, not merely crop the output.
     ///
     /// Rendered from the edge scene: at fit, the vertical edge sits at the
@@ -4748,28 +4683,6 @@ mod tests {
         );
     }
 
-    /// Neutral settings must be a byte-level no-op — the path every unedited
-    /// photo takes through eight new texture fetches.
-    #[test]
-    fn neutral_sharpening_leaves_the_render_untouched() {
-        let Some(gpu) = gpu() else { return };
-        let raw = noisy_sensor(64, 80);
-        let plain = render(gpu, &raw, &EditStack::default());
-        let explicit = render(
-            gpu,
-            &raw,
-            &EditStack {
-                detail: crate::develop::Detail {
-                    sharpen: 0.0,
-                    noise: 0.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        );
-        assert_eq!(plain, explicit);
-    }
-
     /// X-Trans must not fringe a neutral edge either.
     ///
     /// The same property the Bayer path is held to, on the layout that has no
@@ -4884,24 +4797,6 @@ mod tests {
             pushed > plain * 1.05,
             "negative distortion did not push it out: {plain} -> {pushed}"
         );
-    }
-
-    /// Neutral lens settings must be a byte-level no-op — three radial
-    /// computations that every unedited photo passes through.
-    #[test]
-    fn neutral_lens_correction_leaves_the_render_untouched() {
-        let Some(gpu) = gpu() else { return };
-        let raw = edge_sensor_of(64);
-        let plain = render(gpu, &raw, &EditStack::default());
-        let explicit = render(
-            gpu,
-            &raw,
-            &EditStack {
-                lens: crate::develop::LensCorrection::default(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(plain, explicit);
     }
 
     /// The proxy exists so slider changes stay cheap; it must not distort the

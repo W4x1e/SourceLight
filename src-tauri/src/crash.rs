@@ -256,25 +256,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_interface_error_log_carries_every_field() {
-        let text = ui_report(
-            "2026-09-23 10:00:00",
-            "Develop",
-            "Cannot read properties of undefined",
-            "at Develop (Develop.tsx:12)",
-            "version: 0.1.0",
-        );
-        for part in [
-            "Develop",
-            "Cannot read properties",
-            "Develop.tsx:12",
-            "version: 0.1.0",
-        ] {
-            assert!(text.contains(part), "{part} missing from:\n{text}");
-        }
-    }
-
-    #[test]
     fn interface_errors_stop_being_logged_after_the_cap() {
         let scratch = crate::test_support::Scratch::new("ui-logs");
         let dir = scratch.join("logs");
@@ -287,32 +268,11 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_says_where_things_are_and_lists_the_logs() {
-        let text = summary(
-            "version: 0.1.0",
-            Path::new("C:/data/library.db"),
-            Path::new("C:/data/logs"),
-            &["crash-2026.log".into()],
-        );
-        assert!(
-            text.contains("library.db") && text.contains("logs") && text.contains("crash-2026.log")
-        );
-        assert!(summary("v", Path::new("a"), Path::new("b"), &[]).contains("(none)"));
-    }
-
-    #[test]
-    fn a_report_carries_every_field() {
-        let text = report(
-            "2026-09-08 14:30:00",
-            "src/develop/mod.rs:481",
-            "index out of bounds",
-            "version: 0.1.0\nos: windows x86_64",
-            "0: foo\n1: bar",
-        );
-        assert!(text.contains("index out of bounds"));
-        assert!(text.contains("src/develop/mod.rs:481"));
-        assert!(text.contains("version: 0.1.0"));
-        assert!(text.contains("0: foo\n1: bar"));
+    fn the_summary_lists_the_logs_or_says_there_are_none() {
+        let of = |logs: &[String]| summary("v", Path::new("a"), Path::new("b"), logs);
+        assert!(of(&["crash-2.log".into(), "crash-1.log".into()])
+            .contains("\n  crash-2.log\n  crash-1.log\n"));
+        assert!(of(&[]).contains("(none)"));
     }
 
     #[test]

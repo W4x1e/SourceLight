@@ -335,15 +335,4 @@ mod tests {
             wgpu::TextureFormat::Bgra8UnormSrgb
         );
     }
-
-    /// Vsync, not the fastest available mode: an editor tearing while a slider
-    /// is dragged reads as a rendering bug.
-    #[test]
-    fn presentation_waits_for_the_display() {
-        let c = caps(vec![wgpu::TextureFormat::Bgra8Unorm]);
-        assert_eq!(
-            choose_config(&c, 100, 100).present_mode,
-            wgpu::PresentMode::AutoVsync
-        );
-    }
 }

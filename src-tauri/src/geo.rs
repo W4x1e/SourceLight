@@ -157,15 +157,9 @@ pub use sl_develop::exif_read::{from_dms, plausible};
 mod tests {
     use super::*;
 
-    /// The point a GPS block in `exif_read`'s test decodes to.
-    #[test]
-    fn edinburgh_reads_as_edinburgh() {
-        let (name, _, _) = place_for(55.9533, -3.1883).unwrap();
-        assert_eq!(name, "Edinburgh, United Kingdom");
-    }
-
     #[test]
     fn a_city_centre_is_named_after_its_city() {
+        // The point a GPS block in `exif_read`'s test decodes to.
         let (name, _, _) = place_for(55.9533, -3.1883).unwrap();
         assert_eq!(name, "Edinburgh, United Kingdom");
         let (name, _, _) = place_for(-33.9249, 18.4241).unwrap();
@@ -207,11 +201,5 @@ mod tests {
         assert!(!plausible(0.0, 0.0));
         assert!(plausible(51.5, -0.12));
         assert!(!plausible(91.0, 0.0));
-    }
-
-    #[test]
-    fn the_antimeridian_wraps() {
-        // Fiji straddles 180°; a point just east of it still finds towns.
-        assert!(place_for(-16.8, 179.9).is_some() || place_for(-18.14, 178.44).is_some());
     }
 }

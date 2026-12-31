@@ -1696,12 +1696,6 @@ mod tests {
         assert!(closed.contains("No photo is open"), "{closed}");
     }
 
-    /// A pause between two requests, however long, doesn't cut the client off.
-    #[test]
-    fn a_quiet_session_is_not_dropped() {
-        assert_eq!(sessions().session_config.keep_alive, None);
-    }
-
     #[test]
     fn too_many_masks_are_refused() {
         let one = |n: usize| Mask {

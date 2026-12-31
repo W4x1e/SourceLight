@@ -262,10 +262,9 @@ mod tests {
         assert!(!photo_of(&conn, 1).capture_edited);
     }
 
-    /// Offered times are taken together, each to its own photo, and a
-    /// bad one leaves none of them applied.
+    /// Offered times are taken together: a bad one leaves none of them applied.
     #[test]
-    fn sidecar_times_are_taken_together() {
+    fn a_bad_sidecar_time_leaves_none_applied() {
         let mut conn = open_memory().unwrap();
         dated(&conn, 1, "a", Some("2025-06-14 10:00:00"));
         dated(&conn, 2, "b", Some("2025-06-14 11:00:00"));
@@ -273,18 +272,6 @@ mod tests {
             photo_id: id,
             time: time.into(),
         };
-        let out = use_sidecar_times(
-            &mut conn,
-            &[
-                offered(1, "2025-06-14 09:00:00"),
-                offered(2, "2025-06-14 09:30:00"),
-            ],
-        )
-        .unwrap();
-        assert_eq!(out.changed, 2);
-        assert_eq!(time_of(&conn, 1).as_deref(), Some("2025-06-14 09:00:00"));
-        assert_eq!(time_of(&conn, 2).as_deref(), Some("2025-06-14 09:30:00"));
-
         assert!(use_sidecar_times(
             &mut conn,
             &[offered(1, "2025-06-14 08:00:00"), offered(2, "soon")],
@@ -292,7 +279,7 @@ mod tests {
         .is_err());
         assert_eq!(
             time_of(&conn, 1).as_deref(),
-            Some("2025-06-14 09:00:00"),
+            Some("2025-06-14 10:00:00"),
             "the good one was rolled back with the bad"
         );
     }

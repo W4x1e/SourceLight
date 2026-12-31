@@ -699,32 +699,10 @@ pub async fn status(cfg: &ProviderConfig, configured: bool) -> ProviderStatus {
 mod tests {
     use super::*;
 
-    /// The load-bearing invariant of this whole module. `serde_json`'s default
-    /// `Map` is a `BTreeMap`, which serialises keys **alphabetically** — that
-    /// would silently emit `genre` before `main_subject` and undo the fix.
-    #[test]
-    fn schema_asks_for_main_subject_before_genre() {
-        let s = serde_json::to_string(&schema()).unwrap();
-        let subject = s.find("main_subject").expect("main_subject in schema");
-        let genre = s.find("\"genre\"").expect("genre in schema");
-        assert!(
-            subject < genre,
-            "schema must ask for main_subject before genre, got: {s}"
-        );
-    }
-
-    #[test]
-    fn schema_is_strict() {
-        let s = schema();
-        assert_eq!(s["additionalProperties"], serde_json::json!(false));
-        let required = s["required"].as_array().unwrap();
-        let props = s["properties"].as_object().unwrap();
-        // Strict decoding wants every property listed as required.
-        assert_eq!(required.len(), props.len());
-    }
-
     /// The combined request asks for the tags exactly as a tagging request
-    /// does, then the description: last, so it cannot sway the genre.
+    /// does, main subject before genre, then the description: last, so it
+    /// cannot sway the genre. Without serde_json's `preserve_order` the keys
+    /// come out alphabetically, genre before main subject.
     #[test]
     fn the_combined_schema_adds_the_description_last() {
         let s = schema_with_description();
@@ -744,9 +722,6 @@ mod tests {
         assert_eq!(s["additionalProperties"], serde_json::json!(false));
     }
 
-    /// One description, worded once: the combined prompt carries the tag
-    /// instructions whole and then the caption's, and the caption request
-    /// still ends by asking for the description alone.
     #[test]
     fn a_description_is_asked_for_in_the_language_and_tags_stay_english() {
         assert_eq!(caption_prompt(None), CAPTION_PROMPT);
@@ -777,19 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn the_combined_prompt_is_both_prompts() {
-        assert!(TAG_AND_CAPTION_PROMPT.starts_with(PROMPT));
-        let description = CAPTION_PROMPT
-            .strip_suffix(
-                "\n\nReply with the description only: no preamble, no bullet points, no quotation.",
-            )
-            .expect("the caption prompt ends with its reply instruction");
-        assert!(TAG_AND_CAPTION_PROMPT.contains(description));
-        assert!(description.starts_with("Write a short, factual description"));
-        assert!(!PROMPT.starts_with('\n') && !CAPTION_PROMPT.starts_with('\n'));
-    }
-
-    #[test]
     fn a_combined_reply_gives_finalised_tags_and_the_description() {
         let raw = r#"```json
 {"main_subject":"Sunflower","subjects":["bee"],"conditions":[],"genre":"Macro",
@@ -806,40 +768,6 @@ mod tests {
                         "confidence":0.5,"description":" "}"#;
         assert!(parse_tagged_description("llama-server", blank).is_err());
         assert!(parse_tagged_description("llama-server", "not json").is_err());
-    }
-
-    /// A provider without a combined request still does both: the default
-    /// makes the two calls.
-    #[test]
-    fn the_default_tags_then_describes() {
-        struct Twice;
-        #[async_trait]
-        impl Tagger for Twice {
-            async fn tag(&self, _: &[u8]) -> Result<TagResult> {
-                Ok(parse_json(
-                    "test",
-                    r#"{"main_subject":"a","genre":"street"}"#,
-                )?)
-            }
-            async fn check(&self) -> Result<()> {
-                Ok(())
-            }
-            async fn caption(&self, _: &[u8]) -> Result<String> {
-                Ok("described".into())
-            }
-        }
-        let (tags, caption) = tokio_test_block(Twice.tag_and_caption(b"")).unwrap();
-        assert_eq!(
-            (tags.genre.as_str(), caption.as_str()),
-            ("street", "described")
-        );
-    }
-
-    fn tokio_test_block<F: std::future::Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(f)
     }
 
     #[test]

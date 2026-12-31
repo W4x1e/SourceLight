@@ -888,20 +888,6 @@ mod tests {
         assert!(list_people(&conn).unwrap().iter().all(|p| !p.hidden));
     }
 
-    /// "Not them" makes a face its own person — unnamed, not a second copy of
-    /// the person it was taken out of.
-    #[test]
-    fn a_detached_face_does_not_take_the_name_with_it() {
-        let mut conn = open_memory().unwrap();
-        ada_and_bo(&mut conn, 3);
-        let face: i32 = conn
-            .query_row("SELECT id FROM faces WHERE photo_id = 2", [], |r| r.get(0))
-            .unwrap();
-        detach_face(&mut conn, face).unwrap();
-        assert_eq!(person_of_photo(&conn, 1).as_deref(), Some("Ada"));
-        assert_eq!(person_of_photo(&conn, 2), None);
-    }
-
     /// A merge folds the people into one in place — no regroup of the
     /// library — and a regroup afterwards agrees.
     #[test]

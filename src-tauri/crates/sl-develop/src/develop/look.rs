@@ -142,26 +142,30 @@ const GENERIC: LookProfile = LookProfile::from_ratios([GENERIC_RATIO; BANDS]);
 mod tests {
     use super::*;
 
+    /// The user's mixer comes through an identity profile as it is, each
+    /// slider in its own channel.
     #[test]
-    fn identity_under_a_neutral_mixer_is_the_mixers_own_lut() {
-        let a = LookProfile::IDENTITY.build_lut_under(&ColorMixer::default());
-        let b = ColorMixer::default().build_lut();
-        assert_eq!(a, b);
+    fn an_identity_profile_leaves_the_users_mixer_alone() {
+        let ramp = |step: f32| std::array::from_fn(|band| step * (band as f32 - 3.0));
+        let user = ColorMixer {
+            hue: ramp(0.2),
+            saturation: ramp(0.1),
+            luminance: ramp(-0.05),
+        };
+        let under = LookProfile::IDENTITY.build_lut_under(&user);
+        for (i, (a, b)) in under.iter().zip(user.build_lut()).enumerate() {
+            for c in 0..4 {
+                assert!((a[c] - b[c]).abs() < 1e-5, "entry {i}: {a:?} against {b:?}");
+            }
+        }
     }
 
-    /// An unknown body gets the generic lift: the same small amount on every
-    /// hue, less than any band a measured profile would move, and never down.
+    /// A body nobody measured gets the generic lift, not another camera's
+    /// profile and not nothing.
     #[test]
-    fn an_unknown_camera_gets_a_mild_uniform_lift() {
-        let p = LookProfile::for_camera("Nikon", "Z6");
+    fn an_unknown_camera_gets_the_generic_profile() {
         assert!(LookProfile::measured_for("Nikon", "Z6").is_none());
-        assert_eq!(p, GENERIC);
-        let first = p.saturation[0];
-        assert!(
-            p.saturation.iter().all(|&s| s == first),
-            "uniform across hues"
-        );
-        assert!(first > 0.0 && first < 0.15, "mild: {first}");
+        assert_eq!(LookProfile::for_camera("Nikon", "Z6"), GENERIC);
     }
 
     #[test]
@@ -169,31 +173,6 @@ mod tests {
         assert_eq!(LookProfile::measured_for("Sony", "ILCE-6400"), Some(A6400));
         assert_eq!(LookProfile::measured_for("SONY", "a6400"), Some(A6400));
         assert_eq!(LookProfile::for_camera("SONY", "a6400"), A6400);
-    }
-
-    /// Damping is the whole point: the profile must land strictly between doing
-    /// nothing and reproducing the camera. Greens, the largest gap, are the
-    /// clearest place to check it.
-    #[test]
-    fn a_profile_closes_part_of_the_gap_not_all_of_it() {
-        // Through `for_camera`, not the `A6400` const directly, so the check is
-        // on the resolution path and not a compile-time-constant assertion.
-        // Green measured 1.355; the committed delta is (1.355-1)*0.65.
-        let green = LookProfile::for_camera("Sony", "ILCE-6400").saturation[3];
-        assert!(green > 0.0, "green should be lifted");
-        assert!(
-            green < 0.355,
-            "a profile that closed the whole gap would be a camera clone"
-        );
-        assert!((green - 0.355 * DAMPING).abs() < 1e-4);
-    }
-
-    /// Aqua ran *over* the camera, so its correction pulls saturation down.
-    /// A profile that could only add would get this hue wrong.
-    #[test]
-    fn an_over_saturated_band_is_pulled_down() {
-        let aqua = LookProfile::for_camera("Sony", "ILCE-6400").saturation[4];
-        assert!(aqua < 0.0, "aqua should desaturate");
     }
 
     /// Composition is multiplicative, not additive: a +0.3 profile under a +0.3

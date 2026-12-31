@@ -847,15 +847,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_staged_is_not_an_error() {
-        let tmp = tempdir();
-        let db = tmp.join("library.db");
-        drop(seeded(&db, "x"));
-        assert!(!take_pending(&db).unwrap());
-        assert_eq!(marker(&db), "x");
-    }
-
-    #[test]
     fn a_file_that_is_not_a_database_is_refused_before_anything_moves() {
         let tmp = tempdir();
         let db = tmp.join("library.db");

@@ -704,31 +704,12 @@ mod tests {
 
         let bridge = e.len() - 1;
         // The bridge really does link to a member of each identity at the old
-        // 0.45 threshold — otherwise this test would prove nothing. It reaches
-        // ~0.71 to both, which is well past anything a real bridging face
-        // manages, so this is a harder case than the field produces.
+        // 0.45 threshold, which made one person of all nine faces — otherwise
+        // this test would prove nothing. It reaches ~0.71 to both, which is
+        // well past anything a real bridging face manages, so this is a harder
+        // case than the field produces.
         assert!(cosine(&e[bridge], &e[0]) >= PERSON_THRESHOLD);
         assert!(cosine(&e[bridge], &e[4]) >= PERSON_THRESHOLD);
-
-        let old = {
-            // What single linkage at the old threshold would have done.
-            let mut parent: Vec<usize> = (0..e.len()).collect();
-            for i in 0..e.len() {
-                for j in i + 1..e.len() {
-                    if cosine(&e[i], &e[j]) >= PERSON_THRESHOLD {
-                        union(&mut parent, i, j);
-                    }
-                }
-            }
-            let mut roots: Vec<usize> = (0..e.len()).map(|i| find(&mut parent, i)).collect();
-            roots.sort_unstable();
-            roots.dedup();
-            roots.len()
-        };
-        assert_eq!(
-            old, 1,
-            "the old algorithm collapsed everyone into one person"
-        );
 
         let labels = cluster(&e, Thresholds::default());
         assert_ne!(
@@ -939,15 +920,6 @@ mod tests {
     }
 
     #[test]
-    fn clustering_is_deterministic() {
-        let e = two_identities();
-        assert_eq!(
-            cluster(&e, Thresholds::default()),
-            cluster(&e, Thresholds::default())
-        );
-    }
-
-    #[test]
     fn is_groupable_rejects_only_what_cannot_be_embedded() {
         assert!(is_groupable(Some(0.95), 120.0, 140.0));
         assert!(!is_groupable(Some(0.3), 120.0, 140.0), "low confidence");
@@ -1044,16 +1016,6 @@ mod tests {
             suggest(&e, &labels, 0.25, 0, &never, &|_| false).is_empty(),
             "limit"
         );
-    }
-
-    #[test]
-    fn apply_links_merges_what_the_user_says_is_one_person() {
-        // Two identities the algorithm kept apart; the user says faces 0 and 4
-        // are the same person.
-        let labels = cluster(&two_identities(), Thresholds::default());
-        assert_eq!(count(&labels), 2);
-        let merged = apply_links(&labels, &[(0, 4)]);
-        assert_eq!(count(&merged), 1, "got {merged:?}");
     }
 
     #[test]

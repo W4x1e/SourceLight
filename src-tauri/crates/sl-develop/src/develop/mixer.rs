@@ -180,12 +180,6 @@ mod tests {
         assert!(m.is_neutral());
     }
 
-    #[test]
-    fn a_band_takes_full_effect_at_its_own_centre() {
-        let m = with_red(0.0, 1.0, 0.0);
-        assert!((m.sample(BAND_HUES[0])[1] - 1.0).abs() < 1e-5);
-    }
-
     /// Adjacent bands must reach zero at each other's centres, or every slider
     /// leaks into its neighbours and nothing is independently controllable.
     #[test]

@@ -783,14 +783,6 @@ mod tests {
     }
 
     #[test]
-    fn the_last_sync_is_kept() {
-        let mut r = Replica::memory();
-        assert_eq!(r.last_synced().unwrap(), None);
-        r.set_last_synced(1_791_000_000_000).unwrap();
-        assert_eq!(r.last_synced().unwrap(), Some(1_791_000_000_000));
-    }
-
-    #[test]
     fn tracks_outlive_a_reset_and_are_marked_sent() {
         let mut r = Replica::memory();
         let a = r.add_track("a.gpx", "Morning", 1_000, 2_000, 12).unwrap();

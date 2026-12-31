@@ -115,7 +115,7 @@ step "rust tests"     run_tests
 # package, so the two commands above do not reach them.
 step "clippy (link)"  cargo clippy --manifest-path src-tauri/Cargo.toml -p sl-protocol -p sl-link --all-targets -- -D warnings
 step "link tests"     run_tests -p sl-protocol -p sl-link
-# The develop core is a workspace member too, with the GPU's golden renders.
+# The develop core is a workspace member too, with the GPU render tests.
 step "clippy (develop)" cargo clippy --manifest-path src-tauri/Cargo.toml -p sl-develop --all-targets -- -D warnings
 step "develop tests"  run_tests -p sl-develop
 

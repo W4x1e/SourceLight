@@ -28,7 +28,7 @@
 //! the tone stage or demosaic changes enough to move upstream saturation.
 //!
 //! ```sh
-//! SOURCELIGHT_TEST_RAW=/path/to/raws cargo test --release --test look_profile -- --nocapture
+//! SOURCELIGHT_TEST_RAW=/path/to/raws cargo test --release --test look_profile -- --ignored --nocapture
 //! ```
 //!
 //! Distributional, not per-pixel: the embedded preview is not EXIF-rotated
@@ -218,6 +218,7 @@ impl Tally {
 }
 
 #[test]
+#[ignore = "prints a table for a person to read; needs raw files"]
 fn measure_the_per_hue_gap_against_the_camera() {
     let files = raws(400);
     if files.is_empty() {

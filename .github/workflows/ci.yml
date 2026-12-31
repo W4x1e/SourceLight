@@ -142,7 +142,7 @@ jobs:
         # --all-targets so tests and benches are linted too, not just the lib.
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --features dev-tools ${{ matrix.features }} -- -D warnings
       # The workspace crates are not part of the app's package, so the command
-      # above does not reach them. sl-develop holds the GPU's golden renders.
+      # above does not reach them. sl-develop holds the GPU render tests.
       - name: Clippy (workspace crates)
         if: matrix.features == ''
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml -p sl-develop -p sl-protocol -p sl-link --all-targets -- -D warnings

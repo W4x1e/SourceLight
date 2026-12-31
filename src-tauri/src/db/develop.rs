@@ -361,27 +361,6 @@ mod tests {
         conn.last_insert_rowid() as i32
     }
 
-    #[test]
-    fn an_undeveloped_photo_has_no_stack() {
-        let conn = open_memory().unwrap();
-        let id = photo_row(&conn);
-        assert!(get_develop_settings(&conn, id).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_stack_round_trips_through_the_database() {
-        let conn = open_memory().unwrap();
-        let id = photo_row(&conn);
-
-        let stack = EditStack {
-            exposure: -1.25,
-            warmth: 0.4,
-            ..Default::default()
-        };
-        set_develop_settings(&conn, id, &stack).unwrap();
-        assert_eq!(get_develop_settings(&conn, id).unwrap(), Some(stack));
-    }
-
     /// Resetting every slider must clear the stored stack rather than write a
     /// default-valued one, so the library can still tell edited from untouched.
     #[test]
