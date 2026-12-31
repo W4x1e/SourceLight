@@ -1057,7 +1057,12 @@ export const commands = {
 	 *  that follows. For the damage the background check finds after startup.
 	 */
 	restoreNewestBackup: () => typedError<BackupInfo, string>(__TAURI_INVOKE("restore_newest_backup")),
-	/**  Restarts the app, for a staged restore to take effect. */
+	/**
+	 *  Restarts the app, for a staged restore to take effect. Asked for rather
+	 *  than done here: `restart` on the main thread, where this runs, ends the
+	 *  process without the exit event, and the next launch then said the app had
+	 *  closed unexpectedly.
+	 */
 	restartApp: () => __TAURI_INVOKE<void>("restart_app"),
 	/**
 	 *  Number of photos still needing a focus/sharpness score — a status line for
