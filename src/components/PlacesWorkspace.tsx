@@ -4,6 +4,7 @@ import { api, fileUrl } from "../lib/api";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
 import { confirm, prompt, toast } from "../lib/dialogs";
+import { errorText } from "../lib/aiReady";
 import { EMPTY_FILTER, type PhotoFilter, type TripCluster } from "../types";
 import type { Place } from "../bindings";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -211,7 +212,7 @@ export default function PlacesWorkspace() {
   // faithfully describing a query the user had forgotten making.
   const [places, setPlaces] = useState<Place[]>([]);
   const refreshPlaces = useCallback(
-    () => void api.listPlaces().then(setPlaces).catch(() => setPlaces([])),
+    () => void api.listPlaces().then(setPlaces).catch((e) => toast(errorText(e), "error")),
     [],
   );
   useEffect(() => refreshPlaces(), [refreshPlaces]);

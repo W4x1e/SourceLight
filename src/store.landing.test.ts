@@ -157,3 +157,18 @@ describe("closing the Lightbox", () => {
     expect([s().focusId, [...s().selected]]).toEqual([5, [1, 2, 3]]);
   });
 });
+
+describe("a load that fails", () => {
+  it("takes its message down once a load works, and leaves any other", async () => {
+    m.getPhotos.mockRejectedValueOnce("The library is busy");
+    await s().reload();
+    expect(s().error).toContain("busy");
+    await s().reload();
+    expect(s().error).toBeNull();
+
+    s().setError("scan failed");
+    await s().reload();
+    expect(s().error).toBe("scan failed");
+    s().setError(null);
+  });
+});

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { IS_MAC } from "../lib/platform";
-import { ensureAi } from "../lib/aiReady";
+import { ensureAi, errorText } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
 import { describePeopleRun, findPeople, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
@@ -76,10 +76,12 @@ function stageLabel(stage: PeopleStage, progress: { current: number; total: numb
 
 /** A run that found faces and could not recognise them: said on the page, with a way to try again. */
 function FailureCard({
+  title = t("people.failure.title"),
   message,
   onRetry,
   disabled,
 }: {
+  title?: string;
   message: string;
   onRetry: () => void;
   disabled: boolean;
@@ -91,7 +93,7 @@ function FailureCard({
     >
       <Icon name="warn" size={16} className="mt-0.5 shrink-0 text-danger" />
       <div className="min-w-0 flex-1">
-        <div className="text-body font-medium text-ink">{t("people.failure.title")}</div>
+        <div className="text-body font-medium text-ink">{title}</div>
         <div className="mt-0.5 break-words text-caption leading-relaxed text-faint">{message}</div>
       </div>
       <button onClick={onRetry} disabled={disabled} className="btn-solid shrink-0">
@@ -617,10 +619,21 @@ export default function PeopleWorkspace() {
   // Both are worked out off the main thread, so after two quick changes the
   // older answer can arrive last; only the latest is kept.
   const loads = useRef(0);
+  // Why the people couldn't be read: "no face was clear enough" stood in for
+  // it, over a library full of named people.
+  const [unread, setUnread] = useState<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++loads.current;
-    const found = await api.listPeople().catch(() => []);
-    if (mine === loads.current) setPeople(found);
+    try {
+      const found = await api.listPeople();
+      if (mine === loads.current) {
+        setPeople(found);
+        setUnread(null);
+      }
+    } catch (e) {
+      // Anyone already on the page stays there.
+      if (mine === loads.current) setUnread(errorText(e));
+    }
     setStatus(await api.facesStatus().catch(() => null));
     const suggestions = await api.peopleSuggestions().catch(() => []);
     if (mine === loads.current) setSuggestions(suggestions);
@@ -949,7 +962,11 @@ export default function PeopleWorkspace() {
   };
 
   const openPerson = async (person: Person) => {
-    setOpen({ person, faces: await api.personFaces(person.id).catch(() => []) });
+    try {
+      setOpen({ person, faces: await api.personFaces(person.id) });
+    } catch (e) {
+      toast(t("people.unplaced.couldNotList", { error: errorText(e) }), "error");
+    }
   };
 
   const detach = async (faceId: number) => {
@@ -1131,6 +1148,8 @@ export default function PeopleWorkspace() {
               {t("people.optIn.turnOn")}
             </button>
           </div>
+        ) : people === null && unread ? (
+          <FailureCard title={t("people.unread.title")} message={unread} onRetry={() => void load()} disabled={working} />
         ) : people === null ? (
           <div className="p-8 text-center text-caption text-faint">{t("common.loading")}</div>
         ) : people.length === 0 ? (
@@ -1164,6 +1183,9 @@ export default function PeopleWorkspace() {
           )
         ) : (
           <>
+            {unread && (
+              <FailureCard title={t("people.unread.title")} message={unread} onRetry={() => void load()} disabled={working} />
+            )}
             {failure && !stage && (
               <FailureCard message={failure} onRetry={() => void run()} disabled={working} />
             )}

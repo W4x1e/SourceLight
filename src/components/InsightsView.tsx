@@ -192,7 +192,7 @@ export default function InsightsView() {
                     count: data.total,
                     share: keeperShare({ count: data.total, keepers: data.keepers }),
                   })
-                : t("viewer.insights.counting")}
+                : !error && t("viewer.insights.counting")}
             </p>
           </div>
           <button onClick={() => setShow(false)} className="icon-chip ml-auto" aria-label={t("common.close")}>
