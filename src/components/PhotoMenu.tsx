@@ -67,15 +67,17 @@ type Entry =
   | { kind: "rating"; current: number | null }
   | { kind: "sep" };
 
-/** What the menu offers for `photos`, opened in `context`. Both renderers draw this. */
-function entries(photos: Photo[], ids: number[], context: "browse" | "cull"): Entry[] {
+/** What the menu offers for `photos`, opened in `context`, among `frames` when
+ *  that isn't the grid's own set. Handed in, not read from the store, where a
+ *  Mac's menu is already closed. Both renderers draw this. */
+function entries(photos: Photo[], ids: number[], context: "browse" | "cull", frames?: Photo[]): Entry[] {
   const s = useStore.getState();
   const one = photos.length === 1 ? photos[0] : null;
   const rejects = photos.filter((p) => p.flag === -1);
   const out: Entry[] = [];
   if (one) {
     out.push(
-      { kind: "item", icon: "adjust", label: t("library.photoMenu.openInDevelop"), act: () => s.openDevelop(one.id) },
+      { kind: "item", icon: "adjust", label: t("library.photoMenu.openInDevelop"), act: () => s.openDevelop(one.id, frames) },
       // From Cull, in Browse: the lookalikes replaced the set being
       // culled, with nothing to say so and no way back inside Cull.
       {
@@ -133,7 +135,7 @@ function entries(photos: Photo[], ids: number[], context: "browse" | "cull"): En
       : t("shell.palette.slideshowSelected", { count: photos.length }),
     act: () => {
       // Cull's strip when it opened the menu: from Picks, the picks.
-      const view = s.photoMenu?.set ?? s.searchResults ?? s.photos;
+      const view = frames ?? s.searchResults ?? s.photos;
       if (one) s.playSlideshow(view, Math.max(0, view.findIndex((p) => p.id === one.id)));
       else {
         const chosen = new Set(ids);
@@ -258,7 +260,7 @@ export default function PhotoMenu() {
     // Cleared first: the menu is modal, and an item's action may open
     // another (the Trash confirmation) that must not find this one still set.
     close();
-    popUpNative(entries(photos, menu.ids, menu.context), rateSelection).catch((e) =>
+    popUpNative(entries(photos, menu.ids, menu.context, menu.set), rateSelection).catch((e) =>
       console.warn("context menu unavailable:", e),
     );
   }, [menu, all, close, rateSelection]);
@@ -349,7 +351,7 @@ export default function PhotoMenu() {
         items[next]?.focus();
       }}
     >
-      {entries(photos, shown.ids, shown.context).map((e, i) =>
+      {entries(photos, shown.ids, shown.context, shown.set).map((e, i) =>
         e.kind === "sep" ? (
           <Divider key={i} />
         ) : e.kind === "item" ? (

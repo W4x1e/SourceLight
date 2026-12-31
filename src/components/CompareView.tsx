@@ -195,8 +195,10 @@ export default function CompareView() {
       } else if (action === "compare-keep") void state.compareKeep(focusId);
       else if (action === "compare-reject-extras") void state.compareRejectExtras(focusId);
       else if (action === "open-develop") {
+        // Over Cull, on through its strip, as Develop opened from Cull itself.
+        const strip = state.mode === "cull" ? state.cullTarget.strip : [];
         state.closeCompare();
-        void state.openDevelop(focusId);
+        void state.openDevelop(focusId, strip.some((p) => p.id === focusId) ? strip : undefined);
       } else if (action.startsWith("rate-"))
         void state.compareApply([focusId], { rating: Number(action.slice(5)) });
       else if (action === "flag-pick") void state.compareApply([focusId], { flag: 1 });
