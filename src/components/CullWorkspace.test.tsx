@@ -9,6 +9,11 @@ vi.mock("../lib/api", () => ({
     searchIndexStatus: vi.fn(async () => 0),
     duplicateGroups: vi.fn(async () => []),
     setFlags: vi.fn(async () => null),
+    openDevelop: vi.fn(),
+    closeDevelop: vi.fn(async () => null),
+    getPhotos: vi.fn(async () => []),
+    getPhotosByIds: vi.fn(async () => []),
+    getFacets: vi.fn(async () => ({ total: 0 })),
   },
   fileUrl: (p: string) => p,
   fullUrl: (id: number) => `full/${id}`,
@@ -19,6 +24,7 @@ vi.mock("./ZoomableImage", () => ({ default: () => null, zoomSourceLabel: () => 
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { useStore } from "../store";
+import { developPhotos } from "../store/develop";
 import type { Photo } from "../types";
 import CullWorkspace from "./CullWorkspace";
 
@@ -96,6 +102,18 @@ describe("Cull's place", () => {
     expect(shown()).toBe("· p2.arw");
     await click("To review");
     expect(shown()).toBe("· p3.arw");
+  });
+
+  it("is shared with Develop: the same frames in the same order, and back on the one it closed on", async () => {
+    // Browse has them newest first.
+    useStore.setState({ photos: [photo(3), photo(2), photo(1)], searchResults: null, cullSuggest: false, cullSession: null, cullSort: "capture" });
+    vi.mocked(api.openDevelop).mockImplementation(async (photoId) => ({ photoId, frame: photoId }) as never);
+    await act(async () => void render(<CullWorkspace />));
+    await act(async () => useStore.getState().openDevelop(1));
+    expect(developPhotos(useStore.getState()).map((p) => p.id)).toEqual([1, 2, 3]);
+    await act(async () => useStore.getState().openDevelop(3));
+    await act(async () => useStore.getState().closeDevelop());
+    expect(screen.getByText(/^· p\d\.arw$/).textContent).toBe("· p3.arw");
   });
 });
 

@@ -94,8 +94,8 @@ export function masksOnto(edited: Mask[], was: Mask[], now: Mask[]): Mask[] {
 }
 
 /** The photos Develop steps through and shows along its foot: the set it was
- *  opened from — a person or a place in the Lightbox, look-alikes, else the
- *  grid's. */
+ *  opened from — a person or a place in the Lightbox, Cull's frames in
+ *  its order, look-alikes, else the grid's. */
 export function developPhotos(s: Pick<State, "lightboxSet" | "searchResults" | "photos">): Photo[] {
   return s.lightboxSet ?? s.searchResults ?? s.photos;
 }
@@ -269,7 +269,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       autoActive: null,
       developWanted: photoId,
       // The set of a Lightbox closed since is not what it is opened from.
-      ...(!developShown(get()) && get().lightboxIndex === null ? { lightboxSet: null } : {}),
+      ...(!developShown(get()) && get().lightboxIndex === null ? { lightboxSet: get().cullFrames } : {}),
     });
     // The last photo's changes first: once this one is open they are refused.
     if (editsPending()) {
@@ -305,7 +305,11 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       } else {
         // Nothing open yet: Develop, there since it was asked for, goes
         // again, and the toast says why.
-        set({ developError: said, developWanted: null });
+        set({
+          developError: said,
+          developWanted: null,
+          ...(get().lightboxIndex === null ? { lightboxSet: null } : {}),
+        });
         toast(said, "error");
       }
     }
