@@ -238,16 +238,20 @@ function runGlobal(action: ActionId, openPalette: () => void) {
   }
 }
 
-/** Where the keyboard is: which keymap actions apply right now. */
-function currentContext(): Context {
+/** Where the keyboard is: which keymap actions apply right now. Null in
+ *  Places, which has no keys of its own. */
+function currentContext(): Context | null {
   const s = useStore.getState();
   if (developShown(s)) return "develop";
   if (s.compare) return "compare";
   if (s.lightboxIndex !== null) return "lightbox";
   if (s.mode === "cull") return "cull";
   if (s.mode === "people") return "people";
-  return "library";
+  return s.mode === "places" ? null : "library";
 }
+
+/** The grid's actions that need no photo selected; the rest do nothing without. */
+const WITHOUT_SELECTION = new Set<ActionId>(["undo-verdict", "toggle-filters", "select-all"]);
 
 function buildCommands(people: Person[], places: Place[]): Command[] {
   const s = useStore.getState();
@@ -319,7 +323,8 @@ function buildCommands(people: Person[], places: Place[]): Command[] {
   // The keyboard's actions that apply where you are, each with its key.
   const here = currentContext();
   for (const a of ACTIONS) {
-    if (!a.contexts.includes(here)) continue;
+    if (!here || !a.contexts.includes(here)) continue;
+    if (here === "library" && s.selected.size === 0 && !WITHOUT_SELECTION.has(a.id)) continue;
     out.push({
       id: `key:${a.id}`,
       label: t(a.label),

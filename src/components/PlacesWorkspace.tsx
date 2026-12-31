@@ -176,8 +176,7 @@ export default function PlacesWorkspace() {
       toast(String(e), "error");
     }
     refreshUnread();
-    refreshPlaces();
-    await reload();
+    await placesChanged();
   };
 
   // A GPX track places photos from a camera with no GPS.
@@ -276,7 +275,7 @@ export default function PlacesWorkspace() {
     await api.listPlaces().then(setPlaces).catch(() => {});
   };
 
-  /** After a place is renamed, merged or deleted: the list, the trip cards
+  /** After a place is renamed, merged or deleted, or photos gain one: the list, the trip cards
    *  naming it, and the grid behind all show it. */
   const placesChanged = async () => {
     refreshPlaces();
@@ -663,8 +662,7 @@ export default function PlacesWorkspace() {
           onClose={() => setTracks(null)}
           onDone={() => {
             setTracks(null);
-            refreshPlaces();
-            void reload();
+            void placesChanged();
           }}
         />
       )}

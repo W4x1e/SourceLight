@@ -87,6 +87,7 @@ export default function PeopleSection() {
   const changed = async () => {
     await refresh();
     if (filter.personId != null || (filter.personIds?.length ?? 0) > 0) await reload();
+    else await useStore.getState().refreshExtraFacets(); // the rail's own list
   };
 
   const addTo = async (person: Person) => {

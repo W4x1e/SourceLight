@@ -80,7 +80,11 @@ export const createShootsSlice: Slice<ShootsSlice> = (set, get) => ({
       const picksOnly = { ...base, flags: [1] };
       st.replaceFilter(picksOnly);
       st.setMode("browse");
-      const picks = await api.getPhotos(viewFilterFor(get(), picksOnly), PAGE, 0);
+      const picks = await api.getPhotos(viewFilterFor(get(), picksOnly), PAGE, 0).catch((e) => {
+        toast(errorText(e), "error");
+        return null;
+      });
+      if (!picks) return;
       if (step === "develop") {
         const first = picks.find((p) => !p.edited) ?? picks[0];
         if (first) await st.openDevelop(first.id);

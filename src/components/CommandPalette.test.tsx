@@ -29,6 +29,22 @@ describe("the keys that work anywhere", () => {
     expect(screen.getByRole("listbox")).toBeTruthy();
   });
 
+  it("lists the photo commands only where they have a photo to act on", async () => {
+    render(<CommandPalette />);
+    const listed = async () => {
+      await act(async () => void fireEvent.keyDown(document.body, { key: "k", ctrlKey: true }));
+      const found = screen.queryByRole("option", { name: /Delete photos/ }) !== null;
+      await act(async () => void fireEvent.keyDown(document.body, { key: "Escape" }));
+      return found;
+    };
+    expect(await listed()).toBe(false);
+    act(() => useStore.setState({ selected: new Set([1]) }));
+    expect(await listed()).toBe(true);
+    act(() => useStore.setState({ mode: "places" }));
+    expect(await listed()).toBe(false);
+    act(() => useStore.setState({ mode: "browse", selected: new Set() }));
+  });
+
   it("find the search box behind a content search, with its words", async () => {
     const filter = { ...EMPTY_FILTER, semantic: "sunset" };
     useStore.setState({ filter, committedFilter: filter });

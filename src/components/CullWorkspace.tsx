@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePreload } from "../lib/usePreload";
 import { sameFrames, useStable } from "../lib/useStable";
 import { tileName } from "../lib/tileName";
@@ -345,9 +345,11 @@ export default function CullWorkspace() {
   // Keep the cursor in range as the set changes (a reject can drain the queue).
   const clamped = Math.min(cursor, Math.max(0, set.length - 1));
   useEffect(() => {
-    if (clamped !== cursor) setCursor(clamped);
+    // From where it is by then: keeping its frame (below) may have moved it.
+    if (clamped !== cursor) setCursor((c) => Math.min(c, clamped));
   }, [clamped, cursor]);
   const current = set[clamped];
+  const currentId = current?.id;
   // The frames either side, ready before a step reaches them.
   const near = (i: number) => set[i] && fileUrl(set[i]!.previewPath ?? set[i]!.thumbPath);
   usePreload([near(clamped + 1), near(clamped + 2), near(clamped - 1)]);
@@ -374,6 +376,24 @@ export default function CullWorkspace() {
     }
   }, [saved, set]);
 
+  // The frame on screen keeps its place when the strip or the order changes
+  // around it: "To review" at frame 500 showed the 500th frame to review, and
+  // focus scores landing under "Sharpest" slid another frame in. One that isn't
+  // in the new strip gives way to the next that is.
+  const onScreen = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const at = ordered.findIndex((p) => p.id === onScreen.current);
+    if (at < 0 || restoring.current !== "done") return;
+    const here = set.findIndex((p) => p.id === onScreen.current);
+    const before = new Set(ordered.slice(0, at).map((p) => p.id));
+    setCursor(here >= 0 ? here : set.filter((p) => before.has(p.id)).length);
+    // Not on a verdict, which changes `set` alone: the next frame moves up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordered, strip]);
+  useEffect(() => {
+    if (currentId !== undefined) onScreen.current = currentId;
+  }, [currentId]);
+
   // Save the position on every move. Synchronous localStorage underneath, so a
   // crash loses at most the frame in flight.
   useEffect(() => {
@@ -396,7 +416,6 @@ export default function CullWorkspace() {
   // been on screen a moment: arrowing through a burst must not ask for every
   // frame on the way, and the first look at a frame cuts its portraits.
   const [closeUps, setCloseUps] = useState<{ id: number; faces: PhotoFace[] } | null>(null);
-  const currentId = current?.id;
   const currentHasFaces = !!current && facesAnalysed(current) && (current.faceCount ?? 0) > 0;
   useEffect(() => {
     if (currentId === undefined || !currentHasFaces) return;
@@ -440,10 +459,14 @@ export default function CullWorkspace() {
   // Reviewing the picks happens here, on the Picks strip — it used to select
   // them and jump to Browse, and getting back meant finding your place again.
   // From that strip the same button exports them, the job Browse was for.
+  const showFromStart = (s: Strip) => {
+    onScreen.current = undefined;
+    setStrip(s);
+    setCursor(0);
+  };
   const reviewPicks = () => {
     if (pickIds.length === 0) return;
-    setStrip("picks");
-    setCursor(0);
+    showFromStart("picks");
   };
   const exportPicks = () => {
     if (pickIds.length === 0) return;
@@ -962,8 +985,7 @@ export default function CullWorkspace() {
           {suggested.rejects > 0 && strip !== "suggested" && (
             <button
               onClick={() => {
-                setStrip("suggested");
-                setCursor(0);
+                showFromStart("suggested");
               }}
               className="btn-ghost shrink-0 text-caption"
               title={t("cull.suggestBar.checkRejectsTip")}

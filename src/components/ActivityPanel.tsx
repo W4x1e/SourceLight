@@ -268,11 +268,14 @@ export default function ActivityPanel() {
               disabled={busy || folders.length === 0}
             >
               <Icon name="import" size={15} />
-              {scanning
+              {/* Not "Scanning 0/0" while the folders are still being walked. */}
+              {scanning && scanning.total === 0
+                ? t("library.browse.scanningStart")
+                : scanning
                 ? t("settings.activity.scanning", { current: scanning.current, total: scanning.total })
                 : t("settings.activity.scan")}
             </button>
-            {scanning && <Progress label={t("settings.activity.scanningLabel")} current={scanning.current} total={scanning.total} />}
+            {scanning && scanning.total > 0 && <Progress label={t("settings.activity.scanningLabel")} current={scanning.current} total={scanning.total} />}
 
           </section>
 

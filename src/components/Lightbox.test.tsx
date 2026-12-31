@@ -13,6 +13,7 @@ vi.mock("../lib/api", () => ({
     photoIptc: vi.fn(async () => null),
     getPhoto: vi.fn(async () => null),
     removeTag: vi.fn(async () => null),
+    deletePhotos: vi.fn(async () => ({ files: 1, rows: 1, bytes: 0, kept: 0, missing: 0 })),
   },
   fileUrl: (p: string) => p,
   fullUrl: (id: number) => `full/${id}`,
@@ -21,7 +22,7 @@ vi.mock("../lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));
 vi.mock("./ZoomableImage", () => ({ default: () => null, zoomSourceLabel: () => "" }));
 
 import { api } from "../lib/api";
-import { toast } from "../lib/dialogs";
+import { confirm, toast } from "../lib/dialogs";
 import { useStore } from "../store";
 import type { Photo } from "../types";
 import Lightbox from "./Lightbox";
@@ -54,6 +55,17 @@ describe("Lightbox", () => {
     await takeOff();
     expect(useStore.getState().lightboxSet).not.toBeNull();
     expect(similar()).toBeTruthy();
+  });
+
+  it("deletes the photo with the Delete key, once asked", async () => {
+    vi.mocked(confirm).mockResolvedValue(false);
+    await act(async () => void render(<Lightbox />));
+    await act(async () => void fireEvent.keyDown(document.body, { key: "Delete" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(api.deletePhotos).not.toHaveBeenCalled();
+    vi.mocked(confirm).mockResolvedValue(true);
+    await act(async () => void fireEvent.keyDown(document.body, { key: "Delete" }));
+    expect(api.deletePhotos).toHaveBeenCalledWith([1]);
   });
 
   it("opened on a person's or a place's photos, doesn't", async () => {

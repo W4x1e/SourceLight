@@ -66,6 +66,9 @@ export default function BrowseWorkspace() {
         if (textIsSelected()) return;
         const one = s.focusId ?? [...s.selected][0];
         if (one != null) void s.copyImage(one);
+      } else if (action === "delete-photo") {
+        // Those on screen: the dialog says how many.
+        void s.deletePhotos((s.searchResults ?? s.photos).filter((p) => s.selected.has(p.id)));
       } else if (action.startsWith("rate-")) void s.rateSelection(Number(action.slice(5)));
       else if (action === "flag-pick") void s.flagSelection(1);
       else if (action === "flag-reject") void s.flagSelection(-1);

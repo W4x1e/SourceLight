@@ -21,6 +21,19 @@ import PeopleSection from "./PeopleSection";
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
 
 describe("PeopleSection", () => {
+  it("counts the rail's people again after a change", async () => {
+    const refreshExtraFacets = vi.fn(async () => {});
+    const real = useStore.getState().refreshExtraFacets;
+    useStore.setState({ selected: new Set([2]), focusId: 2, refreshExtraFacets });
+    render(<PeopleSection />);
+    await settle();
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /Ben/ })));
+    await settle();
+    expect(refreshExtraFacets).toHaveBeenCalledOnce();
+    who.in[2] = [2];
+    act(() => useStore.setState({ selected: new Set(), focusId: null, refreshExtraFacets: real }));
+  });
+
   it("shows the next photo's people after a change to the one before", async () => {
     useStore.setState({ selected: new Set([1]), focusId: 1 });
     render(<PeopleSection />);
