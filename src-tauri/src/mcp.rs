@@ -928,6 +928,7 @@ impl Editor {
         let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
+                let _one = one_edit();
                 let info = develop(app, photo, |dev| {
                     match req.what {
                         Auto::Tone => dev.auto_tone(),
@@ -948,6 +949,7 @@ impl Editor {
         let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
+                let _one = one_edit();
                 let info = develop(app, photo, |dev| dev.undo().map_err(err))?;
                 let info = persist_develop(&app.state::<AppState>(), info)?;
                 changed(app, info, None)

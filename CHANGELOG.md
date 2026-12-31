@@ -580,6 +580,8 @@ and refuses to draft a release without one.
 - Duplicates and the culling suggestions open sooner in a library full of bursts.
 - Changing the keywords, places, captions or collections of thousands of photos
   at once no longer freezes the window.
+- An AI app that uses Auto or Undo at the same moment as another edit no longer
+  loses one of the two.
 
 ## [0.2.1] - 2026-10-02
 
