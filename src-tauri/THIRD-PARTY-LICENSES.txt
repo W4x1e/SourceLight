@@ -2384,7 +2384,7 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - ab_glyph 0.2.32
+  - ab_glyph 0.2.33
   - ab_glyph_rasterizer 0.1.10
   - aws-lc-sys 0.45.0
   - owned_ttf_parser 0.25.3
