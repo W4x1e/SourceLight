@@ -569,6 +569,21 @@ pub fn rename_photos(
     Ok(())
 }
 
+/// When the photo at `path` was taken by its own file's account, if an earlier
+/// scan found that file gone.
+pub fn missing_photo_taken(conn: &Connection, path: &str) -> Result<Option<chrono::NaiveDateTime>> {
+    let taken: Option<String> = conn
+        .query_row(
+            "SELECT CASE WHEN capture_edited = 1 THEN original_capture_date ELSE capture_date END
+               FROM photos WHERE path = ?1 AND variant = 0 AND missing = 1",
+            params![path],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(taken.as_deref().and_then(parse_capture))
+}
+
 /// Marks which photos under `root` the scan did and did not find, returning
 /// how many are missing now.
 ///

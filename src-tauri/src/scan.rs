@@ -737,7 +737,11 @@ fn ingest_one(
 /// nowhere, that photo is set aside under a free name, so the scan marks it
 /// missing with its work kept, and finds it again if its file comes back.
 ///
-/// A photo saved over in place is found nowhere either, and stays. `stamps` has
+/// A photo saved over in place is found nowhere either, and stays. Not so one
+/// an earlier scan found gone, whose name a file of another time now has: that
+/// is a new shot under a deleted one's name, and the old photo is set aside too.
+///
+/// `None` when nothing changed, else how many photos moved. `stamps` has
 /// every known file's, and `hashes` the quick hash of each whose stamp moved;
 /// those read here are added, for the scan to use.
 fn follow_names<'a>(
@@ -747,7 +751,7 @@ fn follow_names<'a>(
     known: &std::collections::HashMap<String, (String, Option<db::FileStamp>)>,
     stamps: &std::collections::HashMap<&'a Path, Option<db::FileStamp>>,
     hashes: &mut std::collections::HashMap<&'a Path, String>,
-) -> Result<usize> {
+) -> Result<Option<usize>> {
     use std::collections::{HashMap, HashSet};
 
     // Names that hold other content than their photo's.
@@ -772,7 +776,7 @@ fn follow_names<'a>(
         }
     }
     if displaced.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
     let mut seen: HashSet<String> = HashSet::new();
     for path in files {
@@ -804,9 +808,18 @@ fn follow_names<'a>(
         }
     }
     let leaving: HashSet<&String> = moves.iter().map(|(from, _)| from).collect();
+    let mut wanted: HashSet<&String> = moves.iter().map(|(_, to)| to).collect();
+    for name in &displaced {
+        if let Some(was) = db::missing_photo_taken(conn, name)? {
+            let now = taken_at(Path::new(name));
+            if now.is_some_and(|now| (now - was).num_seconds().abs() > 2) {
+                wanted.insert(name);
+            }
+        }
+    }
     let mut taken: HashSet<String> = HashSet::new();
     let mut aside: Vec<(String, String)> = Vec::new();
-    for (_, to) in &moves {
+    for to in wanted {
         if displaced.contains(to) && !leaving.contains(to) {
             let path = Path::new(to);
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -832,10 +845,11 @@ fn follow_names<'a>(
             aside.push((to.clone(), free));
         }
     }
-    if !moves.is_empty() {
-        db::rename_photos(conn, &aside, &moves)?;
+    if moves.is_empty() && aside.is_empty() {
+        return Ok(None);
     }
-    Ok(moves.len())
+    db::rename_photos(conn, &aside, &moves)?;
+    Ok(Some(moves.len()))
 }
 
 /// Hands a photo that is a JPEG or HEIF to the raw that has turned up beside
@@ -1009,8 +1023,8 @@ where
     }
     // One that fails leaves every photo where it was, as a scan always did.
     match follow_names(conn, root, &files, &known, &times, &mut hashes) {
-        Ok(0) => {}
-        Ok(n) => {
+        Ok(None) => {}
+        Ok(Some(n)) => {
             counts.relinked += n;
             known = db::known_files(conn)?;
         }
@@ -1675,6 +1689,42 @@ mod tests {
             std::fs::rename(old, new).unwrap();
             std::os::unix::fs::symlink(new, old).unwrap();
         });
+    }
+
+    /// A new shot under a deleted photo's name is a photo of its own, not the
+    /// deleted one come back with its rating and edits. The same shot there
+    /// again, saved over, still is.
+    #[test]
+    fn a_new_shot_under_a_deleted_photos_name_starts_afresh() {
+        let root = scratch("name-again");
+        let (lib, cache) = (root.join("lib"), root.join("cache"));
+        std::fs::create_dir_all(&lib).unwrap();
+        let file = lib.join("IMG_1.jpg");
+        let mut conn = db::open_memory().unwrap();
+        let mut shoot = |when: &str, more: &[u8]| -> Vec<(i32, bool)> {
+            let _ = std::fs::remove_file(&file);
+            let scan = |conn: &mut Connection| {
+                scan_library(conn, &lib, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+            };
+            scan(&mut conn);
+            std::fs::write(&file, [dated(when, true).as_slice(), more].concat()).unwrap();
+            scan(&mut conn);
+            let mut rows = conn
+                .prepare("SELECT rating, missing FROM photos ORDER BY id")
+                .unwrap();
+            let rows = rows
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            conn.execute("UPDATE photos SET rating = 4 WHERE rating = 0", [])
+                .unwrap();
+            rows
+        };
+        assert_eq!(shoot("2026:06:01 10:11:12", b""), [(0, false)]);
+        assert_eq!(shoot("2026:06:01 10:11:12", b"more"), [(4, false)]);
+        let after = shoot("2026:08:20 09:00:00", b"");
+        assert_eq!(after, [(4, true), (0, false)]);
     }
 
     /// A stand-in raw whose content is `what`, catalogued as photo `id` with

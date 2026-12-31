@@ -756,6 +756,14 @@ and refuses to draft a release without one.
 - A photo rejected in Bridge or darktable (rated -1), and unflagged here after its reject
   was written to the sidecar, stays unflagged when that is read again. One rejected there
   after being picked here comes in rejected.
+- A colour label cleared here no longer comes back from darktable's own label when the
+  sidecar is read again.
+- A photo rejected in Bridge or darktable (rated -1) and unflagged here stays unflagged
+  when its sidecar is read again, and one rejected there after being picked here comes in
+  rejected.
+- A new photo saved under the name of one deleted outside SourceLight is a
+  photo of its own. It took over the deleted one's rating, reject flag and
+  edits.
 
 ## [0.2.1] - 2026-10-02
 
