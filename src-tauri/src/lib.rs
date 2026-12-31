@@ -450,6 +450,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::browse::similar_photos,
         commands::browse::highlights,
         commands::browse::caption_search,
+        commands::tagging::tagging_status,
         commands::tagging::caption_status,
         commands::tagging::start_captioning,
         commands::tagging::cancel_captioning,

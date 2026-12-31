@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("../lib/api", () => ({
   api: {
+    taggingStatus: vi.fn(async () => 0),
     captionStatus: vi.fn(async () => 0),
     searchIndexStatus: vi.fn(async () => 12),
     facesStatus: vi.fn(async () => ({ toDetect: 5, toRecognise: 0, recogniserInstalled: true })),

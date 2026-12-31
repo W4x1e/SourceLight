@@ -19,6 +19,7 @@ vi.mock("./lib/api", () => ({
     analyzeFaces: vi.fn(),
     groupPeople: vi.fn(),
     captionStatus: vi.fn(),
+    taggingStatus: vi.fn(),
     startCaptioning: vi.fn(),
     getPhotos: vi.fn(),
     getFacets: vi.fn(),
@@ -106,6 +107,7 @@ describe("analyseNewPhotos", () => {
     m.getFacets.mockResolvedValue({ untagged: 5 } as never);
     m.providerStatus.mockResolvedValue({ provider: "builtin", configured: true } as never);
     m.captionStatus.mockResolvedValue(0);
+    m.taggingStatus.mockResolvedValue(5);
     m.startCaptioning.mockResolvedValue(0 as never);
     m.onBattery.mockResolvedValue(false);
     useStore.setState({

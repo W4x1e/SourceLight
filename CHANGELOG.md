@@ -580,6 +580,9 @@ and refuses to draft a release without one.
 - Duplicates and the culling suggestions open sooner in a library full of bursts.
 - Changing the keywords, places, captions or collections of thousands of photos
   at once no longer freezes the window.
+- New photos are tagged automatically whatever the grid is filtered to. A filter
+  with no untagged photos in it made the step skip them, and a virtual copy left
+  Settings offering to tag one photo for ever.
 
 ## [0.2.1] - 2026-10-02
 

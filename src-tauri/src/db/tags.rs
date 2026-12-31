@@ -259,6 +259,18 @@ pub fn untagged_photos(conn: &Connection, limit: i32) -> Result<Vec<(i32, String
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// How many photos [`untagged_photos`] has waiting, whatever the grid is
+/// filtered to. A virtual copy is never among them, though its row has no
+/// tagging date either.
+pub fn untagged_count(conn: &Connection) -> Result<i32> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM photos
+         WHERE tagged_at IS NULL AND variant = 0 AND (preview_path IS NOT NULL OR thumb_path IS NOT NULL)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

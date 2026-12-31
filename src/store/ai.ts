@@ -277,7 +277,7 @@ async function runAnalysis(
   // whether tagging is ready would otherwise pick one for them.
   await get().refreshAi();
   const ai = get().ai;
-  if (auto.tags && ai?.configured && ai.provider !== "none" && (get().facets?.untagged ?? 0) > 0) {
+  if (auto.tags && ai?.configured && ai.provider !== "none" && (await api.taggingStatus().catch(() => 0)) > 0) {
     if (!(ai.provider === "vision" && (await waitForPower())) && (await prepare("tags", "tagging"))) {
       if (!(await step("tags", () => api.startTagging()))) return false;
       await get().reload();
