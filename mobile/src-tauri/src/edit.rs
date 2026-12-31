@@ -28,6 +28,7 @@ use sl_develop::develop::eyedropper::neutral_point;
 use sl_develop::develop::geometry::ViewPort;
 use sl_develop::develop::lut_packs::{self, LookInfo};
 use sl_develop::develop::presets::{self, PresetGroupInfo};
+use sl_develop::develop::reframe::reframe;
 use sl_develop::develop::stack::{Group, CURRENT_VERSION};
 use sl_develop::develop::{EditStack, History};
 use sl_develop::gpu::pipeline::{DevelopSession, Pipeline};
@@ -439,19 +440,35 @@ async fn open_on_gpu(
     .map_err(|e| e.to_string())?
 }
 
-/// Runs `f` on the history of `token`'s opening and keeps where it leaves
-/// the edit, off the main thread: a frame being drawn holds the photo, and
+/// Puts the masks and spots of the edit as it stands, `own`, into `stack`,
+/// kept on the content where `stack` frames the photo anew: they are placed
+/// in the frame, so a crop or a turn on the phone moved a mask made on the
+/// computer off the face it was for. The page can't edit them, and sends them
+/// as they were before its last crop. A stack sent without any (the photo
+/// unedited, to compare) stays without.
+fn keep_on_content(own: &EditStack, stack: &mut EditStack, width: u32, height: u32) {
+    if !stack.masks.is_empty() {
+        stack.masks = own.masks.clone();
+    }
+    if !stack.spots.is_empty() {
+        stack.spots = own.spots.clone();
+    }
+    reframe(stack, &own.geometry, width, height);
+}
+
+/// Runs `f` on `token`'s opening and says where it leaves the edit, off the
+/// main thread: a frame being drawn holds the photo, and
 /// the main thread waiting for it is the app not responding.
 async fn on_history(
     app: tauri::AppHandle,
     token: u64,
-    f: impl FnOnce(&mut History) + Send + 'static,
+    f: impl FnOnce(&mut Open) + Send + 'static,
 ) -> Result<Step, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let editor = app.state::<Editor>();
         let mut inner = editor.inner.lock().unwrap();
         let open = inner.open_for(token)?;
-        f(&mut open.history);
+        f(open);
         Ok(step(open))
     })
     .await
@@ -466,21 +483,27 @@ pub async fn edit_commit(
     token: u64,
     stack: EditStack,
 ) -> Result<Step, String> {
-    on_history(app, token, move |h| h.push("Edit", stack)).await
+    on_history(app, token, move |open| {
+        let mut stack = stack;
+        let (w, h) = (open.session.width, open.session.height);
+        keep_on_content(open.history.current(), &mut stack, w, h);
+        open.history.push("Edit", stack);
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn edit_undo(app: tauri::AppHandle, token: u64) -> Result<Step, String> {
-    on_history(app, token, |h| {
-        let _ = h.undo();
+    on_history(app, token, |open| {
+        let _ = open.history.undo();
     })
     .await
 }
 
 #[tauri::command]
 pub async fn edit_redo(app: tauri::AppHandle, token: u64) -> Result<Step, String> {
-    on_history(app, token, |h| {
-        let _ = h.redo();
+    on_history(app, token, |open| {
+        let _ = open.history.redo();
     })
     .await
 }
@@ -840,7 +863,14 @@ fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, Str
     let (Some(engine), Some(open)) = (inner.engine.as_ref(), inner.open.as_ref()) else {
         return Err("No photo is open.".into());
     };
-    let (fw, fh) = open.session.framed_size(&f.stack);
+    let mut stack = f.stack.clone();
+    keep_on_content(
+        open.history.current(),
+        &mut stack,
+        open.session.width,
+        open.session.height,
+    );
+    let (fw, fh) = open.session.framed_size(&stack);
     if let Some((k, centre)) = f.view {
         let fit = (f.width as f32 / fw.max(1) as f32).min(f.height as f32 / fh.max(1) as f32);
         let port = ViewPort {
@@ -856,7 +886,7 @@ fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, Str
                 engine.pipeline.render_view(
                     &engine.gpu,
                     &open.session,
-                    &f.stack,
+                    &stack,
                     port.width,
                     port.height,
                     Some(&port),
@@ -870,13 +900,13 @@ fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, Str
         .min(f.height as f64 / fh as f64)
         .min(1.0);
     let edge = ((fw.max(fh) as f64 * scale).round() as u32).max(1);
-    let (w, h) = open.session.framed_proxy(&f.stack, edge);
+    let (w, h) = open.session.framed_proxy(&stack, edge);
     let rgba = engine
         .gpu
         .checked("rendering", || {
             engine
                 .pipeline
-                .render_to_pixels(&engine.gpu, &open.session, &f.stack, w, h)
+                .render_to_pixels(&engine.gpu, &open.session, &stack, w, h)
         })
         .map_err(err)?;
     encode(&rgba, w, h, f.quality, false)
@@ -957,6 +987,49 @@ mod tests {
         assert_eq!((pasted.exposure, pasted.warmth), (0.7, 0.2));
         assert_eq!(pasted.lut.name, "Portra");
         assert_eq!(pasted.geometry, onto.geometry);
+    }
+
+    /// A crop on the phone leaves a mask made on the computer on its content,
+    /// and a second one, sent with the masks from before the first, does too.
+    #[test]
+    fn a_crop_keeps_the_computers_masks_in_place() {
+        use sl_develop::develop::mask::{Mask, MaskComponent, MaskShape};
+        let centre = |s: &EditStack| match s.masks[0].components[0].shape {
+            MaskShape::Radial { cx, cy, .. } => (cx, cy),
+            _ => unreachable!(),
+        };
+        let opened = EditStack {
+            masks: vec![Mask {
+                components: vec![MaskComponent {
+                    shape: MaskShape::Radial {
+                        cx: 0.75,
+                        cy: 0.5,
+                        radius_x: 0.1,
+                        radius_y: 0.1,
+                        angle: 0.0,
+                        feather: 0.5,
+                    },
+                    inverted: false,
+                    mode: Default::default(),
+                }],
+                adjustments: Default::default(),
+                name: None,
+            }],
+            ..Default::default()
+        };
+        // The right half: the mask is in the middle of it.
+        let mut right = opened.clone();
+        right.geometry.crop.x = 0.5;
+        right.geometry.crop.width = 0.5;
+        let page = right.clone();
+        keep_on_content(&opened, &mut right, 6000, 4000);
+        let (x, y) = centre(&right);
+        assert!((x - 0.5).abs() < 1e-3 && (y - 0.5).abs() < 1e-3, "{x} {y}");
+        // Then the whole photo again, from the page's own copy.
+        let mut whole = page;
+        whole.geometry = opened.geometry;
+        keep_on_content(&right, &mut whole, 6000, 4000);
+        assert!((centre(&whole).0 - 0.75).abs() < 1e-3);
     }
 
     #[test]
