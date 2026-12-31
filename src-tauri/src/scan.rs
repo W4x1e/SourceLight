@@ -89,11 +89,19 @@ pub fn is_photo_file(path: &Path) -> bool {
 /// A camera shooting RAW+JPEG writes both, and they are one photograph: the
 /// JPEG travels with the raw as its companion (`shell::companions`) and was
 /// never a photo of its own. Cataloguing it would put every such frame in the
-/// grid twice.
+/// grid twice. A TIFF or PNG there is an editor's work and stays: nothing else
+/// lists it, and an import that dropped it called the card safe to format.
 pub(crate) fn without_raw_partners(files: Vec<PathBuf>) -> Vec<PathBuf> {
     let key = |p: &Path| {
         let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
         (p.parent().map(Path::to_path_buf), stem)
+    };
+    let is_partner = |p: &Path| {
+        p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+            crate::shell::PARTNER_EXTENSIONS
+                .iter()
+                .any(|e| x.eq_ignore_ascii_case(e))
+        })
     };
     let raws: std::collections::HashSet<_> = files
         .iter()
@@ -102,7 +110,7 @@ pub(crate) fn without_raw_partners(files: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect();
     files
         .into_iter()
-        .filter(|p| !crate::raster::is_raster(p) || !raws.contains(&key(p)))
+        .filter(|p| !is_partner(p) || !raws.contains(&key(p)))
         .collect()
 }
 
@@ -1032,6 +1040,7 @@ mod tests {
         let files = [
             "a/DSC0001.ARW",
             "a/DSC0001.JPG",
+            "a/DSC0001.tif",
             "a/DSC0002.jpg",
             "b/DSC0001.JPG",
             "b/scan.tif",
@@ -1048,6 +1057,7 @@ mod tests {
             kept,
             [
                 "a/DSC0001.ARW",
+                "a/DSC0001.tif",
                 "a/DSC0002.jpg",
                 "a/notes.txt",
                 "b/DSC0001.JPG",

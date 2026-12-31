@@ -46,12 +46,19 @@ pub fn reveal(path: &Path) -> Result<()> {
         .with_context(|| format!("opening the file manager at {}", path.display()))
 }
 
+/// What a camera writes beside a raw in RAW+JPEG or RAW+HEIF. Not every
+/// rendered format: a TIFF or PNG of a raw's name is an editor's work, a photo
+/// of its own.
+pub const PARTNER_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "hif", "heic"];
+
 /// The files that belong with a raw and should travel with it: XMP sidecars
 /// (`NAME.xmp`, and the `NAME.ARW.xmp` some editors write) and the JPEG or
 /// HEIF a camera writes beside it in RAW+JPEG (Fujifilm and Canon offer
 /// RAW+HEIF too). Only those that exist, each once —
 /// on a case-insensitive disk `NAME.xmp` and `NAME.XMP` are one file — and
 /// never the photo itself: a JPEG photo matches its own `NAME.jpg`.
+///
+/// The JPEG and HEIF spellings are [`PARTNER_EXTENSIONS`]'s.
 pub fn companions(raw: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(stem), Some(name)) = (raw.parent(), raw.file_stem(), raw.file_name())
     else {
@@ -92,6 +99,9 @@ pub fn companions(raw: &Path) -> Vec<PathBuf> {
 /// photos, so neither is the other's companion, and a `{stem}.xmp` sidecar
 /// cannot be both of theirs.
 ///
+/// A raw does not share with a TIFF or PNG made from it: `{stem}.xmp` is the
+/// raw's, since other editors keep a rendered file's metadata inside it.
+///
 /// A JPEG or HEIF beside a raw is not a photo of its own but the raw's
 /// companion (`scan::without_raw_partners`), so RAW+JPEG shares nothing.
 /// Each folder is listed once, however many of its photos are asked about.
@@ -127,11 +137,18 @@ impl StemIndex {
         let name = photo
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase());
+        let is_raw = |p: &Path| {
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(crate::raw::is_supported_extension)
+        };
+        let raw = is_raw(photo);
         stems
             .get(&stem.to_string_lossy().to_lowercase())
             .is_some_and(|photos| {
                 photos
                     .iter()
+                    .filter(|p| !raw || is_raw(p))
                     .any(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()) != name)
             })
     }
@@ -275,6 +292,7 @@ mod tests {
             "scan.tif.xmp",
             "DSC1.ARW",
             "DSC1.JPG",
+            "DSC1.tif",
             "DSC1.xmp",
         ] {
             std::fs::write(dir.join(f), f).unwrap();
@@ -299,5 +317,6 @@ mod tests {
         // And their sidecars are told apart too.
         assert!(sidecar_path(&dir.join("scan.jpg"), &mut stems).ends_with("scan.jpg.xmp"));
         assert!(sidecar_path(&dir.join("DSC1.ARW"), &mut stems).ends_with("DSC1.xmp"));
+        assert!(sidecar_path(&dir.join("DSC1.tif"), &mut stems).ends_with("DSC1.tif.xmp"));
     }
 }
