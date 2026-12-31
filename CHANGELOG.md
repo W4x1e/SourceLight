@@ -684,6 +684,8 @@ and refuses to draft a release without one.
   downloaded, instead of cutting it off.
 - A rating or edit waiting on a phone for a photo deleted on the computer can't reach
   the next photo added there.
+- A photo picked or rejected in Lightroom after SourceLight wrote its sidecar comes in with
+  the new flag, and one unflagged here stays unflagged when its sidecar is read again.
 
 ## [0.2.1] - 2026-10-02
 
