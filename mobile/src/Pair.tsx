@@ -23,10 +23,13 @@ export default function Pair({
   platform,
   onPaired,
   onSkip,
+  skipLabel,
 }: {
   platform: LinkStatus["platform"];
   onPaired: () => void;
   onSkip: () => void;
+  /** What the button that leaves says, when it isn't to go without a computer. */
+  skipLabel?: string;
 }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState(() => t(defaultName(platform)));
@@ -104,7 +107,7 @@ export default function Pair({
       {error && <p className="text-caption text-danger">{error}</p>}
 
       <button className="btn-ghost mt-auto min-h-12 self-center text-caption text-muted" onClick={onSkip}>
-        {t("mobile.pair.skip")}
+        {skipLabel ?? t("mobile.pair.skip")}
       </button>
     </main>
   );

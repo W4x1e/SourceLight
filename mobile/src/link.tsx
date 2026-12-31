@@ -62,7 +62,8 @@ export function LinkProvider({
   children,
 }: {
   desktop: string | null;
-  /** Pair with a computer, from the sheet when none is paired. */
+  /** Pair with a computer, from the sheet when none is paired or the one that
+   *  was has removed this phone. */
   onPair: () => void;
   /** The computer was forgotten. */
   onForgot: () => void;
@@ -332,14 +333,21 @@ function SyncSheet({
               </div>
             </dl>
             {conn.state === "down" && <p className="mt-3 text-caption leading-relaxed text-muted">{refused?.hint ?? t("mobile.link.offlineHint")}</p>}
-            <button
-              className="btn-accent mt-5 min-h-12 w-full gap-2 text-body"
-              disabled={syncing}
-              onClick={() => void onSyncNow()}
-            >
-              <Icon name="sync" size={20} className={syncing ? "spin" : ""} />
-              {syncing ? t("mobile.sync.syncing") : t("mobile.sync.now")}
-            </button>
+            {/* Without forgetting it first, which drops what is waiting. */}
+            {conn.state === "down" && conn.error === "notPaired" ? (
+              <button className="btn-accent mt-5 min-h-12 w-full text-body" onClick={onPair}>
+                {t("mobile.sync.pairAgain")}
+              </button>
+            ) : (
+              <button
+                className="btn-accent mt-5 min-h-12 w-full gap-2 text-body"
+                disabled={syncing}
+                onClick={() => void onSyncNow()}
+              >
+                <Icon name="sync" size={20} className={syncing ? "spin" : ""} />
+                {syncing ? t("mobile.sync.syncing") : t("mobile.sync.now")}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -379,7 +387,11 @@ function SyncSheet({
       {confirmForget && desktop && (
         <ConfirmSheet
           title={t("mobile.sync.forgetTitle", { name: desktop })}
-          message={t("mobile.sync.forgetMessage")}
+          message={
+            waiting && waiting.decisions + waiting.edits > 0
+              ? `${t("mobile.sync.forgetMessage")} ${t("mobile.sync.forgetWaiting")}`
+              : t("mobile.sync.forgetMessage")
+          }
           confirm={t("mobile.link.forget")}
           cancel={t("common.cancel")}
           onConfirm={() => void onForget()}

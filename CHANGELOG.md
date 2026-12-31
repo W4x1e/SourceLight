@@ -582,6 +582,9 @@ and refuses to draft a release without one.
   at once no longer freezes the window.
 - An AI app that uses Auto or Undo at the same moment as another edit no longer
   loses one of the two.
+- A phone that was removed on the computer can be paired again without forgetting
+  the computer first, which threw away the ratings and edits waiting to send.
+  Forget computer now says so when there are any.
 
 ## [0.2.1] - 2026-10-02
 

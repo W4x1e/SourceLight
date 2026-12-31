@@ -32,10 +32,12 @@ export default function Home({
   desktop,
   platform,
   onPair,
+  onForgot,
 }: {
   desktop: string | null;
   platform: LinkStatus["platform"];
   onPair: () => void;
+  onForgot: () => void;
 }) {
   const paired = desktop !== null;
   const [tab, setTab] = useState<Tab>(paired ? "library" : "device");
@@ -78,7 +80,7 @@ export default function Home({
   const shows = (id: Tab) => (tab === id ? "h-full" : "hidden");
 
   return (
-    <LinkProvider desktop={desktop} onPair={onPair} onForgot={onPair} onTest={(test) => void openTest(test)}>
+    <LinkProvider desktop={desktop} onPair={onPair} onForgot={onForgot} onTest={(test) => void openTest(test)}>
       <div className="flex h-full flex-col bg-base">
         {/* The tab bar takes the bottom safe area, so the grids need none. */}
         <div className="min-h-0 flex-1" style={{ "--grid-bottom": "0px" } as CSSProperties}>
