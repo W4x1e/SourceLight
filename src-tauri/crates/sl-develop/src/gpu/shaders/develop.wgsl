@@ -842,9 +842,12 @@ fn out_of_gamut(rgb: vec3<f32>) -> bool {
 /// biased one level sharper than the hardware would choose. Four taps at half
 /// the linear extent cover the same area as one tap at full extent, which is
 /// what puts the sampling density back where it belongs. `dpdx`/`dpdy` give
-/// the footprint directly, so this stays correct at any output size — the
-/// export path renders full-size, where the derivatives collapse and the taps
-/// converge on the same texel.
+/// the footprint directly, so this stays correct at any output size.
+///
+/// At one source pixel an output pixel or closer there is nothing to average,
+/// and the taps close up to the point itself: a full-size export and a view at
+/// 100% then show the photo's own pixels. Spread there too, they took a quarter
+/// of every pixel from its neighbours. Between one and two they open out.
 fn sample_linear(uv: vec2<f32>) -> vec3<f32> {
     let dx = dpdx(uv);
     let dy = dpdy(uv);
@@ -852,8 +855,10 @@ fn sample_linear(uv: vec2<f32>) -> vec3<f32> {
     // Rotated-grid offsets. A regular 2x2 grid aligns its samples with
     // horizontal and vertical edges, which is where aliasing is most visible
     // and most common in a photograph.
-    let a = 0.125 * dx + 0.375 * dy;
-    let b = 0.375 * dx - 0.125 * dy;
+    let size = vec2<f32>(textureDimensions(linear_rgb, 0));
+    let spread = clamp(max(length(dx * size), length(dy * size)) - 1.0, 0.0, 1.0);
+    let a = (0.125 * dx + 0.375 * dy) * spread;
+    let b = (0.375 * dx - 0.125 * dy) * spread;
 
     var acc = textureSampleBias(linear_rgb, linear_sampler, uv + a, -2.0).rgb;
     acc += textureSampleBias(linear_rgb, linear_sampler, uv + b, -2.0).rgb;

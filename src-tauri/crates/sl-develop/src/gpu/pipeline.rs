@@ -4847,6 +4847,65 @@ mod tests {
         ))
     }
 
+    /// At full size every pixel is the photo's own, whole or cropped by hand,
+    /// and panned anywhere at 100%. One-pixel columns are the hardest case: any
+    /// mixing with a neighbour greys both.
+    #[test]
+    fn a_full_size_render_keeps_single_pixels() {
+        use crate::develop::geometry::{CropRect, Geometry};
+        use crate::raster::{Pixels, RenderedImage, Source};
+        let Some(gpu) = gpu() else { return };
+        let (w, h) = (601u32, 401u32);
+        let column = |x: u32| if x % 2 == 0 { 40u8 } else { 200 };
+        let source = Source::Rendered(RenderedImage::new(
+            Pixels::Eight(image::ImageBuffer::from_fn(w, h, |x, _| {
+                image::Rgb([column(x); 3])
+            })),
+            1,
+            None,
+        ));
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline.prepare_source(gpu, &source).expect("prepare");
+        let cropped = EditStack {
+            geometry: Geometry {
+                crop: CropRect {
+                    x: 0.103_7,
+                    y: 0.077_1,
+                    width: 0.613_3,
+                    height: 0.541_9,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let view = ViewPort {
+            zoom: 1.0,
+            centre: [0.432_1, 0.567_8],
+            width: 250,
+            height: 200,
+        };
+        for (name, stack, view) in [
+            ("whole", EditStack::default(), None),
+            ("cropped", cropped, None),
+            ("panned", EditStack::default(), Some(view)),
+        ] {
+            let (fw, fh) = match &view {
+                Some(v) => (v.width, v.height),
+                None => session.framed_size(&stack),
+            };
+            let px = pipeline
+                .render_view(gpu, &session, &stack, fw, fh, view.as_ref(), false)
+                .expect("render");
+            let at = |x: u32| px[(((fh / 2) * fw + x) * 4) as usize];
+            // Which column of the photo the frame starts on does not matter here.
+            let first = u32::from(at(0) > 120);
+            for x in 0..fw {
+                let want = column(x + first);
+                assert!(at(x).abs_diff(want) <= 1, "{name}, column {x}: {}", at(x));
+            }
+        }
+    }
+
     /// Film grain is as rough across a 3:2 frame as down it. Grain on a
     /// framed-UV grid had cells the frame's aspect wide, half as wide again as
     /// tall, which read as a brick grid: across/down came out at 0.67.
