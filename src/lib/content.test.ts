@@ -105,7 +105,7 @@ describe("the helpers", () => {
     expect(lookMatches(built, "portrait")).toBe(true);
     expect(lookMatches(built, "cinema")).toBe(false);
     const preset = { id: "film-warm", name: "Warm", description: "Warm highlights, lifted blacks, grain and a little glow." };
-    expect(presetName(preset.id, preset.name)).toBe("Warm");
+    expect(presetName("film-slide", "Slide")).toBe("Dia");
     expect(presetGroupName("mono", "Black and White")).toBe("Schwarzweiß");
     expect(presetDescription("nope", "as sent")).toBe("as sent");
     expect(presetMatches(preset, "korn")).toBe(true);

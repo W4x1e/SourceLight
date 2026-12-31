@@ -4,9 +4,9 @@ import { newMask, type Mask } from "../types";
 import MaskPanel, { maskName, type MaskPanelProps } from "./MaskPanel";
 
 /**
- * The panel came out of `Develop.tsx`, which cannot be mounted in a test.
- * These pin the wiring the move could have broken: which callback fires with
- * which index, and that the row actions do not also select the row.
+ * The panel came out of `Develop.tsx`. These pin the wiring the move could
+ * have broken: which callback fires with which index, and that the row actions
+ * do not also select the row.
  */
 function rig(overrides: Partial<MaskPanelProps> = {}) {
   const props: MaskPanelProps = {

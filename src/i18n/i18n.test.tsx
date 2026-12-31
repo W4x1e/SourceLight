@@ -29,9 +29,17 @@ describe("t", () => {
   });
 
   it("falls back to English for a key the language lacks", async () => {
-    await setLocale("de");
-    // Whatever German has, no key ever comes back as its own name.
-    expect(t("common.untitled")).not.toBe("common.untitled");
+    // Every key is translated today, so one is taken out of German for this.
+    const german = (await import("./de")).default as Record<string, unknown>;
+    const word = german["common.untitled"];
+    delete german["common.untitled"];
+    try {
+      await setLocale("de");
+      expect(t("common.cancel")).toBe("Abbrechen");
+      expect(t("common.untitled")).toBe("Untitled");
+    } finally {
+      german["common.untitled"] = word;
+    }
   });
 
   it("formats in the pseudo-locale with placeholders intact", async () => {

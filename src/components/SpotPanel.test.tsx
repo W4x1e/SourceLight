@@ -4,9 +4,9 @@ import { newSpot } from "../types";
 import SpotPanel, { type SpotPanelProps } from "./SpotPanel";
 
 /**
- * The panel came out of `Develop.tsx`, which cannot be mounted in a test.
- * These pin the wiring the extraction could have broken: which index each
- * callback gets, and that mode switches commit while drags do not.
+ * The panel came out of `Develop.tsx`. These pin the wiring the extraction
+ * could have broken: which index each callback gets, and that a mode switch
+ * commits.
  */
 function rig(overrides: Partial<SpotPanelProps> = {}) {
   const props: SpotPanelProps = {

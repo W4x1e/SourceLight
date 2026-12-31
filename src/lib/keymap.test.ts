@@ -124,8 +124,9 @@ describe("migrateKeymap", () => {
     expect(migrateKeymap(saved)["flag-pick"]).toBe("p");
   });
 
-  it("fills in actions an old install never saved", () => {
-    expect(migrateKeymap(undefined)).toEqual(DEFAULT_KEYMAP);
+  it("fills in actions an old install never saved, keeping the keys it did", () => {
+    const { "open-palette": _new, ...old } = { ...DEFAULT_KEYMAP, "rate-1": "q" };
+    expect(migrateKeymap(old)).toEqual({ ...DEFAULT_KEYMAP, "rate-1": "q" });
   });
 });
 
@@ -147,6 +148,7 @@ describe("keys on other layouts", () => {
   });
 
   it("still prefers what the key types where both match", () => {
-    expect(resolveAction(keymap, "cull", ev({ key: "2", code: "Digit2" }))).toBe("rate-2");
+    // Programmer Dvorak moves the digits about: this key types 5 where 2 would be.
+    expect(resolveAction(keymap, "cull", ev({ key: "5", code: "Digit2" }))).toBe("rate-5");
   });
 });
