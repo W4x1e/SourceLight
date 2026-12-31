@@ -46,6 +46,7 @@ async function scanOnce(
   set: (partial: Partial<State>) => void,
   get: () => State,
   targets: string[],
+  asked: boolean,
 ): Promise<void> {
   let added = 0;
   let relinked = 0;
@@ -60,7 +61,7 @@ async function scanOnce(
   for (const target of targets) {
     set({ scanning: { phase: "scan", current: 0, total: 0, message: t("store.scan.starting") } });
     try {
-      const result = await api.scanLibrary(target);
+      const result = await api.scanLibrary(target, asked);
       added += result.added;
       relinked += result.relinked;
       missing += result.missing;
@@ -99,7 +100,8 @@ async function scanOnce(
   }
   // Photos that couldn't be read: say why, once. Failures usually share a
   // cause (HEIC without Windows' codec), and the reason says how to fix it.
-  if (failed > 0 && firstFailure && firstFailure !== lastFailure) {
+  // A rescan someone asked for always answers: they may think it is fixed.
+  if (failed > 0 && firstFailure && (asked || firstFailure !== lastFailure)) {
     toast(t("store.scan.failed", { count: failed, reason: translateCoreError(firstFailure) }), "error");
   }
   lastFailure = firstFailure;
@@ -241,8 +243,10 @@ export interface LibrarySlice {
   locateLibraryFolder: (folder: LibraryFolder) => Promise<void>;
   /** Confirms, then forgets photos that belong to no library folder. */
   forgetUnfiledPhotos: () => Promise<void>;
-  /** Scans one folder, or every folder that is reachable. */
-  runScan: (root?: string) => Promise<void>;
+  /** Scans one folder, or every folder that is reachable. `asked` when the
+   *  person pressed for it: photos that failed before are then tried again,
+   *  since whatever stopped them may have been put right. */
+  runScan: (root?: string, asked?: boolean) => Promise<void>;
 }
 
 export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
@@ -514,7 +518,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     await get().reload();
   },
 
-  runScan: async (root) => {
+  runScan: async (root, asked = false) => {
     // Serialise. The launch scan starts unprompted, so adding a folder or a
     // manual re-scan can land on top of it — and `scan_library` opens its
     // own SQLite connection, so two at once would be two writers and two
@@ -525,7 +529,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       // would find nothing and mark every photo in it missing, which the
       // folder list already says more precisely.
       const targets = root ? [root] : folders.filter((f) => f.online).map((f) => f.path);
-      if (targets.length > 0) await scanOnce(set, get, targets);
+      if (targets.length > 0) await scanOnce(set, get, targets, asked);
     });
     scanQueue = run.catch(() => undefined);
     return run;

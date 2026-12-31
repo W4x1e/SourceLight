@@ -147,7 +147,8 @@ export const api = {
   /** Deletes photos whatever their flag — only ever after the confirmation in
    *  `store.deletePhotos`. */
   deletePhotos: (photoIds: number[]) => unwrap(commands.deletePhotos(photoIds)),
-  scanLibrary: (path: string) => unwrap(commands.scanLibrary(path)),
+  scanLibrary: (path: string, retryFailed: boolean) =>
+    unwrap(commands.scanLibrary(path, retryFailed)),
 
   /** `request` marks a grid load, which the catalogue stops working on once a
    *  newer one is asked for. */

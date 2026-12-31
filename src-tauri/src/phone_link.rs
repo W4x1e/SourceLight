@@ -435,7 +435,13 @@ pub fn import_photo(
         Some(f) => f.id,
         None => db::folder_for_scan(conn, &folder_str)?.0,
     };
-    crate::scan::scan_library(conn, folder, cache_dir, |_, _, _| {})?;
+    crate::scan::scan_library(
+        conn,
+        folder,
+        cache_dir,
+        crate::scan::Failures::Skip,
+        |_, _, _| {},
+    )?;
     db::assign_folder(conn, library_id, &folder_str)?;
     db::place_from_gps(conn)?;
 

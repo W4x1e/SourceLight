@@ -485,7 +485,7 @@ export default function PhotoGrid() {
                 <Icon name="plus" size={14} />
                 {t("library.libraryMenu.addFolder")}
               </button>
-              <button onClick={() => void runScan()} disabled={scanning !== null} className="btn-solid">
+              <button onClick={() => void runScan(undefined, true)} disabled={scanning !== null} className="btn-solid">
                 <Icon name="import" size={14} />
                 {t("library.grid.scanForNew")}
               </button>

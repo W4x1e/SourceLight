@@ -272,7 +272,7 @@ export const commands = {
 	 *  now. The caller rescans it.
 	 */
 	relocateLibraryFolder: (id: number, path: string) => typedError<null, string>(__TAURI_INVOKE("relocate_library_folder", { id, path })),
-	scanLibrary: (path: string) => typedError<ScanResult, string>(__TAURI_INVOKE("scan_library", { path })),
+	scanLibrary: (path: string, retryFailed: boolean) => typedError<ScanResult, string>(__TAURI_INVOKE("scan_library", { path, retryFailed })),
 	getPhotos: (filter: PhotoFilter, limit: number, offset: number, request: {
 	page: number,
 	seq: number,
