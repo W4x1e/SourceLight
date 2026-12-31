@@ -595,6 +595,8 @@ and refuses to draft a release without one.
   until the app is restarted.
 - Undo after merging people twice in a row takes back the merge it names. The
   first message's Undo took back the second merge.
+- Going back to People or Places after naming a face or deleting photos there
+  shows the new names and counts.
 
 ## [0.2.1] - 2026-10-02
 

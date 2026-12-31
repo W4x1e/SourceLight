@@ -477,7 +477,12 @@ export default function PlacesWorkspace() {
           subtitle={viewing.subtitle}
           backLabel={view === "map" ? t("places.view.map") : t("places.view.trips")}
           filter={viewing.filter}
-          onBack={() => setViewing(null)}
+          onBack={() => {
+            setViewing(null);
+            // Photos deleted from the Lightbox meanwhile.
+            refreshPlaces();
+            void loadClusters();
+          }}
         />
       )}
 
