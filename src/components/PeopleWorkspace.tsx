@@ -633,6 +633,8 @@ export default function PeopleWorkspace() {
     () => () => {
       if (loads.current < 2) return;
       const s = useStore.getState();
+      // A saved view of someone merged into another shows who they are now.
+      void s.loadSmartCollections();
       if (s.filter.personIds?.length) void s.reload();
       else void s.refreshExtraFacets();
     },

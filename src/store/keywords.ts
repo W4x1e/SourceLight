@@ -158,7 +158,8 @@ export const createKeywordsSlice: Slice<KeywordsSlice> = (set, get) => ({
         ? { ...f, subjects: swap(f.subjects), excludeSubjects: swap(f.excludeSubjects ?? []) }
         : f;
     set({ filter: follow(get().filter), committedFilter: follow(get().committedFilter) });
-    await Promise.all([get().loadKeywords(), get().reload()]);
+    // The saved views in memory still held the old name, and showed nothing.
+    await Promise.all([get().loadKeywords(), get().loadSmartCollections(), get().reload()]);
     return true;
   },
 

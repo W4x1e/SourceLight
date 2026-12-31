@@ -590,6 +590,9 @@ and refuses to draft a release without one.
 - Typing "émile" or "österreich" in the search box finds Émile and Österreich,
   and "_DSC" only the names with an underscore. Naming a face or a place that way
   uses the one there is, not a second.
+- A saved view of a place still shows its photos after that place is merged into
+  another. After renaming a keyword, a saved view with it no longer comes up empty
+  until the app is restarted.
 
 ## [0.2.1] - 2026-10-02
 
