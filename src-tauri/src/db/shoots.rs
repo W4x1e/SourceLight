@@ -85,7 +85,9 @@ pub fn shoot_report(conn: &Connection, id: i32) -> Result<(u32, u32)> {
 }
 
 /// What finishing a shoot's backup needs: where it was imported to, its
-/// backup folder if it had one, and its files.
+/// backup folder if it had one, and its files. A photo binned since is left
+/// out, neither in the catalogue nor on the drive: there is nothing to copy,
+/// and it kept the shoot at "not backed up" however often it was finished.
 pub fn shoot_backup_plan(
     conn: &Connection,
     id: i32,
@@ -95,11 +97,17 @@ pub fn shoot_backup_plan(
         params![id],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
     )?;
-    let mut stmt =
-        conn.prepare("SELECT path FROM shoot_files WHERE shoot_id = ?1 ORDER BY path")?;
+    let mut stmt = conn.prepare(
+        "SELECT path, EXISTS (SELECT 1 FROM photos p WHERE p.path = shoot_files.path)
+           FROM shoot_files WHERE shoot_id = ?1 ORDER BY path",
+    )?;
     let paths = stmt
-        .query_map(params![id], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
+        .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, bool)>>>()?
+        .into_iter()
+        .filter(|(path, catalogued)| *catalogued || Path::new(path).exists())
+        .map(|(path, _)| path)
+        .collect();
     Ok((destination, backup, paths))
 }
 
@@ -208,8 +216,8 @@ mod tests {
         let (dest, backup, files) = shoot_backup_plan(&conn, id).unwrap();
         assert_eq!(
             (dest.as_str(), backup.as_deref(), files.len()),
-            ("D:/Shoot", Some("F:/Backup"), 5),
-            "the backup folder kept when not given again"
+            ("D:/Shoot", Some("F:/Backup"), 3),
+            "the backup folder kept when not given again, and binned photos left out"
         );
 
         let mut only = ids(
