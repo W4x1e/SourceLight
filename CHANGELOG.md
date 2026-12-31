@@ -751,11 +751,11 @@ and refuses to draft a release without one.
   swipe over it jumped between the whole world and the closest zoom.
 - A first scan shows photos as it reads them however slowly the grid loads. Where a load
   took over three seconds, each was stopped by the next until the scan ended.
-- A colour label cleared here no longer comes back from darktable's own label when the
-  sidecar is read again.
-- A photo rejected in Bridge or darktable (rated -1) and unflagged here stays unflagged
-  when its sidecar is read again, and one rejected there after being picked here comes in
-  rejected.
+- A colour label written to its sidecar here and then cleared no longer comes back from
+  darktable's own label when the sidecar is read again.
+- A photo rejected in Bridge or darktable (rated -1), and unflagged here after its reject
+  was written to the sidecar, stays unflagged when that is read again. One rejected there
+  after being picked here comes in rejected.
 
 ## [0.2.1] - 2026-10-02
 
