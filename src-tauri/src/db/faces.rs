@@ -178,6 +178,16 @@ pub fn store_faces(
 ) -> Result<()> {
     let summary = crate::faces::summarize(faces);
     let tx = conn.transaction()?;
+    // Deleted while its faces were being found: they would stay in People, and
+    // go to the next photo given its id. Nothing in the schema stops them.
+    let there: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM photos WHERE id = ?1)",
+        params![photo_id],
+        |r| r.get(0),
+    )?;
+    if !there {
+        return Ok(());
+    }
     // What the photo's faces were before: re-analysing (a better model, a
     // re-detect) must not throw away who the user said anyone was.
     let old: Vec<OldFace> = {
