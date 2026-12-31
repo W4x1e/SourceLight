@@ -586,6 +586,8 @@ and refuses to draft a release without one.
   moved or renamed since get their thumbnails back. Some stayed blank.
 - Deleting a photo while colours are being read no longer stops the automatic
   analysis.
+- Deleting a photo while its faces are being found no longer leaves them behind
+  in People.
 
 ## [0.2.1] - 2026-10-02
 
