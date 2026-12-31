@@ -139,6 +139,24 @@ pub fn phone_import_add(conn: &Connection, sha256: &str, photo_id: i64) -> Resul
     Ok(())
 }
 
+/// Forgets which files phones sent became the photos `condition` selects, as
+/// they are deleted. Their ids go to the next photos added: a phone adding its
+/// photo again was told it was in the library, as one of those.
+pub(super) fn forget_phone_imports(
+    tx: &Connection,
+    condition: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<()> {
+    tx.execute(
+        &format!(
+            "DELETE FROM phone_imports
+              WHERE photo_id IN (SELECT id FROM photos WHERE {condition})"
+        ),
+        params,
+    )?;
+    Ok(())
+}
+
 /// The photo at `path`, as the scan stored it.
 pub fn photo_id_for_path(conn: &Connection, path: &str) -> Result<Option<i64>> {
     Ok(conn

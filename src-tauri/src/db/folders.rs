@@ -188,6 +188,7 @@ fn forget_photos_where(
         &format!("DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE {condition})"),
         params,
     )?;
+    forget_phone_imports(tx, condition, params)?;
     tx.execute(&format!("DELETE FROM photos WHERE {condition}"), params)?;
     recount_people(tx)?;
     Ok(files as usize)
