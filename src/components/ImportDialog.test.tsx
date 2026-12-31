@@ -17,8 +17,10 @@ vi.mock("../lib/api", () => ({
     listShoots: vi.fn(async () => []),
   },
 }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("../lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));
 
+import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/api";
 import { useStore } from "../store";
 import ImportDialog from "./ImportDialog";
@@ -87,4 +89,34 @@ it("finishes the backup of a card the library had already, with nothing new to i
   await act(async () => void fireEvent.click(finish()!));
   expect(finish()).toBeNull();
   expect(screen.getByText(/safe to format/i)).toBeTruthy();
+});
+
+it("doesn't call a card safe when one of its folders was imported", async () => {
+  vi.mocked(api.importRun).mockResolvedValueOnce({
+    copied: 12,
+    skipped: 0,
+    failed: [],
+    notBackedUp: [],
+    unreadable: [],
+    notReached: [],
+    leftBehind: preview(0, 0).leftBehind,
+    stopped: false,
+    folders: [],
+    shootId: 7,
+  });
+  vi.mocked(api.importSources).mockResolvedValueOnce([]);
+  vi.mocked(open).mockResolvedValueOnce("E:\\DCIM\\100CANON");
+  useStore.setState({
+    showImport: true,
+    libraryFolders: { folders: [{ id: 1, path: "/photos", online: true, photos: 0, missing: 0 }], unfiled: 0 } as never,
+    refreshFolders: async () => {},
+    runScan: async () => {},
+  });
+  render(<ImportDialog />);
+  await act(async () => {});
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Choose a folder…" })));
+  await act(async () => reading["E:\\DCIM\\100CANON"]!(preview(12, 0)));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^Import 12/ })));
+  expect(screen.queryByText(/safe to format/i)).toBeNull();
+  expect(screen.getByText(/only part of the card/i)).toBeTruthy();
 });

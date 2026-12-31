@@ -288,7 +288,9 @@ pub fn plan(source: &Path) -> Result<Plan> {
         }
     }
     // Cameras that keep video outside DCIM: only clips and sound are counted
-    // there, since the rest is the card's own bookkeeping.
+    // there, and any raws, since the rest is the card's own bookkeeping. And
+    // what the card fails to read, which may be those; not what the system
+    // refuses, as it does on a drive that is no card.
     if source
         .file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("DCIM"))
@@ -297,16 +299,30 @@ pub fn plan(source: &Path) -> Result<Plan> {
             let beside = walkdir::WalkDir::new(volume)
                 .follow_links(false)
                 .into_iter()
-                .filter_entry(|e| !is_system(e) && e.path() != source)
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file());
+                .filter_entry(|e| !is_system(e) && e.path() != source);
             for e in beside {
+                let e = match e {
+                    Ok(e) if e.file_type().is_file() => e,
+                    Ok(_) => continue,
+                    Err(e) => {
+                        let refused = e
+                            .io_error()
+                            .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied);
+                        if !refused {
+                            plan.left_behind.add(e.path().unwrap_or(volume));
+                        }
+                        continue;
+                    }
+                };
                 let ext = e
                     .path()
                     .extension()
                     .map(|x| x.to_string_lossy().to_lowercase())
                     .unwrap_or_default();
-                if VIDEO.contains(&ext.as_str()) || AUDIO.contains(&ext.as_str()) {
+                if VIDEO.contains(&ext.as_str())
+                    || AUDIO.contains(&ext.as_str())
+                    || crate::raw::is_supported_extension(&ext)
+                {
                     plan.left_behind.add(e.path());
                 }
             }
@@ -1740,8 +1756,8 @@ mod tests {
     }
 
     /// What the import will not copy is counted and named: clips and
-    /// a voice note in DCIM, a clip in Sony's folder beside it, and a stray
-    /// file — but not the OS's own litter or the photos' companions.
+    /// a voice note in DCIM, a clip in Sony's folder beside it, a raw outside
+    /// DCIM, and a stray file — but not the OS's own litter or the photos' companions.
     #[test]
     fn what_stays_on_the_card_is_counted() {
         let dir = scratch("left-behind");
@@ -1755,6 +1771,7 @@ mod tests {
         std::fs::create_dir_all(&m4root).unwrap();
         std::fs::write(m4root.join("C0002.MP4"), "clip").unwrap();
         std::fs::write(m4root.join("C0002M01.XML"), "<meta/>").unwrap();
+        std::fs::write(dir.join("card").join("SPARE.ARW"), "raw").unwrap();
         let svi = dir.join("card").join("System Volume Information");
         std::fs::create_dir_all(&svi).unwrap();
         std::fs::write(svi.join("IndexerVolumeGuid"), "x").unwrap();
@@ -1763,11 +1780,11 @@ mod tests {
         assert_eq!(plan.files.len(), 3);
         assert!(plan.unreadable.is_empty(), "{:?}", plan.unreadable);
         let left = &plan.left_behind;
-        assert_eq!((left.videos, left.audio, left.other), (2, 1, 1), "{left:?}");
+        assert_eq!((left.videos, left.audio, left.other), (2, 1, 2), "{left:?}");
         assert!(left.examples.iter().any(|e| e == "C0002.MP4"), "{left:?}");
 
         let p = preview(&plan, &|_: &str| false);
-        assert_eq!(p.left_behind.total(), 4);
+        assert_eq!(p.left_behind.total(), 5);
     }
 
     /// One file that can't be read fails only itself: the rest of the

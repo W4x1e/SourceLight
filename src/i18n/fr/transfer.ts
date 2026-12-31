@@ -178,6 +178,8 @@ export default {
   "transfer.import.notCopied": { one: "{count} photo sur {total} n’a pas été copiée. Ne formatez pas cette carte.", other: "{count} photos sur {total} n’ont pas été copiées. Ne formatez pas cette carte." },
   "transfer.import.notBackedUp": { one: "{count} photo est dans la bibliothèque mais pas encore sur la sauvegarde. Ne formatez pas cette carte avant la fin de la sauvegarde.", other: "{count} photos sont dans la bibliothèque mais pas encore sur la sauvegarde. Ne formatez pas cette carte avant la fin de la sauvegarde." },
   "transfer.import.leftBehindWarning": "Toutes les photos sont dans la bibliothèque, mais cette carte contient aussi des fichiers que SourceLight n’importe pas : {what}. Copiez-les vous-même avant de formater.",
+  "transfer.import.partOfCard":
+    "Les photos de {source} sont copiées, mais ce dossier n’est qu’une partie de la carte. Importez le reste de la carte avant de la formater.",
   "transfer.import.stoppedNote": "Import arrêté.",
   "transfer.import.videos": { one: "{count} vidéo", other: "{count} vidéos" },
   "transfer.import.audio": { one: "{count} enregistrement sonore", other: "{count} enregistrements sonores" },

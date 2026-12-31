@@ -175,6 +175,8 @@ export default {
   "transfer.import.notCopied": { other: "{total}枚のうち{count}枚がコピーされていません。このカードはフォーマットしないでください。" },
   "transfer.import.notBackedUp": { other: "{count}枚はライブラリにありますが、まだバックアップにありません。バックアップが終わるまでこのカードはフォーマットしないでください。" },
   "transfer.import.leftBehindWarning": "すべての写真はライブラリにありますが、このカードにはSourceLightが読み込まないファイルもあります：{what}。フォーマットする前にご自身でコピーしてください。",
+  "transfer.import.partOfCard":
+    "{source}の写真はコピーしましたが、このフォルダーはカードの一部です。フォーマットする前に、カードの残りも読み込んでください。",
   "transfer.import.stoppedNote": "読み込みを停止しました。",
   "transfer.import.videos": { other: "動画{count}件" },
   "transfer.import.audio": { other: "録音{count}件" },

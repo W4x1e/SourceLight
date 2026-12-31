@@ -178,6 +178,8 @@ export default {
   "transfer.import.notCopied": { one: "{count} von {total} Fotos wurde nicht kopiert. Formatieren Sie diese Karte nicht.", other: "{count} von {total} Fotos wurden nicht kopiert. Formatieren Sie diese Karte nicht." },
   "transfer.import.notBackedUp": { one: "{count} Foto ist in der Bibliothek, aber noch nicht im Backup. Formatieren Sie diese Karte erst, wenn das Backup fertig ist.", other: "{count} Fotos sind in der Bibliothek, aber noch nicht im Backup. Formatieren Sie diese Karte erst, wenn das Backup fertig ist." },
   "transfer.import.leftBehindWarning": "Alle Fotos sind in der Bibliothek, aber auf dieser Karte liegen auch Dateien, die SourceLight nicht importiert: {what}. Kopieren Sie sie selbst, bevor Sie formatieren.",
+  "transfer.import.partOfCard":
+    "Die Fotos aus {source} sind kopiert, aber dieser Ordner ist nur ein Teil der Karte. Importieren Sie auch den Rest der Karte, bevor Sie sie formatieren.",
   "transfer.import.stoppedNote": "Import angehalten.",
   "transfer.import.videos": { one: "{count} Video", other: "{count} Videos" },
   "transfer.import.audio": { one: "{count} Tonaufnahme", other: "{count} Tonaufnahmen" },

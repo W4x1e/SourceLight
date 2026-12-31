@@ -63,6 +63,8 @@ export default {
   },
   "transfer.import.leftBehindWarning":
     "Every photo is in the library, but this card also holds files SourceLight doesn't import: {what}. Copy them yourself before formatting.",
+  "transfer.import.partOfCard":
+    "The photos from {source} are copied, but that folder is only part of the card. Import the rest of the card before formatting it.",
   "transfer.import.stoppedNote": "Import stopped.",
   "transfer.import.videos": { one: "{count} video", other: "{count} videos" },
   "transfer.import.audio": { one: "{count} sound recording", other: "{count} sound recordings" },

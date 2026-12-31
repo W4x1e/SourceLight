@@ -25,8 +25,8 @@ import { usePresence } from "../lib/usePresence";
  * **It ends on a report, not a toast.** Photographers format the card
  * on the strength of what the import says, so the dialog stays open on what
  * happened: a "safe to format" verdict only when every photo is in the
- * library (and on the backup, if one was asked for) and nothing else was left
- * on the card; otherwise what didn't make it, by cause, with the way to fix
+ * library (and on the backup, if one was asked for), nothing else was left
+ * on the card, and it was the whole card that was read; otherwise what didn't make it, by cause, with the way to fix
  * each — try those files again, or finish the backup.
  */
 
@@ -638,6 +638,9 @@ function Report({ report, source, backup }: { report: ImportOutcome; source: str
   if (missing > 0) verdict = { text: t("transfer.import.notCopied", { count: missing, total }), tone: "danger" };
   else if (report.notBackedUp.length > 0)
     verdict = { text: t("transfer.import.notBackedUp", { count: report.notBackedUp.length }), tone: "danger" };
+  // The volume's name for a card; the path for a folder chosen by hand.
+  else if (/[\\/]DCIM[\\/]+[^\\/]/i.test(source))
+    verdict = { text: t("transfer.import.partOfCard", { source }), tone: "warn" };
   else if (left) verdict = { text: t("transfer.import.leftBehindWarning", { what: left }), tone: "warn" };
   else
     verdict = {

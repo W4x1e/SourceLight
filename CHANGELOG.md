@@ -722,6 +722,8 @@ and refuses to draft a release without one.
 - A backup can be made of a card whose photos are all in the library. Import stayed off.
 - An import refuses to back up to the folder it copies into, and no longer takes a copy on
   the backup for one in the library. Either way it said both were made with one there.
+- Importing one folder of a card no longer ends with the whole card "safe to format".
+  Raws outside its DCIM folder, and folders there that can't be read, are named too.
 
 ## [0.2.1] - 2026-10-02
 
