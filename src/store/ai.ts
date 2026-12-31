@@ -269,6 +269,8 @@ async function runAnalysis(
     // A search model that won't load fails its own step, not the ones after it.
     await step("search", () => api.indexForSearch());
     if (analysisStopped) return false;
+    // The index is what a burst is found by.
+    void get().restack(true);
   }
 
   // Tags only under a provider the user has already chosen: asking the backend
@@ -505,6 +507,7 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     set({ error: null });
     try {
       await api.indexForSearch();
+      void get().restack(true);
     } catch (e) {
       set({ error: String(e) });
     }

@@ -10,7 +10,7 @@
 //!
 //! The frontend's errors go to the same folder ([`log_ui_error`]) — a render
 //! failure an error boundary caught, or a script error nothing did — and
-//! Settings → Advanced offers the folder and a copyable summary, so a user can
+//! Settings → About offers the folder and a copyable summary, so a user can
 //! send what we need without being told where to look.
 //!
 //! **Nothing here leaves the machine.** These are files on the user's disk,

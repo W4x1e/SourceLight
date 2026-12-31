@@ -534,6 +534,35 @@ and refuses to draft a release without one.
 - A built-in LUT cut short while it was first written is no longer left broken.
 - With high contrast on in Windows, colour labels, ratings, focus meters and
   slider tracks can be seen, and screen readers say which filters are on.
+- **The edges of Select subject and Click to select masks are finer** in the
+  picture and in exports.
+- **Tagging and descriptions wait while Develop is open**, as the rest of
+  automatic analysis does.
+- **A typed description that matches no name offers the search by content**,
+  with a button for it, instead of telling you to clear a filter.
+- **Rescanning tries again what couldn't be read before.** Photos that failed for
+  want of the HEIC apps, a full disk or a drive that dropped out stayed out of
+  the library even once that was put right.
+- **Export exports the photo in front of you** in Develop, Cull and the Lightbox.
+  Ctrl+Shift+E took whatever was selected in Browse.
+- AI noise reduction keeps the colour of small bright lights at night, and on a
+  Mac shows its progress on the photo again.
+- The cross on a keyword takes it off all the selected photos, not just one.
+- People: a face in profile on a tilted head no longer helps decide who is who.
+- A panel that runs into an error, such as Settings or Export, closes by itself
+  instead of taking the window with it.
+- Sharpening, texture and noise reduction work properly with lens corrections:
+  no ghost outlines where distortion is corrected, and no corners brightened
+  twice. Sharpening no longer brings back what a spot covered.
+- Closing the Lightbox leaves the grid on the photo you were last looking at, and
+  new photos arriving behind it no longer move it on to another one.
+- Develop opened from Cull steps through Cull's photos, in Cull's order.
+- Automatic analysis that fails says why, once.
+- An export whose name matches a camera's own JPEG beside a raw no longer
+  replaces it.
+- A backup file that isn't a SourceLight catalogue is refused before anything is
+  replaced.
+- The phone app's key and its copy of the library stay out of Android backups.
 
 ## [0.2.1] - 2026-10-02
 

@@ -89,8 +89,9 @@ export interface BrowseSlice {
   /** Turn burst stacking on (fetching the grouping if needed) or off. */
   toggleStacking: () => Promise<void>;
   /** Works the stacks out again when the grid shows other photos than they were
-   *  found among: a filter changed, new photos arrived. */
-  restack: () => Promise<void>;
+   *  found among: a filter changed, new photos arrived. `again` does so for the
+   *  same photos, once more of them are indexed. */
+  restack: (again?: boolean) => Promise<void>;
   /** Expand or collapse one stack, by its representative id. */
   toggleStack: (id: number) => void;
 }
@@ -157,8 +158,8 @@ export const createBrowseSlice: Slice<BrowseSlice> = (set, get) => ({
     }
   },
 
-  restack: async () => {
-    if (!get().stacking || stacksAreCurrent(get())) return;
+  restack: async (again = false) => {
+    if (!get().stacking || (!again && stacksAreCurrent(get()))) return;
     try {
       const groups = await findStacks(get);
       if (groups) set({ stackGroups: groups });

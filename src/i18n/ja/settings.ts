@@ -55,7 +55,7 @@ export default {
   "settings.phone.removeTitle": "「{name}」を削除しますか?",
   "settings.phone.removeMessage": "もう一度ペアリングするまで接続できなくなります。",
   "settings.phone.allowTitle": "「{name}」の接続を許可しますか?",
-  "settings.phone.allowMessage": "このライブラリを閲覧し、評価・フラグ・キーワードを変更できるようになります。",
+  "settings.phone.allowMessage": "人物や場所を含めてこのライブラリを閲覧し、評価・フラグ・編集内容を変更し、写真とGPSトラックを追加できるようになります。",
   "settings.phone.allow": "許可",
   "settings.phone.decline": "拒否",
   "settings.version": "バージョン {version}",

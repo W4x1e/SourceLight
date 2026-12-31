@@ -55,7 +55,7 @@ export default {
   "settings.phone.removeTitle": "Retirer « {name} » ?",
   "settings.phone.removeMessage": "Il ne pourra plus se connecter tant que vous ne l'aurez pas associé à nouveau.",
   "settings.phone.allowTitle": "Autoriser « {name} » à se connecter ?",
-  "settings.phone.allowMessage": "Il pourra parcourir cette bibliothèque et modifier les notes, les marqueurs et les mots-clés.",
+  "settings.phone.allowMessage": "Il pourra voir cette bibliothèque, personnes et lieux compris, modifier les notes, les marqueurs et les retouches, et ajouter des photos et des traces GPS.",
   "settings.phone.allow": "Autoriser",
   "settings.phone.decline": "Refuser",
   "settings.version": "Version {version}",

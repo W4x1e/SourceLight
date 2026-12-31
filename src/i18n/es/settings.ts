@@ -55,7 +55,7 @@ export default {
   "settings.phone.removeTitle": "¿Quitar «{name}»?",
   "settings.phone.removeMessage": "No podrá conectarse hasta que lo vuelvas a vincular.",
   "settings.phone.allowTitle": "¿Permitir que «{name}» se conecte?",
-  "settings.phone.allowMessage": "Podrá explorar esta biblioteca y cambiar valoraciones, marcas y palabras clave.",
+  "settings.phone.allowMessage": "Podrá ver esta biblioteca, incluidas las personas y los lugares, cambiar valoraciones, marcas y ediciones, y añadir fotos y rutas GPS.",
   "settings.phone.allow": "Permitir",
   "settings.phone.decline": "Rechazar",
   "settings.version": "Versión {version}",

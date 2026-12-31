@@ -122,7 +122,7 @@ Three things a neighbouring product could not truthfully copy as stated:
 - Point curve, per-band colour mixer (hue/saturation/luminance), colour grading wheels,
   detail, lens correction, look profiles, crop and geometry.
 - Five mask types: radial, linear, brush, luminance range, colour range — each with its
-  own local adjustments.
+  own local adjustments. With AI, a subject or whatever is clicked on makes a mask too.
 - Undo/redo history as whole-stack snapshots; the edit stack is a few hundred bytes of
   JSON in `photos.develop_settings`, versioned, with `#[serde(default)]` on every field so
   older stacks keep loading as the module grows.

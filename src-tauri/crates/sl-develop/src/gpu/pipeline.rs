@@ -40,6 +40,11 @@ pub const PROXY_EDGE: u32 = 1400;
 /// uploading cheap while staying smooth under the sampler.
 const MASK_COVERAGE_EDGE: u32 = 512;
 
+/// The same with a model's mask among them. Its edge follows hair and
+/// branches, not a brush, and is kept at this size (`develop::ai`): halved, it
+/// left a soft rim round the subject, twelve pixels wide in a 24 MP export.
+const AI_COVERAGE_EDGE: u32 = 1024;
+
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct MosaicParams {
@@ -2066,7 +2071,7 @@ impl Pipeline {
     /// from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
     /// layers so the binding matches the shader's indexing; 1x1 when there are
     /// none, so the common case allocates almost nothing. Sized to the frame
-    /// aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
+    /// aspect so a round brush stays round.
     fn coverage_view(
         &self,
         gpu: &Gpu,
@@ -2077,7 +2082,15 @@ impl Pipeline {
         let (cw, ch) = if shapes.is_empty() {
             (1, 1)
         } else {
-            fit_within(fw, fh, MASK_COVERAGE_EDGE)
+            let ai = |s: &&crate::develop::mask::MaskShape| {
+                matches!(s, crate::develop::mask::MaskShape::Ai { .. })
+            };
+            let edge = if shapes.iter().any(ai) {
+                AI_COVERAGE_EDGE
+            } else {
+                MASK_COVERAGE_EDGE
+            };
+            fit_within(fw, fh, edge)
         };
         let mut kept = self.coverage.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(c) = kept.as_ref() {
@@ -4390,6 +4403,44 @@ mod tests {
             (top - bottom).abs() > 60.0,
             "the edge did not become horizontal: top {top:.0}, bottom {bottom:.0}"
         );
+    }
+
+    /// A model's hard edge, a pixel wide at 1024, stays that sharp.
+    #[test]
+    fn an_ai_masks_edge_is_kept_sharp() {
+        use crate::develop::mask::{encode_ai, LocalAdjustments, Mask, MaskShape};
+        let Some(gpu) = gpu() else { return };
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline
+            .prepare(gpu, &wide_sensor(1024, 64))
+            .expect("prepare");
+        let matte: Vec<u8> = (0..1024 * 64)
+            .map(|i| if i % 1024 < 511 { 0 } else { 255 })
+            .collect();
+        let stack = EditStack {
+            masks: vec![Mask {
+                adjustments: LocalAdjustments {
+                    exposure: 2.0,
+                    ..Default::default()
+                },
+                ..Mask::single(MaskShape::Ai {
+                    label: "Subject".into(),
+                    width: 1024,
+                    height: 64,
+                    rle: encode_ai(&matte),
+                })
+            }],
+            ..Default::default()
+        };
+        let px = pipeline
+            .render_to_pixels(gpu, &session, &stack, 1024, 64)
+            .expect("render");
+        let at = |x: usize| px[(32 * 1024 + x) * 4 + 1] as i32;
+        let between = (480..540)
+            .filter(|&x| (at(x) - at(400)).abs() > 6 && (at(x) - at(600)).abs() > 6)
+            .count();
+        assert!(at(600) > at(400) + 20, "the mask lifts its side");
+        assert!(between <= 1, "{between} pixels of soft edge");
     }
 
     /// A mask's own clarity, whites and blacks act like the global ones
