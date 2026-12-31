@@ -586,7 +586,6 @@ export default function PeopleWorkspace() {
   }, []);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [busy, setBusy] = useState<BusyKey | null>(null);
-  const [names, setNames] = useState<Record<number, string>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<{ person: Person; faces: PersonFace[] } | null>(null);
   const openRef = useRef(open);
@@ -792,8 +791,8 @@ export default function PeopleWorkspace() {
     await run();
   };
 
-  const rename = async (p: Person) => {
-    const name = (names[p.id] ?? p.name ?? "").trim();
+  const rename = async (p: Person, typed: string) => {
+    const name = typed.trim();
     if (name === (p.name ?? "")) return;
     try {
       await api.setPersonName(p.id, name);
@@ -1282,10 +1281,11 @@ export default function PeopleWorkspace() {
                         className="input h-7 text-caption"
                         placeholder={t("people.workspace.namePlaceholder")}
                         defaultValue={p.name ?? ""}
-                        onChange={(e) => setNames((n) => ({ ...n, [p.id]: e.target.value }))}
-                        onBlur={() => void rename(p)}
+                        onBlur={(e) => void rename(p, e.currentTarget.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                          // Escape drops what was typed; leaving the field saves it.
+                          if (e.key === "Escape") e.currentTarget.value = p.name ?? "";
+                          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
                         }}
                       />
                       {/* One above the other: side by side, "Gesichter
