@@ -107,6 +107,8 @@ pub(crate) fn set_iptc_field(
     let done = db::set_iptc_field(&mut conn, &photo_ids, field, value.as_deref())
         .map(count)
         .map_err(err);
+    // Titles and captions are searched.
+    state.bump_search_gen();
     beyond_undo(&state, "Title, caption or rights", photo_ids.len(), done)
 }
 
@@ -154,6 +156,7 @@ pub(crate) fn apply_iptc_template(
     let done = db::apply_iptc_template(&mut conn, &ids, template_id)
         .map(count)
         .map_err(err);
+    state.bump_search_gen();
     beyond_undo(&state, "Metadata template", ids.len(), done)
 }
 

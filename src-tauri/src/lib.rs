@@ -230,8 +230,9 @@ struct VerdictChange {
 /// [`AppState::search_gen`].
 struct SearchCache {
     generation: u64,
-    /// The query, and the facets it was ranked within.
     query: String,
+    /// The photos it was ranked within: every one the facets matched then.
+    scope: Option<std::collections::HashSet<i32>>,
     ids: Vec<i32>,
 }
 
