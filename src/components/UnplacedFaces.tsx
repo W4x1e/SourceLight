@@ -33,7 +33,7 @@ export default function UnplacedFaces({
   const card = useRef<HTMLDivElement>(null);
   useModal(true, card, onClose);
 
-  useEffect(() => {
+  const load = () =>
     void api
       .unplacedFaces()
       .then(([list, count]) => {
@@ -45,7 +45,7 @@ export default function UnplacedFaces({
         toast(t("people.unplaced.couldNotList", { error: String(e) }), "error");
         setFaces([]);
       });
-  }, []);
+  useEffect(load, []);
 
   useEffect(() => {
     if (picked !== null) input.current?.focus();
@@ -60,6 +60,9 @@ export default function UnplacedFaces({
     setPicked(rest[Math.min(Math.max(at, 0), rest.length - 1)]?.faceId ?? null);
     setTotal((n) => Math.max(0, n - 1));
     setName("");
+    // Listed a page at a time: the next, once this one is done with. The
+    // dialog said there were more and showed none.
+    if (rest.length === 0 && total > 1) load();
   };
 
   const nameIt = async () => {

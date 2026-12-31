@@ -120,7 +120,9 @@ export default function PhoneSection() {
     try {
       setStatus(await api.setPhoneLink(enabled, awayFromHome));
       setError(null);
-      if (!enabled) setPairing(null);
+      // Either switch starts the link afresh, and it knows no code from before:
+      // one still on screen was refused by the phone that scanned it.
+      setPairing(null);
     } catch (e) {
       setError(String(e));
       refresh();
