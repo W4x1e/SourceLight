@@ -322,9 +322,16 @@ pub fn read(data: &[u8]) -> ExifData {
         ..Default::default()
     };
 
-    let mut cursor = std::io::Cursor::new(data);
-    let Ok(e) = exif::Reader::new().read_from_container(&mut cursor) else {
-        return out;
+    // What can be read counts: one bad tag, as some editors and phones leave,
+    // lost the photo its date, camera and place as well.
+    let mut reader = exif::Reader::new();
+    reader.continue_on_error(true);
+    let e = match reader.read_from_container(&mut std::io::Cursor::new(data)) {
+        Ok(e) => e,
+        Err(err) => match err.distill_partial_result(|_| {}) {
+            Ok(e) => e,
+            Err(_) => return out,
+        },
     };
 
     out.capture_date = field_string(&e, Tag::DateTimeOriginal)
@@ -447,6 +454,35 @@ mod gps_tests {
     fn no_exif_is_told_apart_from_no_position() {
         // Not a TIFF at all (a CR3 box, say): ask LibRaw instead.
         assert_eq!(read_gps_head(b"ftypcrx not a tiff".to_vec()), None);
+    }
+}
+
+#[cfg(test)]
+mod damaged_tests {
+    use super::*;
+
+    /// A tag whose value lies past the end of the EXIF costs that tag alone.
+    #[test]
+    fn one_bad_tag_leaves_the_rest_readable() {
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+            let mut e = Vec::new();
+            e.extend_from_slice(&tag.to_le_bytes());
+            e.extend_from_slice(&kind.to_le_bytes());
+            e.extend_from_slice(&count.to_le_bytes());
+            e.extend_from_slice(&value.to_le_bytes());
+            e
+        };
+        let mut tiff = b"II*\0\x08\0\0\0\x03\0".to_vec();
+        tiff.extend(entry(0x010F, 2, 40, 60_000)); // Make, past the end
+        tiff.extend(entry(0x0112, 3, 1, 6)); // Orientation
+        tiff.extend(entry(0x0132, 2, 20, 50)); // DateTime
+        tiff.extend_from_slice(&[0; 4]);
+        assert_eq!(tiff.len(), 50);
+        tiff.extend_from_slice(b"2026:06:01 10:11:12\0");
+
+        let read = read(&tiff);
+        assert_eq!(read.capture_date.as_deref(), Some("2026-06-01 10:11:12"));
+        assert_eq!(read.orientation, 6);
     }
 }
 
