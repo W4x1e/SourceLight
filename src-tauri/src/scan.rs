@@ -84,7 +84,7 @@ pub fn is_photo_file(path: &Path) -> bool {
         .is_some_and(|x| raw::is_supported_extension(x) || crate::raster::is_raster_extension(x))
 }
 
-/// Drops each rendered file that has a raw of the same name beside it.
+/// Drops each JPEG or HEIF that has a raw of the same name beside it.
 ///
 /// A camera shooting RAW+JPEG writes both, and they are one photograph: the
 /// JPEG travels with the raw as its companion (`shell::companions`) and was
@@ -633,8 +633,9 @@ fn ingest_one(
 /// nowhere, that photo is set aside under a free name, so the scan marks it
 /// missing with its work kept, and finds it again if its file comes back.
 ///
-/// A photo saved over in place is found nowhere either, and stays. `stamps` and
-/// `hashes` keep what was read of each file, for the scan to use.
+/// A photo saved over in place is found nowhere either, and stays. `stamps` has
+/// every known file's, and `hashes` the quick hash of each whose stamp moved;
+/// those read here are added, for the scan to use.
 fn follow_names<'a>(
     conn: &mut Connection,
     root: &Path,
@@ -658,10 +659,9 @@ fn follow_names<'a>(
         if stamp.is_some() && row.1 == stamp {
             continue;
         }
-        let Ok(hash) = quick_hash(path) else {
+        let Some(hash) = hashes.get(path.as_path()).cloned() else {
             continue;
         };
-        hashes.insert(path, hash.clone());
         if hash != row.0 && !stamp.is_some_and(|s| only_time_moved(path, Some(row), s)) {
             displaced.insert(name.to_string());
             found.entry(hash).or_default().push(name.to_string());
@@ -782,18 +782,25 @@ where
     // What the catalogue already has, by path, read once rather than asked of
     // it photo by photo.
     let mut known = db::known_files(conn)?;
-    // Each known file's size and time, looked at once: this is all most of a
-    // rescan is, so it is what the progress counts until there is a new file.
+    // Each known file's size and time, looked at once, and the quick hash of
+    // one whose moved: this is all most of a rescan is, so it is what the
+    // progress counts until there is a new file.
     let mut times: std::collections::HashMap<&Path, Option<db::FileStamp>> = Default::default();
+    let mut hashes: std::collections::HashMap<&Path, String> = Default::default();
     for path in &files {
-        if known.contains_key(path.to_string_lossy().as_ref()) {
-            times.insert(path, file_stamp(path));
+        if let Some((_, seen)) = known.get(path.to_string_lossy().as_ref()) {
+            let stamp = file_stamp(path);
+            if stamp.is_none() || *seen != stamp {
+                if let Ok(hash) = quick_hash(path) {
+                    hashes.insert(path, hash);
+                }
+            }
+            times.insert(path, stamp);
             if times.len().is_multiple_of(BATCH) {
                 on_progress(times.len(), total, "Reading files");
             }
         }
     }
-    let mut hashes: std::collections::HashMap<&Path, String> = Default::default();
     // One that fails leaves every photo where it was, as a scan always did.
     match follow_names(conn, root, &files, &known, &times, &mut hashes) {
         Ok(0) => {}
