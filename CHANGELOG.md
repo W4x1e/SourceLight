@@ -711,6 +711,9 @@ and refuses to draft a release without one.
   again on restarting. A notification says the track stopped, and what was recorded is kept.
 - Finishing a backup copies the JPEG beside a raw even when another photo's JPEG has its
   name there. It was left out and counted as backed up.
+- Trying an import's failures again copies the photos in a folder that couldn't be read
+  before, and says so when the card in the reader is another one. Both ended with "safe
+  to format".
 
 ## [0.2.1] - 2026-10-02
 

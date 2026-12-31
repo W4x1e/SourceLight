@@ -485,7 +485,8 @@ pub struct ImportOptions {
     pub job: String,
     /// A second folder to copy everything to as well, for backup.
     pub backup: Option<String>,
-    /// Only these card files, by path: "Try these again" after a failure.
+    /// Only these card files, by path, or all in a folder named here: "Try
+    /// these again" after a failure.
     /// Every new file when absent.
     #[serde(default)]
     pub only: Option<Vec<String>>,
@@ -868,6 +869,28 @@ pub struct ImportOutcome {
     pub shoot_id: Option<i32>,
 }
 
+/// Whether `file` is `path`, or in it when it is a folder.
+fn is_within(file: &Path, path: &Path) -> bool {
+    let path = path_key(path);
+    file.ancestors().any(|a| path_key(a) == path)
+}
+
+/// The files of `plan` an import with these options takes: all of them, or
+/// those `only` names, and what is in a folder it names, one that could not be
+/// read before. Taken for a file, such a folder was read the second time, its
+/// photos left out, and the card called safe to format.
+pub fn wanted<'a>(opts: &ImportOptions, plan: &'a Plan) -> Vec<&'a PlannedFile> {
+    let Some(only) = &opts.only else {
+        return plan.files.iter().collect();
+    };
+    let only: std::collections::HashSet<String> =
+        only.iter().map(|p| path_key(Path::new(p))).collect();
+    plan.files
+        .iter()
+        .filter(|f| f.src.ancestors().any(|a| only.contains(&path_key(a))))
+        .collect()
+}
+
 /// Runs an import. `known` says whether the catalogue already has a hash;
 /// `on_progress(done, total)` counts raw files. Stops between files when
 /// `cancel` is set, and returns what it did so far rather than an error: a
@@ -880,7 +903,6 @@ pub fn run(
     cancel: &crate::jobs::CancelToken,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<ImportOutcome> {
-    let files = &plan.files;
     let mut out = ImportOutcome {
         unreadable: plan.unreadable.clone(),
         left_behind: plan.left_behind.clone(),
@@ -894,12 +916,19 @@ pub fn run(
                 .map(PathBuf::from),
         )
         .collect();
-    let only: Option<std::collections::HashSet<String>> = opts
-        .only
-        .as_ref()
-        .map(|paths| paths.iter().map(|p| path_key(Path::new(p))).collect());
-    let wanted = |f: &&PlannedFile| only.as_ref().is_none_or(|o| o.contains(&path_key(&f.src)));
-    let candidates: Vec<&PlannedFile> = files.iter().filter(wanted).collect();
+    let candidates = wanted(opts, plan);
+    // Named again when the card hasn't got it any more: another card in the
+    // reader, and "try again" found nothing left to fail and called it safe.
+    for path in opts.only.iter().flatten().map(Path::new) {
+        let planned = candidates.iter().any(|f| is_within(&f.src, path));
+        let named = plan.unreadable.iter().any(|p| Path::new(&p.path) == path);
+        if !planned && !named && !path.exists() {
+            out.failed.push(ImportProblem::new(
+                path,
+                "it isn't there any more — is this the same card?",
+            ));
+        }
+    }
     let (todo, have): (Vec<&PlannedFile>, Vec<&PlannedFile>) = candidates
         .iter()
         .copied()
@@ -953,7 +982,7 @@ pub fn run(
     // A photo tried again may be in the library with its JPEG or sidecar still
     // only on the card. Only then: a JPEG the user deleted from beside its raw
     // isn't put back by the next import.
-    if only.is_some() {
+    if opts.only.is_some() {
         let mut held: std::collections::HashMap<PathBuf, HeldFiles> = Default::default();
         for f in have.iter().filter(|f| !f.companions.is_empty()) {
             let dir = target_for(opts, f, 0, &roots[0])
@@ -1744,6 +1773,25 @@ mod tests {
         let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
         assert_eq!((out.copied, out.skipped), (1, 0));
         assert!(out.copied_paths[0].ends_with("DSC00002.ARW"));
+    }
+
+    /// Trying again takes every photo in a folder that couldn't be read the
+    /// first time, and still names what isn't on the card now in the reader.
+    #[test]
+    fn a_retry_reads_a_folder_and_misses_what_is_gone() {
+        let dir = scratch("retry-folder");
+        let dcim = card(&dir);
+        let plan = plan(&dcim).unwrap();
+        let mut o = opts(&dcim, &dir.join("lib"));
+        let gone = dcim.join("101MSDCF").join("DSC00009.ARW");
+        o.only = Some(vec![
+            dcim.join("100MSDCF").to_string_lossy().to_string(),
+            gone.to_string_lossy().to_string(),
+        ]);
+        let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+        assert_eq!(out.copied, 3);
+        assert_eq!(out.failed.len(), 1, "{:?}", out.failed);
+        assert_eq!(Path::new(&out.failed[0].path), gone);
     }
 
     /// A raw whose JPEG can't be copied is in the library, the shoot and on

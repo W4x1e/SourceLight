@@ -98,18 +98,7 @@ pub(crate) async fn import_run(
     let dest = options.destination.clone();
     let plan = ingest::plan(Path::new(&options.source)).map_err(err)?;
     let (bytes, backup_bytes) = {
-        let only: Option<std::collections::HashSet<&str>> = options
-            .only
-            .as_ref()
-            .map(|o| o.iter().map(String::as_str).collect());
-        let wanted: Vec<&ingest::PlannedFile> = plan
-            .files
-            .iter()
-            .filter(|f| {
-                only.as_ref()
-                    .is_none_or(|o| o.contains(f.src.to_string_lossy().as_ref()))
-            })
-            .collect();
+        let wanted = ingest::wanted(&options, &plan);
         (
             ingest::bytes_of(
                 wanted
