@@ -371,6 +371,10 @@ export default function PhotoGrid() {
     e.stopPropagation();
   };
 
+  // Behind a full-screen view. Coming back from one is a reason to take focus
+  // again: the tile it goes back to may have been deleted there.
+  const covered = useStore((s) => s.lightboxIndex !== null || s.compare !== null || developShown(s));
+
   // Follow the focused cell: scroll its row in, then move DOM focus to it — but
   // only when focus is already inside the grid, so clicking a photo and then
   // typing in the search box doesn't yank focus back. The rAF gives the
@@ -385,14 +389,12 @@ export default function PhotoGrid() {
     rowVirtualizer.scrollToIndex(row, { align: "auto" });
     // On nothing at all, when the photo that had it was deleted: the arrow
     // keys then went nowhere.
-    const st = useStore.getState();
     const adrift =
-      document.activeElement === document.body &&
-      st.lightboxIndex === null && !st.compare && !developShown(st) && !overlayOpen();
+      document.activeElement === document.body && !covered && !overlayOpen();
     if (!adrift && !root.contains(document.activeElement)) return;
     const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(raf);
-  }, [focusIndex, rowOfCell, rowVirtualizer]);
+  }, [focusIndex, rowOfCell, rowVirtualizer, covered]);
 
   // Back to where the grid was left — or to the photo in focus, if that has
   // changed since. Not before the rows are measured at this width: laid out at

@@ -141,3 +141,19 @@ it("a delete goes on to the photo after, and keeps the selection when it fails",
   expect([...s().selected]).toEqual([6]);
   expect(s().focusId).toBe(6);
 });
+
+describe("closing the Lightbox", () => {
+  it("leaves the grid on the photo it was on, unless several were selected", () => {
+    s().select(2, "single");
+    s().openLightbox(1);
+    s().lightboxGoTo(6);
+    s().openLightbox(null);
+    expect([s().focusId, [...s().selected], s().anchorId]).toEqual([7, [7], 7]);
+
+    s().selectPhotos([1, 2, 3]);
+    s().openLightbox(0);
+    s().lightboxGoTo(4);
+    s().openLightbox(null);
+    expect([s().focusId, [...s().selected]]).toEqual([5, [1, 2, 3]]);
+  });
+});

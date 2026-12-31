@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { Photo } from "../types";
 import { errorText } from "../lib/aiReady";
 import { noteVerdict } from "./library";
-import type { Slice } from "./types";
+import type { Slice, State } from "./types";
 
 /**
  * The selection, and the ratings, flags and labels set on it.
@@ -33,6 +33,14 @@ export interface SelectionSlice {
   colorLabelSelection: (label: number) => Promise<void>;
   /** Takes back the last rating, flag or colour-label change this session. */
   undoVerdict: () => Promise<void>;
+}
+
+/** The grid on `id`, the photo a full-screen view was closed on, and not the one
+ *  it was opened from: the next key was for that one, screens away. Several
+ *  selected stay so. */
+export function landOn(s: State, id: number | undefined): Partial<SelectionSlice> {
+  if (id === undefined || !(s.searchResults ?? s.photos).some((p) => p.id === id)) return {};
+  return { focusId: id, ...(s.selected.size === 1 ? { selected: new Set([id]), anchorId: id } : {}) };
 }
 
 export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
