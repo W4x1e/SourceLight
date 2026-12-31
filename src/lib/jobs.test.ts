@@ -1,10 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { canCancel, afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", () => ({ api: { cancelJob: vi.fn(), cancelCaptioning: vi.fn() } }));
 
 import { api } from "./api";
-import { cancelJob, isCancelled } from "./jobs";
+import { canCancel, cancelJob, isCancelled } from "./jobs";
 
 /** Cancelling long jobs. */
 describe("jobs", () => {
