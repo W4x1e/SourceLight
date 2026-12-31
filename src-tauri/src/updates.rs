@@ -19,9 +19,13 @@
 //! configured endpoint and nothing else; when it fails, the automatic check at
 //! launch says nothing at all, and only a check the user asked for reports it.
 
+use std::sync::Mutex;
+
 use serde::Serialize;
 use tauri::Runtime;
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::sync::lock_recover;
 
 /// Whether this build knows where updates come from and how to trust them: a
 /// non-empty `pubkey` and at least one endpoint under `plugins.updater`.
@@ -97,15 +101,22 @@ pub async fn check<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<UpdateCheck,
     })
 }
 
-/// Downloads the newer release, verifies its signature, and runs it.
+/// A release downloaded and verified, waiting for [`install`].
+static DOWNLOADED: Mutex<Option<(Update, Vec<u8>)>> = Mutex::new(None);
+
+/// Downloads the newer release and verifies its signature. Apart from
+/// [`install`], so the interface can ask again about work that installing would
+/// cut off: an export started during a long download was.
 ///
 /// The signature is checked against the public key in the configuration before
 /// anything is executed; a download that does not verify is refused by the
-/// plugin, not by this code. On Windows the installer takes over and the app
-/// exits while it runs; elsewhere the app restarts into the new version.
-pub async fn install<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
+/// plugin, not by this code. One already here is kept.
+pub async fn download<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     if !configured(app.config()) {
         return Err("Updates are not set up for this build.".into());
+    }
+    if lock_recover(&DOWNLOADED).is_some() {
+        return Ok(());
     }
     let leaving = app.clone();
     let update = app
@@ -126,8 +137,8 @@ pub async fn install<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String
     // How far the download is, for the page: the button sat on
     // "Installing…" through a slow download with nothing moving.
     let mut received: u64 = 0;
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             |chunk, total| {
                 use tauri::Emitter;
                 received += chunk as u64;
@@ -140,6 +151,17 @@ pub async fn install<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String
         )
         .await
         .map_err(|e| e.to_string())?;
+    *lock_recover(&DOWNLOADED) = Some((update, bytes));
+    Ok(())
+}
+
+/// Runs what [`download`] fetched. On Windows the installer takes over and the
+/// app exits while it runs; elsewhere the app restarts into the new version.
+pub fn install<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
+    let (update, bytes) = lock_recover(&DOWNLOADED)
+        .take()
+        .ok_or("The update has not been downloaded.")?;
+    update.install(bytes).map_err(|e| e.to_string())?;
     app.restart();
 }
 

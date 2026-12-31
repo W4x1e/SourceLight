@@ -62,6 +62,7 @@ async function unwrap<T, E>(
 
 export const api = {
   checkForUpdate: () => unwrap(commands.checkForUpdate()),
+  downloadUpdate: () => unwrap(commands.downloadUpdate()),
   installUpdate: () => unwrap(commands.installUpdate()),
   quitApp: () => commands.quitApp(),
   /** Answers `quit-requested` with "stay open" (see `lib/quitGuard.ts`). */

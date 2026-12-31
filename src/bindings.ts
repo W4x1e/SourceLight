@@ -44,9 +44,11 @@ export const commands = {
 	 *  a check the user asked for says what went wrong.
 	 */
 	checkForUpdate: () => typedError<UpdateCheck, string>(__TAURI_INVOKE("check_for_update")),
+	/**  Downloads and verifies the newer release, for [`install_update`]. */
+	downloadUpdate: () => typedError<null, string>(__TAURI_INVOKE("download_update")),
 	/**
-	 *  Downloads, verifies and runs the newer release. On Windows the installer
-	 *  takes over and this process exits.
+	 *  Runs the release [`download_update`] fetched. On Windows the installer takes
+	 *  over and this process exits.
 	 */
 	installUpdate: () => typedError<null, string>(__TAURI_INVOKE("install_update")),
 	/**

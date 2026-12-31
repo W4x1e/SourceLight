@@ -651,6 +651,8 @@ and refuses to draft a release without one.
 - Insights opened on a Similar view counts those photos, not the whole library.
 - Allowing a phone more than two minutes after it asked says it is not paired and to
   make a new code. It did nothing.
+- Installing an update asks again about an export or import started while it
+  downloaded, instead of cutting it off.
 
 ## [0.2.1] - 2026-10-02
 
