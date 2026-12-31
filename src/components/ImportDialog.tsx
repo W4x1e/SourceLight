@@ -405,10 +405,16 @@ export default function ImportDialog() {
                   {folderName(f.path)}
                 </button>
               ))}
-              <button onClick={() => void pickDestination()} className="btn-ghost">
-                {t("transfer.import.anotherFolder")}
+              <button
+                onClick={() => void pickDestination()}
+                className={destination || lib?.folders.length ? "btn-ghost" : "btn-solid"}
+              >
+                {destination || lib?.folders.length ? t("transfer.import.anotherFolder") : t("transfer.import.chooseFolder")}
               </button>
             </div>
+            {/* From the welcome screen there is no library folder yet, and
+                Import stays off until there is one to copy into. */}
+            {!destination && <p className="mt-1.5 text-label text-faint">{t("transfer.import.noDestination")}</p>}
             {destination && !(lib?.folders ?? []).some((f) => f.path === destination) && (
               <p className="mt-1.5 truncate text-label text-faint" title={destination}>
                 {t("transfer.import.addedToLibrary", { path: destination })}
