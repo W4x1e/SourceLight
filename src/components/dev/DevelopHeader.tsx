@@ -1,7 +1,8 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import type { DevelopInfo } from "../../bindings";
 import { t } from "../../i18n";
 import { Icon } from "../../lib/icons";
+import { useFocusReturn } from "../../lib/useEscape";
 import { hint } from "./shortcutHint";
 
 interface Props {
@@ -50,6 +51,12 @@ export default function DevelopHeader({
   setShowExport,
   exporting,
 }: Props) {
+  const historyRef = useRef<HTMLDivElement>(null);
+  useFocusReturn(showHistory, historyRef);
+  // Opens on the step the photo is at.
+  useEffect(() => {
+    if (showHistory) historyRef.current?.querySelector<HTMLElement>('[aria-current="step"]')?.focus();
+  }, [showHistory]);
   return (
     <header
       // The side columns never shrink below their buttons and share what is
@@ -109,7 +116,7 @@ export default function DevelopHeader({
           <Icon name="redo" size={16} />
         </button>
         {/* Every step, to go back to any of them. */}
-        <div className="relative">
+        <div ref={historyRef} className="relative">
           <button aria-pressed={showHistory}
             onClick={() => setShowHistory((v) => !v)}
             className={`btn-ghost gap-1.5 px-2 ${showHistory ? "seg-on" : "text-muted hover:text-ink"}`}
@@ -133,13 +140,8 @@ export default function DevelopHeader({
                 data-tauri-drag-region="false"
                 role="menu"
                 aria-label={t("develop.header.history")}
-                // Opens on the step the photo is at, and ↑/↓ move through
-                // the steps, Enter goes to one: a list of buttons the
-                // keyboard could only Tab through from the top.
-                ref={(el) => {
-                  if (!el || el.contains(document.activeElement)) return;
-                  el.querySelector<HTMLElement>('[aria-current="step"]')?.focus({ preventScroll: false });
-                }}
+                // ↑/↓ move through the steps, Enter goes to one: a list of
+                // buttons the keyboard could only Tab through from the top.
                 onKeyDown={(e) => {
                   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
                   e.preventDefault();

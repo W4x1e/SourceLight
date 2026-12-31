@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
 import { confirm, prompt } from "../lib/dialogs";
-import { useEscape } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 import {
   buildKeywordTree,
   findInTree,
@@ -483,6 +483,7 @@ function KeywordMenu({
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useEscape(true, close);
+  useFocusReturn(true, ref);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {

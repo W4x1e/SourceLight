@@ -333,8 +333,11 @@ export default function PhotoGrid() {
     // as a view closes over another.
     const st = useStore.getState();
     if (st.lightboxIndex !== null || st.compare || developShown(st) || overlayOpen()) return;
-    // Anything before the first move starts from the top-left cell.
-    const from = focusIndex < 0 ? 0 : focusIndex;
+    // Escape clears the photo in focus but leaves the ring where it is: Enter
+    // then opened the first photo, not the one ringed. Anything before the
+    // first move starts from the top-left cell.
+    const ringed = Number(el?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId);
+    const from = focusIndex >= 0 ? focusIndex : Math.max(0, cells.findIndex((c) => c.photo.id === ringed));
     switch (e.key) {
       case "ArrowRight": moveTo(from + 1, e.shiftKey); break;
       case "ArrowLeft": moveTo(from - 1, e.shiftKey); break;
@@ -392,7 +395,11 @@ export default function PhotoGrid() {
     const adrift =
       document.activeElement === document.body && !covered && !overlayOpen();
     if (!adrift && !root.contains(document.activeElement)) return;
-    const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
+    const raf = requestAnimationFrame(() => {
+      // Not from a menu that opened on the photo meanwhile, which left its
+      // arrow keys dead.
+      if (!overlayOpen()) focusedCellRef.current?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(raf);
   }, [focusIndex, rowOfCell, rowVirtualizer, covered]);
 

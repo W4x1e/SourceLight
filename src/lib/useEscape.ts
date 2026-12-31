@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
  * Escape closes the overlay — the innermost one only.
@@ -124,6 +124,35 @@ export function useModal(active: boolean, card: RefObject<HTMLElement | null>, o
       if (opener?.isConnected) opener.focus();
     };
   }, [active, card]);
+}
+
+/**
+ * Focus goes back to what opened a menu when it closes. The menu held it, so it
+ * was left on nothing: the grid's arrow keys were dead after Escape on a
+ * photo's menu, and Tab started again from the top of the window. Not when it
+ * has been moved elsewhere by then. `root` is the menu, or a box around it.
+ */
+export function useFocusReturn(open: boolean, root: RefObject<HTMLElement | null>): void {
+  const opener = useRef<HTMLElement | null>(null);
+  // In the commit that opens and closes it: before the menu takes focus, and
+  // before a dialog one of its items opens asks where focus was.
+  useLayoutEffect(() => {
+    const el = root.current;
+    const back = () => {
+      const at = document.activeElement;
+      if (opener.current?.isConnected && (at === document.body || el?.contains(at)))
+        opener.current.focus({ preventScroll: true });
+    };
+    if (open) {
+      opener.current = document.activeElement as HTMLElement | null;
+      // For a menu that goes from the page as it closes.
+      return back;
+    }
+    // For one that stays to fade out: React puts focus back in it after the
+    // clean-up above.
+    back();
+    opener.current = null;
+  }, [open, root]);
 }
 
 export function focusables(root: HTMLElement): HTMLElement[] {

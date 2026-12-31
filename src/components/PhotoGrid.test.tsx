@@ -139,6 +139,15 @@ describe("PhotoGrid with photos", () => {
     expect(useStore.getState().filter.dateFrom).toBe("2023-06-01");
   });
 
+  it("opens the photo with the ring after Escape has cleared the selection", () => {
+    useStore.setState({ photos });
+    render(<PhotoGrid />);
+    act(() => useStore.getState().select(3, "single"));
+    act(() => useStore.getState().clearSelection());
+    fireEvent.keyDown(screen.getAllByRole("gridcell")[2]!, { key: "Enter" });
+    expect(useStore.getState().lightboxIndex).toBe(2);
+  });
+
   it("leaves Enter and Space on a stack's badge to the badge", async () => {
     // `restack` would ask the backend for this view's own groups.
     useStore.setState({ photos, stacking: true, stackGroups: [[1, 2, 3]], restack: async () => {} });
