@@ -2,7 +2,7 @@
 
 use tauri::State;
 
-use super::common::{count, edit_open, ensure_luts_dir, err, luts_dir, with_develop};
+use super::common::{check_open, count, edit_open, ensure_luts_dir, err, luts_dir, with_develop};
 use crate::{db, develop, fsutil, AppState};
 
 /// One installed LUT, as the picker lists it.
@@ -262,10 +262,14 @@ pub(crate) fn list_presets(state: State<'_, AppState>) -> Result<Vec<db::Preset>
 #[specta::specta]
 pub(crate) fn save_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     name: String,
     groups: Vec<develop::stack::Group>,
 ) -> Result<i32, String> {
-    let stack = with_develop(&state, |dev| dev.current_stack().map_err(err))?;
+    let stack = with_develop(&state, |dev| {
+        check_open(dev.open_photo_id(), photo_id)?;
+        dev.current_stack().map_err(err)
+    })?;
     let conn = state.conn()?;
     let groups = (!groups.is_empty()).then_some(groups.as_slice());
     db::save_preset(&conn, &name, &stack, groups).map_err(err)

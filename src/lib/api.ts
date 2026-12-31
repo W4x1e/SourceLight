@@ -517,7 +517,8 @@ export const api = {
   renderDirect: (frame: DirectFrame) => unwrap(commands.renderDirect(frame)),
 
   listPresets: () => unwrap(commands.listPresets()),
-  savePreset: (name: string, groups: Group[]) => unwrap(commands.savePreset(name, groups)),
+  savePreset: (photoId: number, name: string, groups: Group[]) =>
+    unwrap(commands.savePreset(photoId, name, groups)),
   /** The installed creative LUTs (.cube files). */
   listLuts: () => unwrap(commands.listLuts()),
   /** Imports a .cube from a path into the LUTs folder; returns the stored entry.

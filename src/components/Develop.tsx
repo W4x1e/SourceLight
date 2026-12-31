@@ -447,6 +447,9 @@ export default function Develop() {
   };
 
   const storePreset = async () => {
+    // The edit on screen now, whatever opens while the preset is named.
+    const photoId = develop?.photoId;
+    if (photoId === undefined) return;
     const answer = await askGroups({
       title: t("develop.preset.saveTitle"),
       message: t("develop.preset.saveMessage"),
@@ -455,7 +458,7 @@ export default function Develop() {
     });
     if (!answer) return;
     await editsSettled();
-    if (!(await attempt(() => api.savePreset(answer.name, answer.groups)))) return;
+    if (!(await attempt(() => api.savePreset(photoId, answer.name, answer.groups)))) return;
     refreshPresets();
     void loadPresetPreviews(); // the list changed — refresh its thumbnails
   };

@@ -1443,7 +1443,7 @@ export const commands = {
 	 *  Saves the open photo's current settings as a named preset — only the
 	 *  chosen parts of it, or all of it when `groups` is empty.
 	 */
-	savePreset: (name: string, groups: Group[]) => typedError<number, string>(__TAURI_INVOKE("save_preset", { name, groups })),
+	savePreset: (photoId: number, name: string, groups: Group[]) => typedError<number, string>(__TAURI_INVOKE("save_preset", { photoId, name, groups })),
 	deletePreset: (id: number) => typedError<null, string>(__TAURI_INVOKE("delete_preset", { id })),
 	/**  Applies a preset to the open photo, as a single undoable step. */
 	applyPreset: (photoId: number, id: number) => typedError<DevelopInfo, string>(__TAURI_INVOKE("apply_preset", { photoId, id })),
