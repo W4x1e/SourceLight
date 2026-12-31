@@ -593,6 +593,8 @@ and refuses to draft a release without one.
 - A saved view of a place still shows its photos after that place is merged into
   another. After renaming a keyword, a saved view with it no longer comes up empty
   until the app is restarted.
+- Undo after merging people twice in a row takes back the merge it names. The
+  first message's Undo took back the second merge.
 
 ## [0.2.1] - 2026-10-02
 

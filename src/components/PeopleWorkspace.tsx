@@ -850,14 +850,18 @@ export default function PeopleWorkspace() {
       confirmLabel: t("people.merge.confirm"),
     });
   };
-  /** Every merge's toast can take it back. */
+  /** Every merge's toast can take it back, until the next merge. */
   const undoMerge = {
     label: t("common.undo"),
     run: () =>
+    replaces: "merge",
       void api
         .undoMerge()
-        .then(() => load())
-        .then(() => toast(t("people.merge.undone"), "success"))
+        .then(async (undone) => {
+          await load();
+          if (undone) toast(t("people.merge.undone"), "success");
+          else toast(t("store.undo.nothing"), "info");
+        })
         .catch((e) => toast(String(e), "error")),
   };
 
