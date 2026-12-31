@@ -119,31 +119,33 @@ fn full_digest(path: &PathBuf) -> Option<[u8; 32]> {
 /// Groups keep the order of their first appearance, and each is sorted by id
 /// so its first member stays the stable keeper.
 pub fn merge_overlapping(groups: Vec<Vec<i32>>) -> Vec<Vec<i32>> {
-    let mut merged: Vec<Vec<i32>> = Vec::new();
-    for group in groups {
-        let hits: Vec<usize> = merged
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.iter().any(|id| group.contains(id)))
-            .map(|(i, _)| i)
-            .collect();
-        match hits.split_first() {
-            None => merged.push(group),
-            Some((&first, rest)) => {
-                // Later hits fold into the first; remove from the back so
-                // indices stay valid.
-                for &i in rest.iter().rev() {
-                    let absorbed = merged.remove(i);
-                    merged[first].extend(absorbed);
-                }
-                merged[first].extend(group);
-                let mut seen = std::collections::HashSet::new();
-                merged[first].retain(|id| seen.insert(*id));
-            }
+    // Which group each is folded into, itself for one that isn't, and the
+    // group each photo was first seen in. Looking for a photo through every
+    // group so far took a second in a library of 10,000 bursts.
+    fn home(into: &mut [usize], mut g: usize) -> usize {
+        while into[g] != g {
+            into[g] = into[into[g]];
+            g = into[g];
+        }
+        g
+    }
+    let mut into: Vec<usize> = (0..groups.len()).collect();
+    let mut seen_in: HashMap<i32, usize> = HashMap::new();
+    for (g, ids) in groups.iter().enumerate() {
+        for &id in ids {
+            let first = *seen_in.entry(id).or_insert(g);
+            let (a, b) = (home(&mut into, first), home(&mut into, g));
+            into[a.max(b)] = a.min(b);
         }
     }
+    let mut merged: Vec<Vec<i32>> = vec![Vec::new(); groups.len()];
+    for (g, ids) in groups.into_iter().enumerate() {
+        merged[home(&mut into, g)].extend(ids);
+    }
+    merged.retain(|g| !g.is_empty());
     for g in &mut merged {
         g.sort_unstable();
+        g.dedup();
     }
     merged
 }
