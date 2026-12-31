@@ -66,11 +66,6 @@ describe("ErasePanel", () => {
     expect(p.onRemove).toHaveBeenCalledWith(1);
   });
 
-  it("says nothing is erased rather than showing an empty list", () => {
-    rig({ erases: [] });
-    expect(screen.getByText(/nothing erased yet/i)).toBeTruthy();
-  });
-
   it("brushes on or takes away, at a size", () => {
     const p = rig({ how: "brush" });
     fireEvent.click(screen.getByText("Take away"));

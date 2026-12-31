@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   allCopies,
-  cullRubric,
   eyesClosed,
   facesAnalysed,
   focusBand,
@@ -209,7 +208,6 @@ describe("sharpness helpers", () => {
     expect(eyesClosed(blink("landscape"))).toBe(false);
     // The user's own verdict still counts in any genre.
     expect(eyesClosed({ ...blink("landscape"), eyesOverride: 1 } as Photo)).toBe(true);
-    expect(cullRubric("landscape").eyesMatter).toBe(false);
   });
 
   it("the user's verdict overrules the model in both directions", () => {

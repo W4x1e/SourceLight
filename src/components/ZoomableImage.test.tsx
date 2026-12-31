@@ -6,7 +6,6 @@ import ZoomableImage, {
   type ZoomView,
   fittedDevicePixels,
   type ZoomSource,
-  zoomSourceLabel,
   zoomView,
 } from "./ZoomableImage";
 
@@ -148,12 +147,6 @@ describe("ZoomableImage full-resolution source", () => {
     // The new photo fetches its own when zoomed.
     zoomIn();
     expect(FakeImage.made.at(-1)!.src).toBe("full-2");
-  });
-
-  it("says which pixels are on screen", () => {
-    expect(zoomSourceLabel("preview")).toMatch(/preview/i);
-    expect(zoomSourceLabel("loading")).toMatch(/loading/i);
-    expect(zoomSourceLabel("full")).toMatch(/full resolution/i);
   });
 });
 

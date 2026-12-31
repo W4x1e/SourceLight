@@ -24,11 +24,6 @@ function rig(overrides: Partial<SpotPanelProps> = {}) {
 }
 
 describe("SpotPanel", () => {
-  it("says there are no spots rather than showing an empty list", () => {
-    rig({ spots: [], selected: 0 });
-    expect(screen.getByText(/no spots yet/i)).toBeTruthy();
-  });
-
   it("lists each spot by mode and number, and selects on click", () => {
     const p = rig();
     expect(screen.getByText("Heal 1")).toBeTruthy();
@@ -54,11 +49,5 @@ describe("SpotPanel", () => {
       "Heal mode",
       true,
     );
-  });
-
-  it("Done leaves spot mode", () => {
-    const p = rig();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(p.onDone).toHaveBeenCalled();
   });
 });

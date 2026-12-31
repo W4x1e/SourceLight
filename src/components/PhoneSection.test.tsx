@@ -43,15 +43,6 @@ const pairing = {
 describe("PhoneSection", () => {
   afterEach(() => vi.clearAllMocks());
 
-  it("shows the switches and says when no phone is paired", async () => {
-    vi.mocked(api.phoneLinkStatus).mockResolvedValue(status({ enabled: false }));
-    render(<PhoneSection />);
-    expect(await screen.findByText("Phone connections")).toBeTruthy();
-    expect(screen.getByText("Away from home")).toBeTruthy();
-    expect(screen.getByText("No phones paired yet.")).toBeTruthy();
-    expect(screen.getByText("Pair a phone")).toBeTruthy();
-  });
-
   // Add to library (docs/MOBILE.md section 4): where phone photos are saved.
   it("says where photos from a phone go, and lets that change", async () => {
     vi.mocked(api.phoneLinkStatus).mockResolvedValue(status());

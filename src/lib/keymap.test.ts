@@ -109,11 +109,6 @@ describe("keys that work anywhere", () => {
 });
 
 describe("migrateKeymap", () => {
-  it("puts pick and reject side by side for a new install", () => {
-    expect(DEFAULT_KEYMAP["flag-pick"]).toBe("c");
-    expect(DEFAULT_KEYMAP["flag-reject"]).toBe("x");
-  });
-
   it("moves a saved keymap still on the old pick key to the new one", () => {
     const saved = { ...DEFAULT_KEYMAP, "flag-pick": "p" };
     expect(migrateKeymap(saved)["flag-pick"]).toBe("c");

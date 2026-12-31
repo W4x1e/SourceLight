@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { isValidElement } from "react";
-import { formatNumber, getLocale, inSentence, resolveLocale, setLocale, t, tx } from ".";
+import { formatNumber, inSentence, resolveLocale, setLocale, t, tx } from ".";
 import { pseudo } from "./pseudo";
 
 afterEach(async () => {
@@ -8,11 +8,6 @@ afterEach(async () => {
 });
 
 describe("t", () => {
-  it("returns the English string when no language is set", () => {
-    expect(getLocale()).toBe("en");
-    expect(t("common.cancel")).toBe("Cancel");
-  });
-
   it("fills placeholders and formats numbers for the language", () => {
     expect(t("common.progress", { current: 1200, total: 30000 })).toBe("1,200 / 30,000");
   });

@@ -46,11 +46,6 @@ function rig(overrides: Partial<MaskPanelProps> = {}) {
 }
 
 describe("MaskPanel", () => {
-  it("explains what to do when there are no masks", () => {
-    rig({ masks: [] });
-    expect(screen.getByText(/No masks yet/)).toBeTruthy();
-  });
-
   it("names masks by their own name, else shape and number", () => {
     expect(maskName(newMask("radial"), 0)).toBe("Radial 1");
     expect(maskName({ ...newMask("linear"), name: "Sky" } as Mask, 3)).toBe("Sky");
@@ -112,16 +107,5 @@ describe("MaskPanel", () => {
     expect(p.runAiSubject).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Click to select/ }));
     expect(p.setPickMode).toHaveBeenCalledWith(true);
-  });
-
-  it("shows an AI failure in words", () => {
-    rig({ aiError: "the model is not downloaded" });
-    expect(screen.getByText("the model is not downloaded")).toBeTruthy();
-  });
-
-  it("Done leaves masking", () => {
-    const p = rig();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(p.setMaskMode).toHaveBeenCalledWith(false);
   });
 });

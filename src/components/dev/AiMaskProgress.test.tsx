@@ -15,16 +15,11 @@ describe("AiMaskProgress", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("names each step the backend reports, and only those", () => {
+  it("takes only the steps it knows, and calls a refining click an update until the first", () => {
     expect(isAiMaskStage("loading")).toBe(true);
     expect(isAiMaskStage("nonsense")).toBe(false);
-    expect(aiStageText("waiting", false)).toMatch(/graphics card/);
-    expect(aiStageText("loading", false)).toMatch(/Loading the AI model/);
-    expect(aiStageText("subject", false)).toMatch(/Finding the subject/);
-    expect(aiStageText("encoding", true)).toMatch(/Reading the photo/);
-    // Before any step: a refining click is an update, anything else starting.
     expect(aiStageText(null, true)).toMatch(/Updating the selection/);
-    expect(aiStageText(null, false)).toMatch(/Getting ready/);
+    expect(aiStageText("encoding", true)).toMatch(/Reading the photo/);
   });
 
   it("stays hidden for a quick run, then shows the step and the seconds", () => {

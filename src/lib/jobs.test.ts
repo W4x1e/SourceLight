@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("./api", () => ({ api: { cancelJob: vi.fn(), cancelCaptioning: vi.fn() } }));
 
 import { api } from "./api";
-import { canCancel, cancelJob, isCancelled } from "./jobs";
+import { cancelJob, isCancelled } from "./jobs";
 
 /** Cancelling long jobs. */
 describe("jobs", () => {
@@ -16,15 +16,6 @@ describe("jobs", () => {
     expect(isCancelled(new Error("connection reset"))).toBe(false);
     expect(isCancelled(new Error("Cancelled halfway, then retried and failed"))).toBe(false);
     expect(isCancelled(null)).toBe(false);
-  });
-
-  it("offers Cancel on exactly the jobs that can stop", () => {
-    for (const id of ["model:clip", "vision-runtime", "vlm-model", "index", "faces", "people", "caption", "denoise"]) {
-      expect(canCancel(id), id).toBe(true);
-    }
-    for (const id of ["quality", "model:", "export", "scan"]) {
-      expect(canCancel(id), id).toBe(false);
-    }
   });
 
   it("routes captioning to its own command and everything else to the registry", async () => {

@@ -134,7 +134,7 @@ const GAPS: { value: number; label: Key; count: number }[] = [
 
 /** A trip's identity across re-fetches: its span. Two trips never share one,
  *  because clusters are cut at gaps in time. */
-export function tripKey(c: Pick<TripCluster, "startDate" | "endDate">): string {
+function tripKey(c: Pick<TripCluster, "startDate" | "endDate">): string {
   return `${c.startDate}|${c.endDate}`;
 }
 

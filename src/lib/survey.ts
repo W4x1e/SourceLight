@@ -154,7 +154,7 @@ const RUBRICS: Record<string, CullRubric> = {
 };
 
 /** The rubric for a frame's genre; the default when it has none. */
-export function cullRubric(genre: string | null | undefined): CullRubric {
+function cullRubric(genre: string | null | undefined): CullRubric {
   return (genre && RUBRICS[genre]) || DEFAULT_RUBRIC;
 }
 
