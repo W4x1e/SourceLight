@@ -587,6 +587,8 @@ and refuses to draft a release without one.
   Forget computer now says so when there are any.
 - The phone's "Can't reach" banner no longer comes and goes every ten seconds, moving
   the photos under it, while the computer is off.
+- The guided tour closes Develop first. Started from there, it pointed at controls
+  hidden under it.
 
 ## [0.2.1] - 2026-10-02
 

@@ -1,4 +1,5 @@
 import type { Photo } from "../types";
+import { developShown } from "./develop";
 import type { Slice } from "./types";
 
 /**
@@ -44,13 +45,16 @@ export interface AppSlice {
   setShowInsights: (v: boolean) => void;
 }
 
-export const createAppSlice: Slice<AppSlice> = (set) => ({
+export const createAppSlice: Slice<AppSlice> = (set, get) => ({
   mode: "browse",
   setMode: (m) => set({ mode: m }),
   showShortcuts: false,
   tourSeen: false,
   tour: null,
-  startTour: () =>
+  startTour: () => {
+    // Develop fills the window: the tour ran over it, pointing at controls
+    // that were underneath.
+    if (developShown(get())) void get().closeDevelop();
     set((s) => ({
       tour: { step: 0, returnMode: s.mode },
       showSettings: false,
@@ -59,7 +63,8 @@ export const createAppSlice: Slice<AppSlice> = (set) => ({
       lightboxIndex: null,
       compare: null,
       photoMenu: null,
-    })),
+    }));
+  },
   tourGo: (step) => set((s) => (s.tour ? { tour: { ...s.tour, step } } : {})),
   endTour: () =>
     set((s) => ({ tourSeen: true, tour: null, ...(s.tour ? { mode: s.tour.returnMode } : {}) })),
