@@ -23,13 +23,15 @@ import { localPlaceName } from "../lib/countries";
 import { Icon } from "../lib/icons";
 import ProgressBar from "./ProgressBar";
 import { ColorLabelDot, FlagBadge, RatingBadge } from "./PhotoBadges";
-import { isFilterEmpty, sortIsByDate, type Photo } from "../types";
+import { isFilterEmpty, sortIsByDate, type Photo, type PhotoFilter } from "../types";
 import { useEditedPath } from "../lib/useEditedPath";
 
 const GAP = 6;
 
 /** The photo in focus when the grid was last left, with its scroll position. */
 let leftOn: number | null = null;
+/** And the filter it was left under: the position means nothing under another. */
+let leftUnder: PhotoFilter | null = null;
 
 export default function PhotoGrid() {
   // Content-search results take over the grid while a search is active.
@@ -203,8 +205,12 @@ export default function PhotoGrid() {
   // heading, or its first photo. When the grid isn't in date order, or the
   // period isn't among the photos loaded, show that period instead.
   const gridJump = useStore((s) => s.gridJump);
+  // One asked for before this grid was on the page is done with. Taken again
+  // on the way back from Cull, it could narrow Browse to its month.
+  const jumped = useRef(gridJump);
   useEffect(() => {
-    if (!gridJump) return;
+    if (!gridJump || gridJump === jumped.current) return;
+    jumped.current = gridJump;
     const { period } = gridJump;
     const heading = rows.findIndex((r) => r.key === (period.length === 7 ? `m${period}` : `d${period}`));
     const cell = dateOrdered ? cells.findIndex((c) => c.photo.captureDate?.startsWith(period)) : -1;
@@ -241,9 +247,24 @@ export default function PhotoGrid() {
       const s = useStore.getState();
       s.setGridScrollTop(el.scrollTop);
       leftOn = s.focusId;
+      leftUnder = shownView.current.filter;
     },
     [],
   );
+  // Another filter, order, search or "Similar" view is read from its top: a
+  // search made a long way down opened on the middle of its results, with the
+  // best matches out of sight above. A photo still in focus is then scrolled
+  // to, below.
+  const shownSimilar = useStore((s) => (s.searchResults ? s.searchLabel : null));
+  const shownView = useRef({ filter, similar: shownSimilar });
+  useLayoutEffect(() => {
+    const was = shownView.current;
+    if (was.filter === filter && was.similar === shownSimilar) return;
+    shownView.current = { filter, similar: shownSimilar };
+    if (parentRef.current && restoredScroll.current) parentRef.current.scrollTop = 0;
+    // Once its photos are in, not when it is asked for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photos]);
 
   // --- Keyboard navigation -------------------------------------------------
   //
@@ -379,7 +400,7 @@ export default function PhotoGrid() {
     const s = useStore.getState();
     const row = focusIndex < 0 || s.focusId === leftOn ? undefined : rowOfCell.get(focusIndex);
     if (row !== undefined) rowVirtualizer.scrollToIndex(row, { align: "auto" });
-    else el.scrollTop = s.gridScrollTop;
+    else el.scrollTop = leftUnder === shownView.current.filter ? s.gridScrollTop : 0;
   }, [measured, focusIndex, rowOfCell, rowVirtualizer]);
 
   if (photos.length === 0 && scanning && isFilterEmpty(filter)) {

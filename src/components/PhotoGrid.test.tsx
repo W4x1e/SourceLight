@@ -102,6 +102,33 @@ describe("PhotoGrid with photos", () => {
     expect(screen.getByRole("grid").scrollTop).toBe(900);
   });
 
+  it("shows a new filter's photos from the top, and not one's own verdicts", () => {
+    useStore.setState({ photos });
+    const first = render(<PhotoGrid />);
+    const grid = () => screen.getByRole("grid");
+    grid().scrollTop = 900;
+    act(() => useStore.setState({ photos: photos.map((p) => ({ ...p, rating: 3 })) }));
+    expect(grid().scrollTop).toBe(900);
+    act(() => useStore.setState({ committedFilter: { ...EMPTY_FILTER, semantic: "sunset" } }));
+    act(() => useStore.setState({ photos: photos.slice(1) }));
+    expect(grid().scrollTop).toBe(0);
+    // Nor back to a place in the last one, when it changed on another page.
+    grid().scrollTop = 900;
+    first.unmount();
+    useStore.setState({ committedFilter: EMPTY_FILTER });
+    render(<PhotoGrid />);
+    expect(grid().scrollTop).toBe(0);
+  });
+
+  it("doesn't take the timeline's last jump again on the way back from Cull", () => {
+    const filter = { ...EMPTY_FILTER, minRating: 5 };
+    useStore.setState({ photos, filter, committedFilter: filter, gridJump: { period: "2023-06", seq: 1 } });
+    render(<PhotoGrid />);
+    expect(useStore.getState().filter).toEqual(filter);
+    act(() => useStore.getState().jumpGridTo("2023-06"));
+    expect(useStore.getState().filter.dateFrom).toBe("2023-06-01");
+  });
+
   it("leaves Enter and Space on a stack's badge to the badge", async () => {
     // `restack` would ask the backend for this view's own groups.
     useStore.setState({ photos, stacking: true, stackGroups: [[1, 2, 3]], restack: async () => {} });
