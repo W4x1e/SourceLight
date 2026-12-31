@@ -1396,7 +1396,7 @@ impl<'a> Plan<'a> {
                 )
             };
             if let Some(Change::Replace(Some(now))) = now {
-                for (_, value) in items.iter_mut().filter(|(_, v)| Some(&*v) == was) {
+                for (_, value) in items.iter_mut().filter(|(_, v)| Some(v) == was) {
                     value.clone_from(now);
                 }
             }
