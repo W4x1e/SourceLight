@@ -733,7 +733,7 @@ export default function PhotoGrid() {
                       }`}
                     >
                       {p.genre && (
-                        <span className="rounded-sm bg-chip px-1 text-label text-ink backdrop-blur">
+                        <span className="shrink-0 whitespace-nowrap rounded-sm bg-chip px-1 text-label text-ink backdrop-blur">
                           {sentenceCase(tagName(p.genre))}
                         </span>
                       )}

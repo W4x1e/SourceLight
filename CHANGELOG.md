@@ -713,6 +713,8 @@ and refuses to draft a release without one.
   name there. It was left out and counted as backed up.
 - With photos of different ratings and flags selected, the selection panel's Reject button
   (and in German its Pick button too) was pushed off the edge of the window.
+- In Japanese, a photo's genre no longer breaks over three lines when its tile is hovered
+  and its place has a long name.
 
 ## [0.2.1] - 2026-10-02
 
