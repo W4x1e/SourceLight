@@ -492,16 +492,16 @@ export function CropPanel({
         ))}
       </div>
       <div className="mt-3 flex gap-2">
-        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 3) % 4 } }, true)}>
-          <Icon name="rotate-left" size={18} />
+        <button className="btn-solid min-h-12 min-w-0 flex-auto px-2 text-caption leading-tight whitespace-normal" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 3) % 4 } }, true)}>
+          <Icon name="rotate-left" size={18} className="shrink-0" />
           {t("tools.crop.rotateLeftTitle")}
         </button>
-        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 1) % 4 } }, true)}>
-          <Icon name="rotate-right" size={18} />
+        <button className="btn-solid min-h-12 min-w-0 flex-auto px-2 text-caption leading-tight whitespace-normal" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 1) % 4 } }, true)}>
+          <Icon name="rotate-right" size={18} className="shrink-0" />
           {t("tools.crop.rotateRightTitle")}
         </button>
-        <button className={`min-h-12 flex-1 gap-2 text-caption ${g.flip ? "btn-accent" : "btn-solid"}`} aria-pressed={g.flip} onClick={() => set({ geometry: { ...g, flip: !g.flip } }, true)}>
-          <Icon name="flip" size={18} />
+        <button className={`min-h-12 flex-auto shrink-0 px-2 text-caption ${g.flip ? "btn-accent" : "btn-solid"}`} aria-pressed={g.flip} onClick={() => set({ geometry: { ...g, flip: !g.flip } }, true)}>
+          <Icon name="flip" size={18} className="shrink-0" />
           {t("tools.crop.flip")}
         </button>
       </div>
@@ -651,7 +651,7 @@ export function PresetsPanel({
                       {presetGroupName(g.id, g.name)}
                       {on?.id === g.id && <span className="ml-1.5 inline-block size-1.5 rounded-full bg-accent align-middle" />}
                     </span>
-                    <span className="block truncate text-label text-muted">{presetGroupDescription(g.id, g.description)}</span>
+                    <span className="block text-label text-muted">{presetGroupDescription(g.id, g.description)}</span>
                   </span>
                   <span className="shrink-0 text-label tabular-nums text-faint">{g.presets.length}</span>
                   <Icon name="chevron" size={18} className="shrink-0 -rotate-90 text-faint" />
@@ -761,7 +761,7 @@ function Card({
           />
         )}
       </span>
-      <span className={`truncate text-label ${selected ? "text-ink" : "text-muted"}`}>{label}</span>
+      <span className={`text-label leading-tight break-words ${selected ? "text-ink" : "text-muted"}`}>{label}</span>
     </button>
   );
 }

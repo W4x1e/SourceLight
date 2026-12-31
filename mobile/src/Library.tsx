@@ -438,14 +438,14 @@ export default function Library({
           {scrollTest ? <IconButton icon="close" label={t("common.close")} onClick={() => history.back()} /> : <SyncButton />}
         </div>
       </header>
-      {/* Can't reach the computer: one quiet line, as the sync button says
-          too; the sheet has why and what to do. */}
+      {/* Can't reach the computer: said quietly, as the sync button says too,
+          with when it last synced under it; the sheet has why and what to do. */}
       {real && conn.state === "down" && (
         <div className="flex min-h-12 items-center gap-2 border-b border-line bg-panel pr-1 pl-4">
-          <p className="min-w-0 flex-1 truncate text-caption text-muted">
-            {refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}
-            {lastSynced !== null && <span className="text-faint"> · {syncedText(lastSynced)}</span>}
-          </p>
+          <div className="min-w-0 flex-1 py-1 text-caption leading-snug text-muted">
+            <p className="truncate">{refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}</p>
+            {lastSynced !== null && <p className="truncate text-faint">{syncedText(lastSynced)}</p>}
+          </div>
           <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={phoneText(conn.error)} onClick={() => void syncNow()}>
             {t("mobile.link.retry")}
           </button>
@@ -461,7 +461,7 @@ export default function Library({
             }}
           >
             <input
-              className="min-h-12 min-w-0 flex-1 rounded-md bg-base px-3 text-body text-ink"
+              className="min-h-12 min-w-0 flex-1 rounded-md bg-base px-3 text-body text-ink placeholder:text-caption"
               type="search"
               enterKeyHint="search"
               value={query}
@@ -470,9 +470,13 @@ export default function Library({
               autoFocus
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button className="btn-accent min-h-12 shrink-0 px-4 text-body" disabled={searching || !query.trim()} type="submit">
-              {searching ? t("mobile.search.searching") : t("mobile.search.go")}
-            </button>
+            {/* Only once there is something to search for: until then the hint
+                needs the room. */}
+            {query.trim() && (
+              <button className="btn-accent min-h-12 shrink-0 px-4 text-body" disabled={searching} type="submit">
+                {searching ? t("mobile.search.searching") : t("mobile.search.go")}
+              </button>
+            )}
             <IconButton icon="close" label={t("common.close")} onClick={endSearch} />
           </form>
           {searchError ? (

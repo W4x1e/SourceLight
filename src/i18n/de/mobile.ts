@@ -96,7 +96,7 @@ export default {
   "mobile.track.minutes": { one: "{count} Minute", other: "{count} Minuten" },
   "mobile.track.points": { one: "{count} Punkt", other: "{count} Punkte" },
   "mobile.track.sent": "An den Computer gesendet",
-  "mobile.track.waiting": "Wird bei der nächsten Synchronisierung gesendet",
+  "mobile.track.waiting": "Wird beim Synchronisieren gesendet",
   "mobile.track.noticeTitle": "Track wird aufgezeichnet",
   "mobile.track.noticeText": "SourceLight hält für Ihre Fotos fest, wo Sie sind.",
   "mobile.tabs.library": "Bibliothek",

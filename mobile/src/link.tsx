@@ -313,7 +313,7 @@ function SyncSheet({
         <div className="flex items-center gap-3">
           <Icon name="desktop" size={28} strokeWidth={1.5} className="shrink-0 text-muted" />
           <div className="min-w-0 flex-1">
-            <h2 className="truncate font-display text-title text-ink">{desktop ?? t("mobile.library.unpairedTitle")}</h2>
+            <h2 className={`font-display text-title text-ink ${desktop ? "truncate" : ""}`}>{desktop ?? t("mobile.library.unpairedTitle")}</h2>
             <div className="mt-0.5 flex items-center gap-2 text-caption text-muted">
               <StatusDot tone={tone} />
               <span className="truncate">{state}</span>
@@ -330,7 +330,7 @@ function SyncSheet({
           <>
             <dl className="mt-5 text-caption">
               <div className="flex justify-between gap-4">
-                <dt className="text-muted">{t("mobile.sync.waiting")}</dt>
+                <dt className="shrink-0 text-muted">{t("mobile.sync.waiting")}</dt>
                 <dd className="text-right text-ink">{pending ?? t("mobile.sync.nothingWaiting")}</dd>
               </div>
             </dl>

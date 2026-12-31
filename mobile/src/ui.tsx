@@ -198,7 +198,7 @@ export function MenuItem({
       className={`flex min-h-14 w-full shrink-0 items-center gap-6 px-5 text-left text-body active:bg-raised ${danger ? "text-danger-ink" : "text-ink"}`}
       onClick={onClick}
     >
-      <Icon name={icon} size={22} className={danger ? "" : "text-muted"} />
+      <Icon name={icon} size={22} className={`shrink-0 ${danger ? "" : "text-muted"}`} />
       {label}
       {detail && <span className="ml-auto min-w-0 truncate text-caption text-faint">{detail}</span>}
     </button>
@@ -224,13 +224,14 @@ export function Dropdown({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const side =
-    align === "left" ? { left: Math.max(8, anchor.left) } : { right: Math.max(8, window.innerWidth - anchor.right) };
+  const inset = Math.max(8, align === "left" ? anchor.left : window.innerWidth - anchor.right);
+  // Clear of the screen's far edge, whatever a language's words need.
+  const side = { [align]: inset, maxWidth: window.innerWidth - inset - 8 };
   return (
     <div className="fixed inset-0 z-50" onClick={onClose}>
       <div
         role="menu"
-        className="fade-in absolute max-h-[60vh] max-w-[calc(100vw-1rem)] min-w-56 overflow-y-auto rounded-md border border-line bg-panel py-1 shadow-2xl"
+        className="fade-in absolute max-h-[60vh] min-w-56 overflow-y-auto rounded-md border border-line bg-panel py-1 shadow-2xl"
         style={{ top: anchor.bottom + 4, ...side }}
         onClick={(e) => e.stopPropagation()}
       >

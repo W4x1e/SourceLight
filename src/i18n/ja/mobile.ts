@@ -118,7 +118,7 @@ export default {
   "mobile.add.queued": { other: "次にコンピューターと接続したときに、{count}枚の写真をライブラリに追加します。" },
   "mobile.add.done": { other: "{count}枚の写真をライブラリに追加しました" },
   "mobile.add.someFailed": { other: "{count}枚の写真を追加できませんでした。写真を開いてもう一度お試しください。" },
-  "mobile.add.waiting": "コンピューターを待っています",
+  "mobile.add.waiting": "コンピューター待ち",
   "mobile.add.waitingMark": "待機中",
   "mobile.add.inLibraryMark": "追加済み",
   "mobile.add.failedMark": "追加失敗",

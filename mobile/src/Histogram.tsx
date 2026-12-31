@@ -81,7 +81,9 @@ export default function Histogram({ canvas, frame }: { canvas: RefObject<HTMLCan
           </>
         )}
       </svg>
-      <div className="mt-1 flex justify-between font-mono text-label tabular-nums text-faint">
+      {/* No `tabular-nums`, which is the readouts' monospace: French and
+          Spanish wouldn't fit a line in it. */}
+      <div className="mt-1 flex justify-between gap-2 text-label text-faint">
         <span>{t("develop.histogram.shadowClip", { percent: clip(reading?.shadowClip ?? 0) })}</span>
         <span>{t("develop.histogram.highlightClip", { percent: clip(reading?.highlightClip ?? 0) })}</span>
       </div>

@@ -488,8 +488,8 @@ function LoupeActions({
         (waiting ? (
           <p className="flex-1 py-3 text-center text-caption text-muted">{t("mobile.add.waiting")}</p>
         ) : (
-          <button className="btn-solid min-h-12 flex-1 gap-2 text-body" onClick={() => onAdd(photo[0])} title={add?.error ? phoneText(add.error) : undefined}>
-            <Icon name="import" size={20} />
+          <button className="btn-solid min-h-12 flex-1 gap-2 text-body leading-tight narrow:whitespace-normal" onClick={() => onAdd(photo[0])} title={add?.error ? phoneText(add.error) : undefined}>
+            <Icon name="import" size={20} className="shrink-0" />
             {add?.error ? t("mobile.add.retry") : t("mobile.add.add")}
           </button>
         ))}
