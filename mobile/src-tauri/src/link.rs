@@ -107,7 +107,12 @@ impl Link {
     fn save(&self) {
         let saved = self.saved.lock().unwrap();
         if let Ok(bytes) = serde_json::to_vec(&*saved) {
-            let _ = std::fs::write(&self.file, bytes);
+            // Through a temporary name: a write cut short, as on a phone with
+            // no space left, would lose the key and with it the pairing.
+            let part = self.file.with_extension("part");
+            if std::fs::write(&part, bytes).is_ok() {
+                let _ = std::fs::rename(&part, &self.file);
+            }
         }
     }
 
@@ -191,6 +196,7 @@ impl Link {
         let session = self.session().ok_or("Not connected.")?;
         let started = Instant::now();
         let mut changed = 0u32;
+        let editor = app.state::<crate::edit::Editor>();
         loop {
             let since = self
                 .replica
@@ -221,12 +227,14 @@ impl Link {
                 if known.as_deref() != Some(catalogue.as_str()) || since > head {
                     replica.reset(&catalogue).map_err(|e| e.to_string())?;
                     self.cache.clear();
+                    editor.no_library()?;
                     continue;
                 }
                 replica
                     .apply(&rows, &removed, next)
                     .map_err(|e| e.to_string())?
             };
+            editor.left_library(&removed)?;
             for id in removed.iter().chain(&other_images) {
                 self.cache.forget(*id);
             }
@@ -606,6 +614,9 @@ impl Link {
                     .unwrap()
                     .track_sent(t.id)
                     .map_err(|e| e.to_string())?,
+                // The computer couldn't keep this one: it waits, and what
+                // else there is to sync still goes.
+                Response::Refused { .. } => {}
                 other => return Err(format!("track not taken: {other:?}")),
             }
         }
@@ -1129,7 +1140,10 @@ pub async fn scan_qr(app: tauri::AppHandle, prompt: String) -> Result<Option<Str
 /// Forgets the desktop and the phone's copy of its library. Its list still
 /// shows this phone until it is removed there.
 #[tauri::command]
-pub async fn forget(link: State<'_, Link>) -> Result<(), String> {
+pub async fn forget(
+    link: State<'_, Link>,
+    editor: State<'_, crate::edit::Editor>,
+) -> Result<(), String> {
     if let Some(session) = link.session.lock().unwrap().take() {
         session.close();
     }
@@ -1141,7 +1155,7 @@ pub async fn forget(link: State<'_, Link>) -> Result<(), String> {
         .reset("")
         .map_err(|e| e.to_string())?;
     link.cache.clear();
-    Ok(())
+    editor.no_library()
 }
 
 #[cfg(test)]

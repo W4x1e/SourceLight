@@ -196,6 +196,24 @@ impl Editor {
             .map_err(|e| e.to_string())
     }
 
+    /// These library photos are gone from the computer (`Edits::left_library`).
+    pub fn left_library(&self, library_ids: &[i64]) -> Result<(), String> {
+        self.edits
+            .lock()
+            .unwrap()
+            .left_library(library_ids)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Another computer's library now, or none (`Edits::no_library`).
+    pub fn no_library(&self) -> Result<(), String> {
+        self.edits
+            .lock()
+            .unwrap()
+            .no_library()
+            .map_err(|e| e.to_string())
+    }
+
     pub fn mark_add_failed(&self, photo: i64, error: &str) -> Result<(), String> {
         self.edits
             .lock()
