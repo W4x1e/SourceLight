@@ -715,6 +715,8 @@ and refuses to draft a release without one.
   swipe over it jumped between the whole world and the closest zoom.
 - A first scan shows photos as it reads them however slowly the grid loads. Where a load
   took over three seconds, each was stopped by the next until the scan ended.
+- A colour label cleared here no longer comes back from darktable's own label when the
+  sidecar is read again.
 
 ## [0.2.1] - 2026-10-02
 
