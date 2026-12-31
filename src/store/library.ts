@@ -57,7 +57,10 @@ async function scanOnce(
   // saying the scan "found nothing" until every photo was in, while the tour
   // played over it. Only from empty, so a launch rescan doesn't churn.
   const fromEmpty = get().photos.length === 0;
-  const trickle = fromEmpty ? setInterval(() => void get().reload(), 3000) : null;
+  // Not while the last look is still loading: a new one stops it, so where a
+  // load takes longer than this no photos showed until the scan was over.
+  const look = () => void (get().loading || get().reload());
+  const trickle = fromEmpty ? setInterval(look, 3000) : null;
   for (const target of targets) {
     set({ scanning: { phase: "scan", current: 0, total: 0, message: t("store.scan.starting") } });
     try {

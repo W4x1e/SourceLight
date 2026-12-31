@@ -713,6 +713,8 @@ and refuses to draft a release without one.
   name there. It was left out and counted as backed up.
 - The map in Places moves with a trackpad's scroll and zooms smoothly with a pinch. Any
   swipe over it jumped between the whole world and the closest zoom.
+- A first scan shows photos as it reads them however slowly the grid loads. Where a load
+  took over three seconds, each was stopped by the next until the scan ended.
 
 ## [0.2.1] - 2026-10-02
 
