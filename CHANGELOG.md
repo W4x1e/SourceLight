@@ -594,6 +594,8 @@ and refuses to draft a release without one.
 - An AI app is told when a LUT it names isn't installed, and that one of your own
   presets has no amount or AI noise reduction its own tool. Each was reported as
   applied and did nothing.
+- Colour masks an AI app makes pick the colour it asked for: the guide it reads now
+  says which scale hues are on, and that a radial mask's angle is in radians.
 
 ## [0.2.1] - 2026-10-02
 

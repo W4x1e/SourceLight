@@ -130,10 +130,11 @@ A mask is built from parts, combined in order. Each part is one of:
 - {select: \"subject\"}: the main subject, found by AI.
 - {select: \"points\", points: [{x, y, include}]}: the object under the points, found by
   AI. include false carves a region out.
-- {select: \"shape\", shape: ...}: {type: \"radial\", cx, cy, radiusX, radiusY, angle,
-  feather} | {type: \"linear\", x1, y1, x2, y2} (full at 1, none at 2) |
+- {select: \"shape\", shape: ...}: {type: \"radial\", cx, cy, radiusX, radiusY, angle
+  (radians, clockwise), feather} | {type: \"linear\", x1, y1, x2, y2} (full at 1, none at 2) |
   {type: \"luminance\", low, high, feather} (0..1) | {type: \"colorRange\", hue, range,
-  feather} (fractions of the colour wheel).
+  feather} (fractions of the OkLCh hue circle: red 0.08, orange 0.15, yellow 0.31,
+  green 0.4, aqua 0.54, blue 0.73, purple 0.82, magenta 0.91).
 Each part can have inverted: true, and mode \"add\" (default), \"subtract\" or \"intersect\".
 The rest of the photo is the subject inverted. For any one thing that is not the main
 subject, use points on it, not the subject.
@@ -143,6 +144,11 @@ Put each adjustment on the mask for the part of the photo it is meant for.
 Mask adjustments, -1..1: exposure (stops), contrast, highlights, shadows, temperature,
 tint, saturation, whites, blacks, clarity, texture.
 Up to 8 masks and 16 parts in all.";
+
+/// Added to [`GUIDE`] for an edit from before version 4.
+const OLDER_HUE: &str = "
+This photo's edit began in an older version, where colorRange hue is HSV's: red 0,
+orange 0.08, yellow 0.17, green 0.33, aqua 0.5, blue 0.67, purple 0.75, magenta 0.83.";
 
 /// The current edit, as the model sees it: [`KEYS`], the masks without their
 /// bitmaps, and how many erases there are.
@@ -753,11 +759,13 @@ impl Editor {
                 let stack = develop(app, open, |dev| dev.current_stack().map_err(err))?;
                 let images = previews(app, open, &stack, None)?;
                 *shown.lock().unwrap_or_else(|p| p.into_inner()) = open;
-                let text = serde_json::to_string(&view(&stack)).unwrap_or_default();
-                Ok(Reply {
-                    text: format!("{text}\n\n{GUIDE}"),
-                    images,
-                })
+                let mut text = serde_json::to_string(&view(&stack)).unwrap_or_default();
+                text.push_str("\n\n");
+                text.push_str(GUIDE);
+                if !stack.perceptual_hue() {
+                    text.push_str(OLDER_HUE);
+                }
+                Ok(Reply { text, images })
             })
             .await,
         )
