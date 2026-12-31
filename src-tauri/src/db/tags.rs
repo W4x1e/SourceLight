@@ -60,7 +60,7 @@ pub fn apply_ai_tags(conn: &mut Connection, photo_id: i32, result: &TagResult) -
 
     tx.execute(
         "UPDATE photos SET tagged_at = ?2 WHERE id = ?1",
-        params![photo_id, chrono::Utc::now().to_rfc3339()],
+        params![photo_id, crate::clock::utc_now()],
     )?;
     tx.commit()?;
     Ok(())

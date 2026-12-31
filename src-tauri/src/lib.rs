@@ -7,6 +7,7 @@ pub use sl_develop::{exif_read, gpu, raster, test_support};
 pub mod ai_models;
 pub mod ai_setup;
 pub mod backup;
+pub mod clock;
 mod commands;
 pub mod crash;
 pub mod db;
@@ -640,7 +641,7 @@ pub fn run() {
         let logs = dir.join("logs");
         let stamp = format!(
             "{}-{}",
-            chrono::Local::now().format("%Y-%m-%dT%H-%M-%S"),
+            clock::local_now().strftime("%Y-%m-%dT%H-%M-%S"),
             std::process::id()
         );
         let session = session_log::begin(&logs, &stamp)

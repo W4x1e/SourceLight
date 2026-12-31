@@ -35,6 +35,8 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::clock;
+
 /// Somewhere to import from that looks like a camera card: a volume with a
 /// `DCIM` folder.
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -348,12 +350,8 @@ pub fn bytes_of<'a>(files: impl IntoIterator<Item = &'a PlannedFile>) -> u64 {
 }
 
 /// The local calendar date and time of a modified time.
-fn local(modified: i64) -> chrono::DateTime<chrono::Local> {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(modified, 0)
-        .single()
-        .unwrap_or_else(chrono::Local::now)
+fn local(modified: i64) -> jiff::ZonedDateTime {
+    clock::local(modified).unwrap_or_else(clock::local_now)
 }
 
 /// Whole hours a card file's time may have moved since it was imported: a
@@ -439,7 +437,7 @@ pub fn preview(plan: &Plan, known: &dyn Fn(&str) -> bool) -> ImportPreview {
     let mut already = 0;
     let mut bytes = 0.0;
     for f in files {
-        let date = local(f.modified).format("%Y-%m-%d").to_string();
+        let date = local(f.modified).strftime("%Y-%m-%d").to_string();
         let is_new = !already_have(f, known);
         if is_new {
             bytes += bytes_of([f]) as f64;
@@ -504,12 +502,12 @@ fn fill(template: &str, f: &PlannedFile, job: &str, seq: usize) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let out = template
-        .replace("{yyyy-mm-dd}", &t.format("%Y-%m-%d").to_string())
-        .replace("{yyyymmdd}", &t.format("%Y%m%d").to_string())
-        .replace("{hhmmss}", &t.format("%H%M%S").to_string())
-        .replace("{yyyy}", &t.format("%Y").to_string())
-        .replace("{mm}", &t.format("%m").to_string())
-        .replace("{dd}", &t.format("%d").to_string())
+        .replace("{yyyy-mm-dd}", &t.strftime("%Y-%m-%d").to_string())
+        .replace("{yyyymmdd}", &t.strftime("%Y%m%d").to_string())
+        .replace("{hhmmss}", &t.strftime("%H%M%S").to_string())
+        .replace("{yyyy}", &t.strftime("%Y").to_string())
+        .replace("{mm}", &t.strftime("%m").to_string())
+        .replace("{dd}", &t.strftime("%d").to_string())
         .replace("{seq}", &format!("{seq:04}"))
         .replace("{name}", &name)
         .replace("{job}", job.trim());

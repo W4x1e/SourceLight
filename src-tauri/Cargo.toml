@@ -113,7 +113,10 @@ anyhow = "1.0.104"
 async-trait = "0.1.91"
 base64 = "0.23.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }
-chrono = "0.4.45"
+# Dates and times (`clock.rs`). Already in the tree through rmcp. Windows keeps no
+# time zone files, so jiff's default features build the zones into that app only.
+# Unlicense OR MIT.
+jiff = "1.1.1"
 # Half floats, for uploading a JPEG's pixels as the develop pipeline's linear
 # image. Already in the tree through image; MIT OR Apache-2.0.
 half = "2.7"

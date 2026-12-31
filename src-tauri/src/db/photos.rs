@@ -267,7 +267,7 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
             p.thumb_path,
             p.preview_path,
             p.sharpness,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             p.gps.map(|g| g.0),
             p.gps.map(|g| g.1),
             p.brightness,
@@ -483,7 +483,7 @@ fn create_variant_in(tx: &Connection, photo_id: i32, name: Option<&str>) -> Resu
          FROM photos WHERE id = ?1",
         params![
             photo_id,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             next,
             master,
             name.map(str::trim).filter(|n| !n.is_empty()),

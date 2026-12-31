@@ -184,7 +184,10 @@ pub(crate) async fn import_run(
                         }
                         None if !o.copied_paths.is_empty() => {
                             let name = if options.job.trim().is_empty() {
-                                format!("Card import, {}", chrono::Local::now().format("%-d %b %Y"))
+                                format!(
+                                    "Card import, {}",
+                                    crate::clock::local_now().strftime("%-d %b %Y")
+                                )
                             } else {
                                 options.job.trim().to_string()
                             };

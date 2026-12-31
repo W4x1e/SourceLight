@@ -17,9 +17,10 @@
 //! of one. A gap in the track — the phone died, the recording was paused —
 //! is not bridged, because a straight line across it is a guess.
 
-use chrono::{DateTime, NaiveDateTime};
 use quick_xml::events::Event;
 use quick_xml::Reader;
+
+use crate::clock;
 
 /// Two points this close are treated as a line the photo sits on.
 const MAX_GAP_S: i64 = 10 * 60;
@@ -40,14 +41,9 @@ fn local_name(qname: &[u8]) -> &[u8] {
 /// leave off the `Z`, which is read as UTC too.
 fn parse_time(s: &str) -> Option<i64> {
     let s = s.trim();
-    DateTime::parse_from_rfc3339(s)
-        .map(|t| t.timestamp())
-        .ok()
-        .or_else(|| {
-            NaiveDateTime::parse_from_str(s.trim_end_matches('Z'), "%Y-%m-%dT%H:%M:%S%.f")
-                .ok()
-                .map(|t| t.and_utc().timestamp())
-        })
+    clock::parse_rfc3339(s).or_else(|| {
+        clock::parse(s.trim_end_matches('Z'), "%Y-%m-%dT%H:%M:%S%.f").map(clock::unix_seconds)
+    })
 }
 
 /// The timed points of a GPX file — track points, and route or way points
@@ -138,8 +134,8 @@ pub fn position_at(points: &[Point], t: i64) -> Option<(f64, f64)> {
 /// A capture date as the catalogue stores it ("2026-05-03 14:22:07", the
 /// camera's own clock) to UTC seconds, given the camera's offset from UTC.
 pub fn capture_to_utc(capture: &str, offset_minutes: i32) -> Option<i64> {
-    let t = NaiveDateTime::parse_from_str(capture.get(..19)?, "%Y-%m-%d %H:%M:%S").ok()?;
-    Some(t.and_utc().timestamp() - offset_minutes as i64 * 60)
+    let t = clock::parse(capture.get(..19)?, "%Y-%m-%d %H:%M:%S")?;
+    Some(clock::unix_seconds(t) - offset_minutes as i64 * 60)
 }
 
 /// How many of `captures` land on the track at this offset.

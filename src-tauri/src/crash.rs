@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::clock;
 use crate::sync::lock_recover;
 
 /// The body of a crash log. Pure, so it is tested without having to panic: the
@@ -81,8 +82,8 @@ pub fn install(log_dir: PathBuf) -> Arc<Mutex<String>> {
     let previous = std::panic::take_hook();
 
     std::panic::set_hook(Box::new(move |info| {
-        let now = chrono::Local::now();
-        let when = now.format("%Y-%m-%d %H:%M:%S").to_string();
+        let now = clock::local_now();
+        let when = now.strftime("%Y-%m-%d %H:%M:%S").to_string();
         let location = info
             .location()
             .map(|l| l.to_string())
@@ -93,7 +94,7 @@ pub fn install(log_dir: PathBuf) -> Arc<Mutex<String>> {
 
         let text = report(&when, &location, &message, &diagnostics, &backtrace);
         let _ = std::fs::create_dir_all(&log_dir);
-        let stamp = now.format("%Y-%m-%dT%H-%M-%S").to_string();
+        let stamp = now.strftime("%Y-%m-%dT%H-%M-%S").to_string();
         let _ = std::fs::write(log_dir.join(format!("crash-{stamp}.log")), &text);
 
         previous(info);
@@ -171,9 +172,9 @@ pub fn log_ui_error(
     if seq >= MAX_UI_LOGS {
         return Ok(None);
     }
-    let now = chrono::Local::now();
+    let now = clock::local_now();
     let text = ui_report(
-        &now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        &now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
         surface,
         message,
         stack,
@@ -185,7 +186,7 @@ pub fn log_ui_error(
     // second must not overwrite the first (the cap test found exactly that).
     let path = d.log_dir.join(format!(
         "ui-error-{}-{seq:02}.log",
-        now.format("%Y-%m-%dT%H-%M-%S")
+        now.strftime("%Y-%m-%dT%H-%M-%S")
     ));
     std::fs::write(&path, text)?;
     Ok(Some(path))

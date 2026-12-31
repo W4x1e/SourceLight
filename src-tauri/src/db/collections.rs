@@ -44,7 +44,7 @@ pub fn create_collection(conn: &Connection, name: &str) -> Result<i32> {
     }
     conn.execute(
         "INSERT INTO collections (name, created_at) VALUES (?1, ?2)",
-        params![name, chrono::Utc::now().to_rfc3339()],
+        params![name, crate::clock::utc_now()],
     )
     .map_err(|e| name_taken(e, format!("there's already a collection called “{name}”")))?;
     Ok(conn.last_insert_rowid() as i32)
@@ -76,7 +76,7 @@ pub fn add_to_collection(conn: &mut Connection, id: i32, photo_ids: &[i32]) -> R
     if photo_ids.is_empty() {
         return Ok(());
     }
-    let when = chrono::Utc::now().to_rfc3339();
+    let when = crate::clock::utc_now();
     let tx = conn.transaction()?;
     {
         // New photos go at the end of the collection's own order.
@@ -129,7 +129,7 @@ pub fn create_collection_group(conn: &Connection, name: &str) -> Result<i32> {
     }
     conn.execute(
         "INSERT INTO collection_groups (name, created_at) VALUES (?1, ?2)",
-        params![name, chrono::Utc::now().to_rfc3339()],
+        params![name, crate::clock::utc_now()],
     )
     .map_err(|e| name_taken(e, format!("there's already a group called “{name}”")))?;
     Ok(conn.last_insert_rowid() as i32)
@@ -367,7 +367,7 @@ pub fn save_smart_collection(conn: &Connection, name: &str, filter: &PhotoFilter
     conn.execute(
         "INSERT INTO smart_collections(name, filter, created_at) VALUES(?1, ?2, ?3)
          ON CONFLICT(name) DO UPDATE SET filter = excluded.filter",
-        params![name, json, chrono::Utc::now().to_rfc3339()],
+        params![name, json, crate::clock::utc_now()],
     )?;
     Ok(conn.query_row(
         "SELECT id FROM smart_collections WHERE name = ?1",

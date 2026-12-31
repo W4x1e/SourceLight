@@ -91,10 +91,13 @@
 //! our names still reach it through `PersonInImage`.
 
 use anyhow::Result;
+use jiff::civil::DateTime;
 use quick_xml::escape::unescape;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{LocalName, NamespaceResolver, ResolveResult};
 use quick_xml::{NsReader, Writer};
+
+use crate::clock;
 
 const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
@@ -163,12 +166,10 @@ const DATE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 /// A date field's value as a time, or `None` for one without a whole time
 /// (`2025-06-14` alone). A zone or fraction after the seconds is ignored: the
 /// catalogue's times are the camera's local ones.
-fn parse_date(value: &str) -> Option<chrono::NaiveDateTime> {
+fn parse_date(value: &str) -> Option<DateTime> {
     let v = value.trim();
     let head = v.get(..19)?;
-    chrono::NaiveDateTime::parse_from_str(head, DATE_FORMAT)
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(head, "%Y:%m:%d %H:%M:%S"))
-        .ok()
+    clock::parse(head, DATE_FORMAT).or_else(|| clock::parse(head, "%Y:%m:%d %H:%M:%S"))
 }
 
 /// Which of the location's properties `n` is, by the name it is written with.
@@ -250,11 +251,11 @@ pub struct XmpMeta {
     pub text: XmpText,
     /// When it was taken. Written only when the user corrected it;
     /// read from `exif:DateTimeOriginal`, else `photoshop:DateCreated`.
-    pub captured: Option<chrono::NaiveDateTime>,
+    pub captured: Option<DateTime>,
     /// The file's own time, beside a corrected `captured`: a sidecar date that
     /// still says this is the camera's, not someone's correction, so it may be
     /// replaced. Written only; [`parse`] leaves it `None`.
-    pub captured_original: Option<chrono::NaiveDateTime>,
+    pub captured_original: Option<DateTime>,
 }
 
 /// What a written file says beyond the camera's own record, each a
@@ -610,7 +611,7 @@ struct Synced {
     /// Fingerprints of the title and rights fields written, by record.
     text: std::collections::BTreeMap<&'static str, String>,
     /// The capture time written, when it was a correction.
-    captured: Option<chrono::NaiveDateTime>,
+    captured: Option<DateTime>,
     /// Fingerprints of the location properties written, by property.
     location: std::collections::BTreeMap<&'static str, String>,
 }
@@ -642,7 +643,7 @@ impl Synced {
             out.push_str(&format!(
                 "{sep}{}=\"{}\"",
                 app(SYNCED_CAPTURED),
-                t.format(DATE_FORMAT)
+                t.strftime(DATE_FORMAT)
             ));
         }
         if !self.location.is_empty() {
@@ -783,7 +784,7 @@ struct Scan {
     regions: Option<String>,
     /// Every capture-date field's value, `None` for one that isn't a whole
     /// time: a merge replaces them only if each is one it may.
-    dates: Vec<Option<chrono::NaiveDateTime>>,
+    dates: Vec<Option<DateTime>>,
     /// The location properties the packet has, as it spells their values.
     location: std::collections::BTreeMap<&'static str, String>,
     /// The caption, title, rights and terms in languages besides the default
@@ -893,8 +894,8 @@ struct Scanner {
     dims: (Option<u32>, Option<u32>),
     /// `exif:DateTimeOriginal` and `photoshop:DateCreated`, kept apart so the
     /// first wins.
-    date_original: Option<chrono::NaiveDateTime>,
-    date_created: Option<chrono::NaiveDateTime>,
+    date_original: Option<DateTime>,
+    date_created: Option<DateTime>,
 }
 
 impl Scanner {
@@ -1330,7 +1331,7 @@ struct Plan<'a> {
     text: std::collections::BTreeMap<&'static str, Change<Option<String>>>,
     /// Both date fields together, `exif:DateTimeOriginal` and
     /// `photoshop:DateCreated`.
-    captured: Change<Option<chrono::NaiveDateTime>>,
+    captured: Change<Option<DateTime>>,
     /// The location properties to replace, each with what goes in its place, or
     /// nothing. One not here is left as it is.
     location: Vec<(&'static str, Option<String>)>,
@@ -1618,16 +1619,15 @@ fn owned_text(
 /// this very one — never a date someone set elsewhere, or one we can't read.
 /// With no correction, dates are taken out only while they are still ours.
 fn dated_change(
-    ours: Option<chrono::NaiveDateTime>,
-    original: Option<chrono::NaiveDateTime>,
-    theirs: &[Option<chrono::NaiveDateTime>],
-    wrote: Option<chrono::NaiveDateTime>,
-) -> Change<Option<chrono::NaiveDateTime>> {
+    ours: Option<DateTime>,
+    original: Option<DateTime>,
+    theirs: &[Option<DateTime>],
+    wrote: Option<DateTime>,
+) -> Change<Option<DateTime>> {
     match ours {
         Some(t) => {
-            let ours_to_replace = |d: &Option<chrono::NaiveDateTime>| {
-                d.is_some() && [wrote, original, ours].contains(d)
-            };
+            let ours_to_replace =
+                |d: &Option<DateTime>| d.is_some() && [wrote, original, ours].contains(d);
             if theirs.iter().all(ours_to_replace) {
                 Change::Replace(Some(t))
             } else {
@@ -1846,7 +1846,7 @@ fn rewrite_description(
             ));
         }
         if let Change::Replace(Some(t)) = &plan.captured {
-            let t = t.format(DATE_FORMAT);
+            let t = t.strftime(DATE_FORMAT);
             content.push_str(&format!("{ATTR_SEP}exif:DateTimeOriginal=\"{t}\""));
             content.push_str(&format!("{ATTR_SEP}photoshop:DateCreated=\"{t}\""));
         }
@@ -3219,8 +3219,8 @@ pub(crate) mod tests {
         assert!(same_content(&renamed, &merge(&renamed, &meta).unwrap()));
     }
 
-    fn at(s: &str) -> chrono::NaiveDateTime {
-        chrono::NaiveDateTime::parse_from_str(s, DATE_FORMAT).unwrap()
+    fn at(s: &str) -> DateTime {
+        clock::parse(s, DATE_FORMAT).unwrap()
     }
 
     /// A photo whose clock was an hour out: corrected to 11:00 from the
@@ -3251,7 +3251,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn dates_in(packet: &str) -> Vec<Option<chrono::NaiveDateTime>> {
+    fn dates_in(packet: &str) -> Vec<Option<DateTime>> {
         scan(packet).unwrap().dates
     }
 

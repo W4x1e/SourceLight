@@ -192,7 +192,7 @@ pub fn save_preset(
     conn.execute(
         "INSERT INTO presets(name, settings, created_at) VALUES(?1, ?2, ?3)
          ON CONFLICT(name) DO UPDATE SET settings = excluded.settings",
-        params![name, value.to_string(), chrono::Utc::now().to_rfc3339()],
+        params![name, value.to_string(), crate::clock::utc_now()],
     )?;
     Ok(conn.query_row(
         "SELECT id FROM presets WHERE name = ?1",

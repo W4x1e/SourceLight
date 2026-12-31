@@ -638,9 +638,8 @@ pub struct RawMetadata {
 /// type in their own terms. Matches what `exif_read` produces from EXIF, which
 /// is already local — mixing the two would put a photo in the wrong day.
 fn format_timestamp(secs: i64) -> String {
-    use chrono::{Local, TimeZone};
-    match Local.timestamp_opt(secs, 0).single() {
-        Some(dt) => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+    match crate::clock::local(secs) {
+        Some(at) => at.strftime("%Y-%m-%d %H:%M:%S").to_string(),
         None => String::new(),
     }
 }

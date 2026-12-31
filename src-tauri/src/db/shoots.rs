@@ -24,12 +24,7 @@ pub fn create_shoot(
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO shoots (name, source, destination, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            name.trim(),
-            source,
-            destination,
-            chrono::Utc::now().to_rfc3339()
-        ],
+        params![name.trim(), source, destination, crate::clock::utc_now()],
     )?;
     let id = tx.last_insert_rowid() as i32;
     {
@@ -120,7 +115,7 @@ pub fn delete_shoot(conn: &Connection, id: i32) -> Result<()> {
 
 /// Records that these photos were written out.
 pub fn record_exports(conn: &Connection, photo_ids: &[i32]) -> Result<()> {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::clock::utc_now();
     let mut ins = conn.prepare("INSERT INTO exports (photo_id, exported_at) VALUES (?1, ?2)")?;
     for id in photo_ids {
         ins.execute(params![id, now])?;
