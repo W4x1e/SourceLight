@@ -35,3 +35,18 @@
 | Clarity / Texture / Dehaze | 明瞭度 / テクスチャ / かすみの除去 |
 | Vibrance / Saturation | 自然な彩度 / 彩度 |
 | Tone curve / Colour grading | トーンカーブ / カラーグレーディング |
+
+スマホアプリ（`mobile.ts`）。「設定」→「スマホ」と同じ言葉を使う:
+
+| English | 日本語 |
+|---|---|
+| Phone | スマホ |
+| Pair / Paired | ペアリング / ペアリング済み |
+| Forget computer | コンピューターの登録を解除 |
+| Relay | リレー |
+| Sync | 同期 |
+| GPS track | GPSトラック |
+| Gallery | ギャラリー |
+| Edit / Edits | 編集 / 編集内容 |
+| Original (unedited) | 補正前 |
+| White balance picker | スポイト |

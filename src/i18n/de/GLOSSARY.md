@@ -51,3 +51,17 @@ Formal "Sie"; buttons are infinitives. Photographic terms follow the German conv
 | Licence | Lizenz |
 | Backup | Backup |
 | On-device AI | KI auf dem Gerät |
+
+Handy-App (`mobile.ts`), mit den Wörtern der Einstellungen → Handy:
+
+| English | German |
+|---|---|
+| Phone | Handy |
+| Pair / Paired | koppeln / gekoppelt |
+| Relay | Relay |
+| Sync | synchronisieren |
+| GPS track | GPS-Track |
+| Gallery | Galerie |
+| Edit (verb) / Edits | Bearbeiten / Bearbeitung |
+| Tap / Double-tap / Hold | tippen / doppeltippen / halten |
+| White balance picker | Pipette |

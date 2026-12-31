@@ -29,3 +29,18 @@
 | Trip | Viaje | |
 | Licence | licencia | |
 | Edited | Editada | |
+
+App del móvil (`mobile.ts`), con las palabras de Ajustes → Móvil:
+
+| English | Español | Notas |
+|---|---|---|
+| Phone / Computer | Móvil / Equipo | |
+| Pair / Paired | Vincular / Vinculado | |
+| Relay | Relé | |
+| Sync | Sincronizar | |
+| GPS track | Track GPS | |
+| Gallery | Galería | |
+| Edits | Ediciones | |
+| Tap / Double-tap / Hold | Tocar / Tocar dos veces / Mantener pulsado | |
+| Presets | Preajustes | solo en el editor del móvil: "Ajustes" quedaría junto a "Ajustar" |
+| White balance picker | Cuentagotas | |
