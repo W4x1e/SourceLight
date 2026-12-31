@@ -728,6 +728,8 @@ and refuses to draft a release without one.
   of leaving the app.
 - With a keyboard, the arrow keys move the phone editor's sliders off zero. Each step snapped
   back.
+- In German, French and Spanish, the phone editor's Flip button no longer runs off a narrow
+  screen's edge.
 
 ## [0.2.1] - 2026-10-02
 
