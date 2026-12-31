@@ -648,6 +648,8 @@ and refuses to draft a release without one.
   made it your own.
 - Reading sidecars brings in Lightroom's picks and rejects, and darktable's colour labels.
   Both were passed over.
+- Windows: a photo imported to a path of 260 characters or more is no longer copied and
+  then reported as failed.
 
 ## [0.2.1] - 2026-10-02
 
