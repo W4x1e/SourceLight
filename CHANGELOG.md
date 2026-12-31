@@ -705,6 +705,10 @@ and refuses to draft a release without one.
   dates, keeps its descriptions and AI keywords, and gets its thumbnails back.
 - Colour labels from a Lightroom in German, French, Spanish or Japanese ("Rot", "Grün")
   are read from its sidecars, and kept as it wrote them.
+- A photo picked or rejected in Lightroom after SourceLight wrote its sidecar comes in with
+  the new flag, and one unflagged here stays unflagged when its sidecar is read again.
+- Android 14 and later: a track recording whose app Android closed no longer crashes it
+  again on restarting. A notification says the track stopped, and what was recorded is kept.
 
 ## [0.2.1] - 2026-10-02
 

@@ -157,6 +157,8 @@ struct Open {
     source: Source,
     session: DevelopSession,
     history: History,
+    /// The edit it opened with: where its masks and spots were put.
+    opened_with: EditStack,
     /// The film look on the GPU session now.
     look: String,
     /// The opening's, which the page sends with each change.
@@ -167,10 +169,12 @@ impl Open {
     /// `stack`, the page's edit, with the masks and spots made on the computer
     /// still on what they were put on. The phone can't change them, but it
     /// crops and turns the photo under them, and the page sends them as they
-    /// were before.
+    /// were before. Carried from the opening each time, not from the crop
+    /// before: a selection keeps only what is in the frame, so a tight crop on
+    /// the way to a wider one cut it for good.
     fn placed(&self, mut stack: EditStack) -> EditStack {
         let (w, h) = (self.session.width, self.session.height);
-        reframe::keep_local(&mut stack, self.history.current(), w, h);
+        reframe::keep_local(&mut stack, &self.opened_with, w, h);
         stack
     }
 }
@@ -440,6 +444,7 @@ async fn open_on_gpu(
         let open = Open {
             source,
             session,
+            opened_with: stack.clone(),
             history: History::new(stack),
             look: String::new(),
             token: inner.next_token(),

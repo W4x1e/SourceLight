@@ -138,10 +138,13 @@ const SYNCED_CREDIT: &str = "SyncedCredit";
 const SYNCED_USAGE: &str = "SyncedUsageTerms";
 const SYNCED_CAPTURED: &str = "SyncedCaptured";
 const SYNCED_LOCATION: &str = "SyncedLocation";
+/// Lightroom's or digiKam's pick (1, -1, or 0 for none) as it was when we wrote:
+/// one that differs now was changed there since, and counts over our flag.
+const SYNCED_PICK: &str = "SyncedPick";
 /// Every field this app writes in its namespace, each rewritten on every
 /// export. A field some later version adds is not among them, so an older
 /// build leaves it alone.
-const APP_FIELDS: [&str; 15] = [
+const APP_FIELDS: [&str; 16] = [
     FLAG,
     SYNCED_RATING,
     SYNCED_LABEL,
@@ -157,6 +160,7 @@ const APP_FIELDS: [&str; 15] = [
     SYNCED_USAGE,
     SYNCED_CAPTURED,
     SYNCED_LOCATION,
+    SYNCED_PICK,
 ];
 
 /// How a capture time is written: ISO 8601 with no zone, as the camera recorded
@@ -602,6 +606,8 @@ pub fn read(xml: &str) -> Result<Sidecar> {
 struct Synced {
     rating: Option<i32>,
     label: Option<i32>,
+    /// See [`SYNCED_PICK`].
+    pick: Option<i32>,
     /// The lists, lower-cased — each is matched without regard to case.
     keywords: Vec<String>,
     hierarchy: Vec<String>,
@@ -631,6 +637,9 @@ impl Synced {
         }
         if let Some(l) = self.label.and_then(label_to_string) {
             out.push_str(&format!("{sep}{}=\"{l}\"", app(SYNCED_LABEL)));
+        }
+        if let Some(p) = self.pick {
+            out.push_str(&format!("{sep}{}=\"{p}\"", app(SYNCED_PICK)));
         }
         if let Some(d) = &self.description {
             out.push_str(&format!("{sep}{}=\"{d}\"", app(SYNCED_DESCRIPTION)));
@@ -807,6 +816,10 @@ struct Scan {
     /// the Lightroom that wrote "Rot" doesn't know "Red".
     label: Option<String>,
     synced: Synced,
+    /// Our own flag, and the pick another editor has there (1 or -1):
+    /// `meta.flag` is what the two come to.
+    flag: Option<i32>,
+    pick: Option<i32>,
     /// A fingerprint of every region the packet has — named or not, faces or
     /// not, which `meta.regions` leaves out — or `None` when it has none.
     regions: Option<String>,
@@ -855,7 +868,7 @@ const LISTS: [(List, &str, &str); 12] = [
 ];
 
 /// Simple properties read wherever they appear.
-const SIMPLE: [(&str, &str); 19] = [
+const SIMPLE: [(&str, &str); 20] = [
     (XMP_NS, "Rating"),
     (XMP_NS, "Label"),
     (APP_NS, FLAG),
@@ -863,6 +876,7 @@ const SIMPLE: [(&str, &str); 19] = [
     (XMP_DM_NS, "pick"),
     (APP_NS, SYNCED_RATING),
     (APP_NS, SYNCED_LABEL),
+    (APP_NS, SYNCED_PICK),
     (APP_NS, SYNCED_DESCRIPTION),
     (APP_NS, SYNCED_REGIONS),
     (PHOTOSHOP_NS, "Credit"),
@@ -967,6 +981,8 @@ impl Scanner {
             synced.rating = v.parse().ok();
         } else if n.is(APP_NS, SYNCED_LABEL) {
             synced.label = label_from_string(v);
+        } else if n.is(APP_NS, SYNCED_PICK) {
+            synced.pick = v.parse().ok();
         } else if n.is(APP_NS, SYNCED_DESCRIPTION) {
             synced.description = Some(v.to_string()).filter(|s| !s.is_empty());
         } else if n.is(APP_NS, SYNCED_REGIONS) {
@@ -1130,11 +1146,15 @@ impl Scanner {
         self.out.meta.text.rights = default(&self.rights);
         self.out.meta.text.usage_terms = default(&self.usage);
         self.out.meta.text.creator = (!self.creators.is_empty()).then(|| self.creators.join("; "));
-        self.out.meta.flag = self
-            .flag
-            .or(self.lightroom_pick)
-            .or(self.pick_label)
-            .or(self.rated_reject.then_some(-1));
+        self.out.flag = self.flag;
+        self.out.pick = self.lightroom_pick.or(self.pick_label);
+        self.out.meta.flag = match self.out.synced.pick {
+            // As it was when we wrote: ours stands, cleared or not.
+            Some(p) if p == self.out.pick.unwrap_or(0) => self.flag,
+            Some(_) => self.out.pick,
+            None => self.flag.or(self.out.pick),
+        }
+        .or(self.rated_reject.then_some(-1));
         self.out.meta.color_label = self.out.meta.color_label.or(self.darktable_label);
         if let (Some(w), Some(h)) = self.dims {
             self.out.meta.region_dims = Some((w, h));
@@ -1321,7 +1341,8 @@ pub fn write(meta: &XmpMeta) -> String {
 /// - a caption or regions the sidecar has from elsewhere are kept as they are;
 /// - each part of the location we have replaces the sidecar's, and one we
 ///   don't is taken out only while it is still what this app wrote;
-/// - the flag is this app's alone, and always matches the catalogue.
+/// - the flag is this app's alone, and always matches the catalogue, with
+///   the pick another editor has there noted beside it ([`SYNCED_PICK`]).
 ///
 /// Falls back to a fresh packet when the existing one has no `rdf:Description`
 /// to update. Fails when it is not well-formed XML, so the caller leaves the
@@ -1489,9 +1510,18 @@ impl<'a> Plan<'a> {
             }
             out
         };
+        let pick = found.pick.unwrap_or(0);
+        let flagged = meta.flag.and_then(flag_to_string).is_some();
+        // Cleared here, when we had a flag there and theirs hasn't changed since.
+        let cleared = pick != 0
+            && match found.synced.pick {
+                Some(p) => p == pick,
+                None => found.flag.is_some(),
+            };
         let synced = Synced {
             rating,
             label,
+            pick: (flagged || cleared).then_some(pick),
             keywords: added(&meta.keywords, &found.keywords, &found.synced.keywords),
             hierarchy: added(
                 &meta.hierarchy,
@@ -2825,6 +2855,38 @@ pub(crate) mod tests {
             let xml = lightroom.replace("\"-1\"", &format!("\"{pick}\""));
             assert_eq!(parse(&xml).unwrap().flag, flag, "Lightroom's {pick}");
         }
+    }
+
+    /// The catalogue's flag, once written out, stands over the pick Lightroom
+    /// left there, cleared too, until Lightroom changes it.
+    #[test]
+    fn a_pick_changed_in_lightroom_since_we_wrote_is_read() {
+        let lightroom = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmpDM:pick="1"/></rdf:RDF>"#;
+        let flagged = |flag| XmpMeta {
+            flag,
+            ..Default::default()
+        };
+        let flag_in = |xml: &str| parse(xml).unwrap().flag;
+        let now = |xml: &str, pick: &str| {
+            let was = r#"xmpDM:pick="1""#;
+            assert!(xml.contains(was), "{xml}");
+            xml.replace(was, &format!(r#"xmpDM:pick="{pick}""#))
+        };
+
+        let rejected = merge(lightroom, &flagged(Some(-1))).unwrap();
+        assert_eq!(flag_in(&rejected), Some(-1));
+        let picked = merge(lightroom, &flagged(Some(1))).unwrap();
+        assert_eq!(flag_in(&now(&picked, "-1")), Some(-1));
+
+        let cleared = merge(&picked, &flagged(None)).unwrap();
+        assert_eq!(flag_in(&cleared), None);
+        let again = merge(&cleared, &flagged(None)).unwrap();
+        assert_eq!(flag_in(&again), None, "still, written again");
+        assert_eq!(flag_in(&now(&cleared, "-1")), Some(-1));
+
+        // Never read in, it isn't one that was cleared here.
+        let unread = merge(lightroom, &flagged(None)).unwrap();
+        assert_eq!(flag_in(&unread), Some(1));
     }
 
     /// darktable writes its labels only in its own field, numbered from 0; an

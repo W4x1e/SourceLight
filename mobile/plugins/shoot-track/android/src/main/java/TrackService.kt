@@ -26,7 +26,10 @@ import java.io.FileWriter
  * GPS always; the network provider too, but its fixes are only kept while GPS
  * has said nothing for a while (indoors, under a roof), as they are much
  * coarser. If Android kills the app, START_STICKY brings the service back and
- * it carries on into the same file.
+ * it carries on into the same file, where Android still lets it have the
+ * position: from Android 14 it mostly doesn't until the app is opened. Then a
+ * notification says the recording stopped, and the app keeps what there is as a
+ * track when it opens (`keep_left_tracks`).
  */
 class TrackService : Service(), LocationListener {
 
@@ -35,6 +38,7 @@ class TrackService : Service(), LocationListener {
         const val EXTRA_INTERVAL = "intervalMs"
         private const val CHANNEL = "shoot_track"
         private const val NOTIFICATION = 7041
+        private const val STOPPED = 7042
         private const val PREFS = "shoot_track"
         /** Network fixes are kept after this long without a GPS one. */
         private const val GPS_SILENCE_MS = 30_000L
@@ -74,7 +78,23 @@ class TrackService : Service(), LocationListener {
         }
         prefs.edit().putString(EXTRA_FILE, path).putLong(EXTRA_INTERVAL, interval).apply()
 
-        startInForeground()
+        try {
+            startInForeground()
+        } catch (e: RuntimeException) {
+            // Only a restart is refused for being in the background: a
+            // SecurityException, or not being allowed to start at all. Thrown
+            // on, it crashed the app, again at every further restart.
+            if (intent != null) throw e
+            notifications().notify(
+                STOPPED,
+                notification("The track stopped", "Android closed SourceLight. Open it to keep the track so far and record on.")
+                    .setAutoCancel(true)
+                    .build()
+            )
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        notifications().cancel(STOPPED)
 
         if (!recording) {
             val target = File(path)
@@ -124,10 +144,12 @@ class TrackService : Service(), LocationListener {
         super.onDestroy()
     }
 
-    private fun startInForeground() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun notifications() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    /** A notification that opens the app. */
+    private fun notification(title: String, text: String): Notification.Builder {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
+            notifications().createNotificationChannel(
                 NotificationChannel(CHANNEL, "Shoot track", NotificationManager.IMPORTANCE_LOW)
             )
         }
@@ -139,12 +161,16 @@ class TrackService : Service(), LocationListener {
         } else {
             @Suppress("DEPRECATION") Notification.Builder(this)
         }
-        val notification = builder
-            .setContentTitle("Recording a track")
-            .setContentText("SourceLight is noting where you are, for your photos.")
+        return builder
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setOngoing(true)
             .setContentIntent(open)
+    }
+
+    private fun startInForeground() {
+        val notification = notification("Recording a track", "SourceLight is noting where you are, for your photos.")
+            .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
