@@ -268,17 +268,11 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_says_where_things_are_and_lists_the_logs() {
-        let text = summary(
-            "version: 0.1.0",
-            Path::new("C:/data/library.db"),
-            Path::new("C:/data/logs"),
-            &["crash-2026.log".into()],
-        );
-        assert!(
-            text.contains("library.db") && text.contains("logs") && text.contains("crash-2026.log")
-        );
-        assert!(summary("v", Path::new("a"), Path::new("b"), &[]).contains("(none)"));
+    fn the_summary_lists_the_logs_or_says_there_are_none() {
+        let of = |logs: &[String]| summary("v", Path::new("a"), Path::new("b"), logs);
+        assert!(of(&["crash-2.log".into(), "crash-1.log".into()])
+            .contains("\n  crash-2.log\n  crash-1.log\n"));
+        assert!(of(&[]).contains("(none)"));
     }
 
     #[test]

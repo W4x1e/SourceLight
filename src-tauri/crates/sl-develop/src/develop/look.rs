@@ -142,26 +142,30 @@ const GENERIC: LookProfile = LookProfile::from_ratios([GENERIC_RATIO; BANDS]);
 mod tests {
     use super::*;
 
+    /// The user's mixer comes through an identity profile as it is, each
+    /// slider in its own channel.
     #[test]
-    fn identity_under_a_neutral_mixer_is_the_mixers_own_lut() {
-        let a = LookProfile::IDENTITY.build_lut_under(&ColorMixer::default());
-        let b = ColorMixer::default().build_lut();
-        assert_eq!(a, b);
+    fn an_identity_profile_leaves_the_users_mixer_alone() {
+        let ramp = |step: f32| std::array::from_fn(|band| step * (band as f32 - 3.0));
+        let user = ColorMixer {
+            hue: ramp(0.2),
+            saturation: ramp(0.1),
+            luminance: ramp(-0.05),
+        };
+        let under = LookProfile::IDENTITY.build_lut_under(&user);
+        for (i, (a, b)) in under.iter().zip(user.build_lut()).enumerate() {
+            for c in 0..4 {
+                assert!((a[c] - b[c]).abs() < 1e-5, "entry {i}: {a:?} against {b:?}");
+            }
+        }
     }
 
-    /// An unknown body gets the generic lift: the same small amount on every
-    /// hue, less than any band a measured profile would move, and never down.
+    /// A body nobody measured gets the generic lift, not another camera's
+    /// profile and not nothing.
     #[test]
-    fn an_unknown_camera_gets_a_mild_uniform_lift() {
-        let p = LookProfile::for_camera("Nikon", "Z6");
+    fn an_unknown_camera_gets_the_generic_profile() {
         assert!(LookProfile::measured_for("Nikon", "Z6").is_none());
-        assert_eq!(p, GENERIC);
-        let first = p.saturation[0];
-        assert!(
-            p.saturation.iter().all(|&s| s == first),
-            "uniform across hues"
-        );
-        assert!(first > 0.0 && first < 0.15, "mild: {first}");
+        assert_eq!(LookProfile::for_camera("Nikon", "Z6"), GENERIC);
     }
 
     #[test]

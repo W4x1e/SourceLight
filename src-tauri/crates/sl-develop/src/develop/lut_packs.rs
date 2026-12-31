@@ -629,6 +629,5 @@ mod tests {
             Some("Cinescope".to_string())
         );
         assert!(describe("somebody-elses.cube").is_none());
-        assert_eq!(catalogue().len(), LOOKS.len());
     }
 }

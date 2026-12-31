@@ -166,9 +166,10 @@ mod tests {
         assert!(new.is_cancelled());
     }
 
+    /// The interface compares with this exact text (`src/lib/jobs.ts`).
     #[test]
     fn cancelled_reads_as_the_word_the_interface_looks_for() {
-        assert_eq!(Cancelled.to_string(), CANCELLED);
+        assert_eq!(Cancelled.to_string(), "Cancelled");
     }
 
     /// A job is running while its token lives: what lets a second
