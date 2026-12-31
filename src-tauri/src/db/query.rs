@@ -904,7 +904,7 @@ mod tests {
         let stmt = conn
             .prepare(&format!("SELECT {PHOTO_COLUMNS} FROM {PHOTO_FROM}"))
             .unwrap();
-        assert_eq!(stmt.column_names(), PHOTO_COLUMN_NAMES);
+        assert!(stmt.column_names().eq(PHOTO_COLUMN_NAMES));
     }
 
     /// A photo's genre, subjects and place come back the same through every

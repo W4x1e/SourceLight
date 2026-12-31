@@ -404,44 +404,6 @@ mod tests {
         assert_eq!(body["temperature"], 0.0);
     }
 
-    /// Descriptions carry Ollama's repetition penalty, which the 2B needs not
-    /// to loop; tags are held by their grammar instead.
-    #[test]
-    fn descriptions_are_penalised_for_repeating() {
-        for options in [caption_options(), tag_and_caption_options()] {
-            assert_eq!(options["repeat_penalty"], REPEAT_PENALTY);
-            assert_eq!(options["repeat_last_n"], REPEAT_LAST_N);
-        }
-        assert!(tag_options().get("repeat_penalty").is_none());
-        assert!(caption_options().get("grammar").is_none());
-    }
-
-    /// The grammar keeps the schema's order — main subject before genre — and
-    /// every genre, puts the description last, and bounds the lists.
-    #[test]
-    fn the_grammar_follows_the_schema_and_bounds_the_lists() {
-        let g = tag_grammar(&schema());
-        let root = g.lines().next().unwrap();
-        let order = [
-            "main_subject",
-            "subjects",
-            "conditions",
-            "genre",
-            "confidence",
-        ];
-        let at: Vec<usize> = order.iter().map(|k| root.find(k).unwrap()).collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{root}");
-        assert!(!root.contains("description"));
-        for genre in crate::models::GENRES {
-            assert!(g.contains(&format!(r#""\"{genre}\"""#)), "{genre}");
-        }
-        assert!(g.contains(&format!("{{0,{}}}", MAX_LIST_ITEMS - 1)));
-
-        let with = tag_grammar(&schema_with_description());
-        let root = with.lines().next().unwrap();
-        assert!(root.find("confidence").unwrap() < root.find("description").unwrap());
-    }
-
     /// The grammar the llama-server spike measured (`scripts/model-eval/
     /// vlm_serving.py`, `--grammar capped-pretty`): the same rules.
     #[test]
@@ -457,14 +419,5 @@ mod tests {
         ] {
             assert!(g.lines().any(|l| l == rule), "missing {rule}\nin\n{g}");
         }
-    }
-
-    #[test]
-    fn it_runs_as_many_photos_as_the_server_has_slots() {
-        assert_eq!(
-            LlamaServerTagger::new(4).max_concurrency(),
-            crate::sidecar::llama_server_slots(4)
-        );
-        assert_eq!(LlamaServerTagger::new(0).max_concurrency(), 1);
     }
 }

@@ -139,6 +139,18 @@ describe("analyseNewPhotos", () => {
     expect(m.startTagging).toHaveBeenCalledOnce();
   });
 
+  it("goes on to the other steps when the search model won't load", async () => {
+    m.ensureAiReady.mockResolvedValue(ready);
+    m.facesStatus.mockResolvedValue({ toDetect: 2, toRecognise: 0, recogniserInstalled: false });
+    m.indexForSearch.mockRejectedValue(new Error("loading vision_model.onnx"));
+    m.analyzeFaces.mockResolvedValue(undefined as never);
+    m.groupPeople.mockResolvedValue(0 as never);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await useStore.getState().analyseNewPhotos();
+    expect(m.analyzeFaces).toHaveBeenCalledOnce();
+    quiet.mockRestore();
+  });
+
   it("stops the run in progress when automatic analysis is switched off", async () => {
     m.ensureAiReady.mockResolvedValue(ready);
     m.indexForSearch.mockImplementation(async () => {

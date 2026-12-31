@@ -11,7 +11,7 @@ import { api } from "../lib/api";
 import { useFlip } from "../lib/useFlip";
 import DatePicker from "./DatePicker";
 import { periodLabel } from "../lib/timeline";
-import { formatCapture } from "../lib/captureTime";
+import { describeISODay, formatCapture } from "../lib/captureTime";
 import KeywordTree from "./KeywordTree";
 import {
   APERTURE_RANGES,
@@ -37,8 +37,9 @@ import { facetClick } from "../lib/facetClick";
 /** Five stars down to one, then unrated: the order someone looks for them in. */
 const RATING_OPTIONS = [5, 4, 3, 2, 1, 0];
 
-/** How many facets are narrowing the library, for the collapsed rail's badge. */
-function activeFilterCount(f: PhotoFilter): number {
+/** How many choices are narrowing the library, for the collapsed rail's badge:
+ *  everything `isFilterEmpty` looks at, or the badge says "0". */
+export function activeFilterCount(f: PhotoFilter): number {
   return (
     (f.dateFrom || f.dateTo ? 1 : 0) +
     f.genres.length +
@@ -58,7 +59,11 @@ function activeFilterCount(f: PhotoFilter): number {
     gearCount(f) +
     kindCount(f) +
     statusCount(f) +
-    (f.folderIds?.length ?? 0)
+    (f.folderIds?.length ?? 0) +
+    (f.palette?.length ?? 0) +
+    (f.shootId != null ? 1 : 0) +
+    (f.search ? 1 : 0) +
+    (f.semantic ? 1 : 0)
   );
 }
 
@@ -306,6 +311,7 @@ export default function FilterRail() {
   const folders = libraryFolders?.folders ?? [];
   const filter = useStore((s) => s.filter);
   const onChange = useStore((s) => s.setFilter);
+  const replaceFilter = useStore((s) => s.replaceFilter);
   const collections = useStore((s) => s.collections);
   const createCollection = useStore((s) => s.createCollection);
   const deleteCollection = useStore((s) => s.deleteCollection);
@@ -423,10 +429,10 @@ export default function FilterRail() {
             </div>
             {facets?.dateMin && (
               <div className="px-1 text-label text-faint">
-                {/* Each date kept whole: French broke "2025-12-27" at a hyphen. */}
+                {/* Each date kept whole, not broken across lines. */}
                 {tx("filters.date.spans", {
-                  from: <span className="whitespace-nowrap">{facets.dateMin.slice(0, 10)}</span>,
-                  to: <span className="whitespace-nowrap">{facets.dateMax?.slice(0, 10) ?? ""}</span>,
+                  from: <span className="whitespace-nowrap">{describeISODay(facets.dateMin.slice(0, 10))}</span>,
+                  to: <span className="whitespace-nowrap">{describeISODay(facets.dateMax?.slice(0, 10) ?? "")}</span>,
                 })}
               </div>
             )}
@@ -535,7 +541,7 @@ export default function FilterRail() {
                 ) : (
                   <span className="tracking-tight" aria-hidden>
                     <span className="text-accent">{"★".repeat(n)}</span>
-                    <span className="text-dim">{"★".repeat(5 - n)}</span>
+                    <span className="star-off text-dim">{"★".repeat(5 - n)}</span>
                   </span>
                 )}
                 <span className="ml-auto shrink-0 text-label tabular-nums text-faint">{formatNumber(count)}</span>
@@ -553,6 +559,7 @@ export default function FilterRail() {
                 key={o.value}
                 onClick={() => set({ flags: toggle(filter.flags, o.value) })}
                 className={`facet-row ${active ? "facet-row-active" : ""}`}
+                aria-pressed={active}
               >
                 <CheckBox active={active} />
                 <span className="inline-flex items-center gap-1.5">
@@ -576,10 +583,11 @@ export default function FilterRail() {
                 <button
                   key={c.value}
                   onClick={() => set({ colorLabels: toggle(filter.colorLabels, c.value) })}
-                  className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+                  className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                     active ? "border-ink ring-2 ring-accent" : "border-black/30"
                   }`}
                   style={{ backgroundColor: c.hex }}
+                  aria-pressed={active}
                   // A dot has no room for a number, so the count is in the
                   // tooltip and the accessible name — still the facet count,
                   // not the selection count.
@@ -708,7 +716,7 @@ export default function FilterRail() {
                     title={t("filters.palette.title", { name: t(c.labelKey).toLocaleLowerCase(intlLocale()) })}
                   >
                     <span
-                      className="h-3 w-3 shrink-0 rounded-full ring-1 ring-line"
+                      className="data-colour h-3 w-3 shrink-0 rounded-full ring-1 ring-line"
                       style={{ background: c.css }}
                     />
                     <span className="truncate">{t(c.labelKey)}</span>
@@ -733,6 +741,7 @@ export default function FilterRail() {
                     <button
                       onClick={() => set({ shootId: active ? null : sh.id })}
                       className={`facet-row min-w-0 flex-1 group-hover/shoot:bg-hover group-hover/shoot:text-ink ${active ? "facet-row-active" : ""}`}
+                      aria-pressed={active}
                       // "Sun 20 Sep 2026", as the timeline says a day; a bare
                       // `formatDate` gave English "9/20/2026".
                       title={t("filters.shoot.importedOn", {
@@ -830,6 +839,7 @@ export default function FilterRail() {
                   <button
                     onClick={() => set({ collectionId: active ? null : c.id })}
                     className={`facet-row min-w-0 flex-1 group-hover/coll:bg-hover group-hover/coll:text-ink ${active ? "facet-row-active" : ""}`}
+                    aria-pressed={active}
                     title={c.name}
                   >
                     <span className="grid h-3.5 w-3.5 shrink-0 place-items-center">
@@ -927,7 +937,7 @@ export default function FilterRail() {
               renderItem={(sc) => (
               <div key={sc.id} className="group/smart flex items-center">
                 <button
-                  onClick={() => onChange(normaliseFilter(sc.filter))}
+                  onClick={() => replaceFilter(normaliseFilter(sc.filter))}
                   className="facet-row flex-1"
                   title={t("filters.smart.applyTooltip")}
                 >
@@ -978,6 +988,7 @@ export default function FilterRail() {
                   key={fo.id}
                   onClick={() => set({ folderIds: toggle(ids, fo.id) })}
                   className={`facet-row ${active ? "facet-row-active" : ""}`}
+                  aria-pressed={active}
                   title={fo.path}
                 >
                   <CheckBox active={active} />
@@ -995,6 +1006,7 @@ export default function FilterRail() {
           <button
             onClick={() => set({ untaggedOnly: !filter.untaggedOnly })}
             className={`facet-row ${filter.untaggedOnly ? "facet-row-active" : ""}`}
+            aria-pressed={filter.untaggedOnly}
           >
             <CheckBox active={filter.untaggedOnly} />
             <span>{t("filters.status.notTagged")}</span>
@@ -1008,6 +1020,7 @@ export default function FilterRail() {
             <button
               onClick={() => set({ missingOnly: !filter.missingOnly })}
               className={`facet-row ${filter.missingOnly ? "facet-row-active" : ""}`}
+              aria-pressed={!!filter.missingOnly}
             >
               <CheckBox active={!!filter.missingOnly} />
               <span className="inline-flex items-center gap-1.5">
@@ -1035,6 +1048,7 @@ export default function FilterRail() {
                 key={tog.key}
                 onClick={() => set({ [tog.key]: !on })}
                 className={`facet-row ${on ? "facet-row-active" : ""}`}
+                aria-pressed={on}
               >
                 <CheckBox active={on} />
                 <span>{t(tog.label)}</span>

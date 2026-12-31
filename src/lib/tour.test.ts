@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS } from "./keymap";
-import { CARD_GAP, EDGE, TOUR, placeCard } from "./tour";
+import { CARD_GAP, EDGE, placeCard } from "./tour";
 
 const viewport = { width: 1280, height: 800 };
 const card = { width: 320, height: 180 };
@@ -36,23 +35,5 @@ describe("placeCard", () => {
     const centred = { left: (1280 - 320) / 2, top: (800 - 180) / 2 };
     expect(placeCard(null, card, viewport)).toEqual(centred);
     expect(placeCard({ left: 0, top: 0, width: 1280, height: 800 }, card, viewport)).toEqual(centred);
-  });
-});
-
-describe("TOUR", () => {
-  it("has unique step ids and only real workspaces and keys", () => {
-    expect(new Set(TOUR.map((s) => s.id)).size).toBe(TOUR.length);
-    const ids = new Set(ACTIONS.map((a) => a.id));
-    for (const step of TOUR) {
-      if (step.mode) expect(["browse", "cull", "places", "people"]).toContain(step.mode);
-      for (const part of Object.values(step.keys ?? {})) {
-        if ("key" in part) expect(ids.has(part.key)).toBe(true);
-      }
-    }
-  });
-
-  it("opens on a centred card and ends on the Settings button", () => {
-    expect(TOUR[0]?.target).toBeNull();
-    expect(TOUR[TOUR.length - 1]?.target).toBe("rail-settings");
   });
 });

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../i18n";
 import { en } from "../i18n/en";
 import { coreErrorEnglish, modelName, modelPurpose, progressText, translateCoreError } from "./coreText";
+import { isCancelled } from "./jobs";
 
 afterEach(() => setLocale("en"));
 
@@ -15,7 +16,8 @@ describe("translateCoreError", () => {
     expect(translateCoreError("photos is an isn't a folder")).toBe("photos is an isn't a folder");
   });
 
-  it("passes an unknown message through unchanged", () => {
+  it("passes an unknown message through unchanged", async () => {
+    await setLocale("de");
     expect(translateCoreError("the disk is on fire")).toBe("the disk is on fire");
     expect(translateCoreError("")).toBe("");
     expect(translateCoreError("Cancelled")).toBe("Cancelled");
@@ -202,7 +204,10 @@ describe("classified failures (errors.rs)", () => {
     expect(coreErrorEnglish("plain")).toBe("plain");
   });
 
-  it("leaves a cancel as the plain word", () => {
-    expect(translateCoreError("tagging: Cancelled")).toBe("tagging: Cancelled");
+  it("leaves a cancel recognisable as one, whatever is translated in front of it", async () => {
+    await setLocale("de");
+    const said = translateCoreError("tagging: Cancelled");
+    expect(said).toContain("Verschlagwortung");
+    expect(isCancelled(said)).toBe(true);
   });
 });

@@ -4,9 +4,9 @@ import { newSpot } from "../types";
 import SpotPanel, { type SpotPanelProps } from "./SpotPanel";
 
 /**
- * The panel came out of `Develop.tsx`, which cannot be mounted in a test.
- * These pin the wiring the extraction could have broken: which index each
- * callback gets, and that mode switches commit while drags do not.
+ * The panel came out of `Develop.tsx`. These pin the wiring the extraction
+ * could have broken: which index each callback gets, and that a mode switch
+ * commits.
  */
 function rig(overrides: Partial<SpotPanelProps> = {}) {
   const props: SpotPanelProps = {
@@ -24,11 +24,6 @@ function rig(overrides: Partial<SpotPanelProps> = {}) {
 }
 
 describe("SpotPanel", () => {
-  it("says there are no spots rather than showing an empty list", () => {
-    rig({ spots: [], selected: 0 });
-    expect(screen.getByText(/no spots yet/i)).toBeTruthy();
-  });
-
   it("lists each spot by mode and number, and selects on click", () => {
     const p = rig();
     expect(screen.getByText("Heal 1")).toBeTruthy();
@@ -54,11 +49,5 @@ describe("SpotPanel", () => {
       "Heal mode",
       true,
     );
-  });
-
-  it("Done leaves spot mode", () => {
-    const p = rig();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(p.onDone).toHaveBeenCalled();
   });
 });

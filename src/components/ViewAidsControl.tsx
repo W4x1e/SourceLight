@@ -106,7 +106,7 @@ export default function ViewAidsControl({
                       aria-label={t("viewer.aids.marks", { colour: t(c.label) })}
                       aria-pressed={color === c.id}
                       title={t(c.label)}
-                      className={`h-3.5 w-3.5 rounded-full ${color === c.id ? "ring-2 ring-white/80 ring-offset-1 ring-offset-black" : ""}`}
+                      className={`data-colour h-3.5 w-3.5 rounded-full ${color === c.id ? "ring-2 ring-white/80 ring-offset-1 ring-offset-black" : ""}`}
                       style={{ background: swatch(c.rgb) }}
                     />
                   ))}

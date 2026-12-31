@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fileUrl } from "../lib/api";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import { Icon } from "../lib/icons";
 import { toast } from "../lib/dialogs";
 import FaceCrop from "./FaceCrop";
@@ -30,9 +30,10 @@ export default function UnplacedFaces({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  useEscape(true, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, onClose);
 
-  useEffect(() => {
+  const load = () =>
     void api
       .unplacedFaces()
       .then(([list, count]) => {
@@ -44,7 +45,7 @@ export default function UnplacedFaces({
         toast(t("people.unplaced.couldNotList", { error: String(e) }), "error");
         setFaces([]);
       });
-  }, []);
+  useEffect(load, []);
 
   useEffect(() => {
     if (picked !== null) input.current?.focus();
@@ -59,6 +60,9 @@ export default function UnplacedFaces({
     setPicked(rest[Math.min(Math.max(at, 0), rest.length - 1)]?.faceId ?? null);
     setTotal((n) => Math.max(0, n - 1));
     setName("");
+    // Listed a page at a time: the next, once this one is done with. The
+    // dialog said there were more and showed none.
+    if (rest.length === 0 && total > 1) load();
   };
 
   const nameIt = async () => {
@@ -106,7 +110,9 @@ export default function UnplacedFaces({
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="unplaced-title"
         className="anim-card flex max-h-[min(760px,calc(100vh-4rem))] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >

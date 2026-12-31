@@ -106,7 +106,7 @@ sequenceDiagram
 
 - **Commands** are Rust functions marked `#[tauri::command]` and
   `#[specta::specta]`, one file per area in `commands/`, and listed in
-  `specta_builder()` in `lib.rs` (234 of them). `export_bindings` generates
+  `specta_builder()` in `lib.rs`. `export_bindings` generates
   `src/bindings.ts` from them, so the two languages always agree on types. `./scripts/check.sh` fails if the file is
   stale.
 - **Where a command runs.** A plain `#[tauri::command]` on a sync function
@@ -175,13 +175,18 @@ sequenceDiagram
     participant P as present/ (readback)
 
     Note over UI,G: Opening a photo: LibRaw decodes the sensor once,<br/>and the mosaic pass demosaics it on the GPU (cached).
-    UI->>L: set_develop_stack(stack)
+    UI->>L: set_develop_stack(photo, stack)
     L->>D: validate and store (undo history = whole snapshots)
     UI->>L: GET develop://frame?…
     L->>G: develop pass: every adjustment, in one shader
     G->>P: read the frame back from the GPU
     P-->>UI: an image, drawn in the canvas (about 5 ms a frame on an M4)
 ```
+
+Each change names the photo it was made for. The next photo is swapped in while
+the page still shows the last, so the core refuses a change for any photo but the
+open one (`edit_open` in `commands/common.rs`), and the page sends them one at a
+time, each worked out against the last one's answer (`store/develop.ts`).
 
 The edit stack is a few hundred bytes of versioned JSON in the photo's
 `develop_settings` column. Export runs the *same* shader at full resolution,
@@ -234,7 +239,7 @@ flowchart TB
     commands["commands/ — every command, one file per area"]
 
     subgraph data["Catalogue"]
-        db["db/ — SQLite schema, 52 migrations, queries by area"]
+        db["db/ — SQLite schema, migrations, queries by area"]
         models_rs["models.rs — types shared with the UI"]
         backup["backup.rs — snapshots before risky changes"]
         fts["fts.rs — safe full-text queries"]

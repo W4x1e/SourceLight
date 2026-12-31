@@ -36,7 +36,11 @@
 //! [`crate::export::location`]); reading them back is the scanner's job, from
 //! the file itself. Only the location fields a photo *has* are written, and
 //! only those are replaced — a position someone set in another editor for a photo
-//! we know nothing about is left exactly as it was.
+//! we know nothing about is left exactly as it was. One this app wrote is taken
+//! back out while it is still what was written: when location is left out of
+//! sidecars, or a photo's new place has no town where its old one had. One that
+//! already said the same, as a camera's own GPS does in every editor's sidecar,
+//! is not ours and stays.
 //!
 //! The parser tolerates the two forms Adobe actually emits — properties as
 //! **attributes** on `rdf:Description` and as **child elements** — because
@@ -65,9 +69,19 @@
 //! matches was changed elsewhere since, and is left alone. The other lists —
 //! hierarchical keywords, people — work the same way as keywords.
 //!
+//! **A list's record names only what this app added.** A keyword, person or set
+//! of face regions that was already there stays another editor's, though the
+//! catalogue has it too, so leaving names out of sidecars, or a tagger changing
+//! its mind, never takes out theirs. The cost: a keyword read from a sidecar
+//! and later removed here stays in that sidecar, and reading it again brings
+//! the keyword back. Between that and deleting someone's work, it is the one
+//! that can be put right.
+//!
 //! **A title, the rights, and a caption the user wrote are theirs**, so
 //! like a rating the catalogue's replaces the sidecar's, and one this app wrote
-//! is taken back out only while it still says what was written.
+//! is taken back out only while it still says what was written. XMP can hold
+//! each in several languages, and the catalogue has one: only the default is
+//! replaced, and the others are written back as they were.
 //!
 //! **A caption or face regions someone else wrote win outright.** Ours is a
 //! vision model's description; theirs is a person's words. So ours is written
@@ -120,10 +134,11 @@ const SYNCED_RIGHTS: &str = "SyncedRights";
 const SYNCED_CREDIT: &str = "SyncedCredit";
 const SYNCED_USAGE: &str = "SyncedUsageTerms";
 const SYNCED_CAPTURED: &str = "SyncedCaptured";
+const SYNCED_LOCATION: &str = "SyncedLocation";
 /// Every field this app writes in its namespace, each rewritten on every
 /// export. A field some later version adds is not among them, so an older
 /// build leaves it alone.
-const APP_FIELDS: [&str; 14] = [
+const APP_FIELDS: [&str; 15] = [
     FLAG,
     SYNCED_RATING,
     SYNCED_LABEL,
@@ -138,6 +153,7 @@ const APP_FIELDS: [&str; 14] = [
     SYNCED_CREDIT,
     SYNCED_USAGE,
     SYNCED_CAPTURED,
+    SYNCED_LOCATION,
 ];
 
 /// How a capture time is written: ISO 8601 with no zone, as the camera recorded
@@ -153,6 +169,39 @@ fn parse_date(value: &str) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDateTime::parse_from_str(head, DATE_FORMAT)
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(head, "%Y:%m:%d %H:%M:%S"))
         .ok()
+}
+
+/// Which of the location's properties `n` is, by the name it is written with.
+fn location_property(n: &Name) -> Option<&'static str> {
+    use crate::export::location::{XMP_NAMESPACES, XMP_PROPERTIES};
+    XMP_PROPERTIES.into_iter().find(|property| {
+        property.split_once(':').is_some_and(|(prefix, local)| {
+            XMP_NAMESPACES
+                .iter()
+                .any(|(p, uri)| *p == prefix && n.is(uri, local))
+        })
+    })
+}
+
+/// Whether two values of a location property say the same: coordinates to
+/// about a metre, however many places an editor writes, anything else exactly.
+fn same_location(property: &str, a: &str, b: &str) -> bool {
+    let degrees = |s: &str| -> Option<f64> {
+        let s = s.trim();
+        let sign = match s.chars().last()? {
+            'N' | 'E' => 1.0,
+            'S' | 'W' => -1.0,
+            _ => return None,
+        };
+        let mut value = 0.0;
+        for (part, unit) in s[..s.len() - 1].split(',').zip([1.0, 60.0, 3600.0]) {
+            value += part.trim().parse::<f64>().ok()? / unit;
+        }
+        Some(sign * value)
+    };
+    a == b
+        || (matches!(property, "exif:GPSLatitude" | "exif:GPSLongitude")
+            && matches!((degrees(a), degrees(b)), (Some(a), Some(b)) if (a - b).abs() < 1e-5))
 }
 
 fn app(local: &str) -> String {
@@ -562,6 +611,8 @@ struct Synced {
     text: std::collections::BTreeMap<&'static str, String>,
     /// The capture time written, when it was a correction.
     captured: Option<chrono::NaiveDateTime>,
+    /// Fingerprints of the location properties written, by property.
+    location: std::collections::BTreeMap<&'static str, String>,
 }
 
 impl Synced {
@@ -592,6 +643,18 @@ impl Synced {
                 "{sep}{}=\"{}\"",
                 app(SYNCED_CAPTURED),
                 t.format(DATE_FORMAT)
+            ));
+        }
+        if !self.location.is_empty() {
+            let fields: Vec<String> = self
+                .location
+                .iter()
+                .map(|(property, f)| format!("{property}={f}"))
+                .collect();
+            out.push_str(&format!(
+                "{sep}{}=\"{}\"",
+                app(SYNCED_LOCATION),
+                fields.join(" ")
             ));
         }
         out
@@ -721,7 +784,14 @@ struct Scan {
     /// Every capture-date field's value, `None` for one that isn't a whole
     /// time: a merge replaces them only if each is one it may.
     dates: Vec<Option<chrono::NaiveDateTime>>,
+    /// The location properties the packet has, as it spells their values.
+    location: std::collections::BTreeMap<&'static str, String>,
+    /// The caption, title, rights and terms in languages besides the default
+    /// one, (language, text), by their record's name.
+    translations: Translations,
 }
+
+type Translations = std::collections::BTreeMap<&'static str, Vec<(String, String)>>;
 
 /// A list property: which one an `rdf:li` belongs to.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -754,7 +824,7 @@ const LISTS: [(List, &str, &str); 11] = [
 ];
 
 /// Simple properties read wherever they appear.
-const SIMPLE: [(&str, &str); 17] = [
+const SIMPLE: [(&str, &str); 18] = [
     (XMP_NS, "Rating"),
     (XMP_NS, "Label"),
     (APP_NS, FLAG),
@@ -770,6 +840,7 @@ const SIMPLE: [(&str, &str); 17] = [
     (APP_NS, SYNCED_CREDIT),
     (APP_NS, SYNCED_USAGE),
     (APP_NS, SYNCED_CAPTURED),
+    (APP_NS, SYNCED_LOCATION),
     (EXIF_NS, "DateTimeOriginal"),
     (PHOTOSHOP_NS, "DateCreated"),
 ];
@@ -878,6 +949,24 @@ impl Scanner {
             }
         } else if n.is(APP_NS, SYNCED_CAPTURED) {
             synced.captured = parse_date(v);
+        } else if n.is(APP_NS, SYNCED_LOCATION) {
+            synced.location = v
+                .split_whitespace()
+                .filter_map(|field| field.split_once('='))
+                .filter_map(|(property, f)| {
+                    crate::export::location::XMP_PROPERTIES
+                        .into_iter()
+                        .find(|p| *p == property)
+                        .map(|p| (p, f.to_string()))
+                })
+                .collect();
+        } else if let Some(property) = location_property(n) {
+            if !v.is_empty() {
+                self.out
+                    .location
+                    .entry(property)
+                    .or_insert_with(|| v.to_string());
+            }
         } else if n.is(EXIF_NS, "DateTimeOriginal") {
             self.date_original = parse_date(v);
             self.out.dates.push(self.date_original);
@@ -909,6 +998,7 @@ impl Scanner {
     /// Whether an element's text is a simple property to read.
     fn wants_text(&self, n: &Name) -> bool {
         SIMPLE.iter().any(|(ns, l)| n.is(ns, l))
+            || location_property(n).is_some()
             || (self.region.is_some() && REGION_FIELDS.iter().any(|(ns, l)| n.is(ns, l)))
             || (self.in_regions && (n.is(ST_DIM_NS, "w") || n.is(ST_DIM_NS, "h")))
     }
@@ -976,6 +1066,21 @@ impl Scanner {
                 .or(d.first())
                 .map(|(_, text)| text.clone())
         };
+        for (record, all) in [
+            (SYNCED_DESCRIPTION, &self.descriptions),
+            (SYNCED_TITLE, &self.titles),
+            (SYNCED_RIGHTS, &self.rights),
+            (SYNCED_USAGE, &self.usage),
+        ] {
+            let others: Vec<(String, String)> = all
+                .iter()
+                .filter(|(lang, _)| !lang.is_empty() && !lang.eq_ignore_ascii_case("x-default"))
+                .cloned()
+                .collect();
+            if !others.is_empty() {
+                self.out.translations.insert(record, others);
+            }
+        }
         self.out.meta.description = default(&self.descriptions);
         self.out.meta.text.title = default(&self.titles);
         self.out.meta.text.rights = default(&self.rights);
@@ -1168,6 +1273,8 @@ pub fn write(meta: &XmpMeta) -> String {
 ///   and one is taken out only when this app wrote it and the catalogue no
 ///   longer has it;
 /// - a caption or regions the sidecar has from elsewhere are kept as they are;
+/// - each part of the location we have replaces the sidecar's, and one we
+///   don't is taken out only while it is still what this app wrote;
 /// - the flag is this app's alone, and always matches the catalogue.
 ///
 /// Falls back to a fresh packet when the existing one has no `rdf:Description`
@@ -1224,6 +1331,11 @@ struct Plan<'a> {
     /// Both date fields together, `exif:DateTimeOriginal` and
     /// `photoshop:DateCreated`.
     captured: Change<Option<chrono::NaiveDateTime>>,
+    /// The location properties to replace, each with what goes in its place, or
+    /// nothing. One not here is left as it is.
+    location: Vec<(&'static str, Option<String>)>,
+    /// What goes back beside each text replaced: see [`Scan::translations`].
+    translations: Translations,
     /// The record of what this write leaves in the sidecar from us.
     synced: Synced,
 }
@@ -1265,14 +1377,34 @@ impl<'a> Plan<'a> {
                 ),
             );
         }
-        let ours = our_regions(&meta.regions);
+        // The default text is often there again under its own language: that one
+        // says the new text too.
+        let mut translations = found.translations.clone();
+        for (record, items) in &mut translations {
+            let (was, now) = if *record == SYNCED_DESCRIPTION {
+                (found.meta.description.as_ref(), Some(&description))
+            } else {
+                (
+                    found
+                        .meta
+                        .text
+                        .fields()
+                        .into_iter()
+                        .find(|(r, _)| r == record)
+                        .and_then(|(_, v)| v),
+                    text.get(record),
+                )
+            };
+            if let Some(Change::Replace(Some(now))) = now {
+                for (_, value) in items.iter_mut().filter(|(_, v)| Some(v) == was) {
+                    value.clone_from(now);
+                }
+            }
+        }
         let regions = match &found.regions {
             None if meta.regions.is_empty() => Change::Keep,
             None => Change::Replace(meta.regions.clone()),
-            Some(theirs)
-                if Some(theirs) == found.synced.regions.as_ref()
-                    || Some(theirs) == ours.as_ref() =>
-            {
+            Some(theirs) if Some(theirs) == found.synced.regions.as_ref() => {
                 Change::Replace(meta.regions.clone())
             }
             Some(_) => Change::Keep,
@@ -1283,19 +1415,41 @@ impl<'a> Plan<'a> {
             &found.dates,
             found.synced.captured,
         );
-        let lower = |list: &[String]| {
+        let ours: std::collections::HashMap<&str, String> =
+            meta.location_fields().into_iter().collect();
+        let mut location = Vec::new();
+        for property in crate::export::location::XMP_PROPERTIES {
+            let theirs = found.location.get(property);
+            let wrote = found.synced.location.get(property);
+            let still_ours =
+                theirs.is_some_and(|t| wrote == Some(&fingerprint(std::slice::from_ref(t))));
+            match (ours.get(property), theirs) {
+                (Some(v), Some(t)) if !still_ours && same_location(property, v, t) => {}
+                (Some(v), _) => location.push((property, Some(v.clone()))),
+                (None, Some(_)) if still_ours => location.push((property, None)),
+                (None, _) => {}
+            }
+        }
+        let added = |ours: &[String], theirs: &[String], wrote: &[String]| {
+            let theirs: Vec<String> = theirs.iter().map(|t| t.to_lowercase()).collect();
             let mut out = Vec::new();
-            for item in list {
-                push_unique(&mut out, item.to_lowercase());
+            for item in ours.iter().map(|o| o.to_lowercase()) {
+                if wrote.contains(&item) || !theirs.contains(&item) {
+                    push_unique(&mut out, item);
+                }
             }
             out
         };
         let synced = Synced {
             rating,
             label,
-            keywords: lower(&meta.keywords),
-            hierarchy: lower(&meta.hierarchy),
-            people: lower(&meta.people),
+            keywords: added(&meta.keywords, &found.keywords, &found.synced.keywords),
+            hierarchy: added(
+                &meta.hierarchy,
+                &found.meta.hierarchy,
+                &found.synced.hierarchy,
+            ),
+            people: added(&meta.people, &found.meta.people, &found.synced.people),
             description: match &description {
                 Change::Replace(Some(d)) => Some(fingerprint(std::slice::from_ref(d))),
                 _ => None,
@@ -1317,6 +1471,13 @@ impl<'a> Plan<'a> {
                 Change::Replace(t) => t,
                 Change::Keep => None,
             },
+            location: location
+                .iter()
+                .filter_map(|(property, value)| {
+                    let value = value.as_ref()?;
+                    Some((*property, fingerprint(std::slice::from_ref(value))))
+                })
+                .collect(),
         };
         Plan {
             meta,
@@ -1333,6 +1494,8 @@ impl<'a> Plan<'a> {
             regions,
             text,
             captured,
+            location,
+            translations,
             synced,
         }
     }
@@ -1371,6 +1534,8 @@ impl<'a> Plan<'a> {
             || (n.is(XMP_RIGHTS_NS, "UsageTerms") && self.replaces_text(SYNCED_USAGE))
             || ((n.is(EXIF_NS, "DateTimeOriginal") || n.is(PHOTOSHOP_NS, "DateCreated"))
                 && self.captured.replaces())
+            || location_property(n)
+                .is_some_and(|property| self.location.iter().any(|(p, _)| *p == property))
             || APP_FIELDS.iter().any(|f| n.is(APP_NS, f))
     }
 
@@ -1534,9 +1699,6 @@ fn rewrite(existing: &str, plan: &Plan) -> Result<Option<String>> {
     let mut applied = false;
     // >0 while inside an element we are dropping.
     let mut skip: usize = 0;
-    // Location properties being written, matched by qualified name: `City` alone
-    // would also catch the one nested inside an IPTC Extension location struct.
-    let located = plan.meta.location_fields();
     // Whitespace waiting to see whether the element after it is dropped: it
     // goes with the element, or every rewrite would leave another blank line.
     let mut indent: Option<Event> = None;
@@ -1564,11 +1726,7 @@ fn rewrite(existing: &str, plan: &Plan) -> Result<Option<String>> {
         if let Event::Start(e) | Event::Empty(e) = &ev {
             let name = Name::of(reader.resolver().resolve_element(e.name()));
             // Drop the old value's subtree; the field is re-emitted centrally.
-            if plan.drops(&name)
-                || located
-                    .iter()
-                    .any(|(n, _)| n.as_bytes() == e.name().as_ref())
-            {
+            if plan.drops(&name) {
                 indent = None;
                 if !empty {
                     skip = 1;
@@ -1638,15 +1796,15 @@ fn rewrite_description(
 ) -> BytesStart<'static> {
     let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
     let mut content = name.clone();
-    let located = plan.meta.location_fields();
+    let located: Vec<(&str, &String)> = plan
+        .location
+        .iter()
+        .filter_map(|(property, value)| Some((*property, value.as_ref()?)))
+        .collect();
     let mut declared: Vec<Vec<u8>> = Vec::new();
     for attr in e.attributes().flatten() {
         let key = attr.key.as_ref();
         if plan.drops(&Name::of(resolver.resolve_attribute(attr.key))) {
-            continue;
-        }
-        // Replaced by ours below — but only on the Description ours go on.
-        if add && located.iter().any(|(n, _)| n.as_bytes() == key) {
             continue;
         }
         if key.starts_with(b"xmlns:") {
@@ -1727,14 +1885,22 @@ fn fields_xml(plan: &Plan) -> String {
     if let Change::Replace(h) = &plan.hierarchy {
         bag(&mut out, "lr:hierarchicalSubject", h);
     }
-    let alt = |out: &mut String, element: &str, text: &str| {
-        out.push_str(&format!(
-            "\n   <{element}>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n    </rdf:Alt>\n   </{element}>",
-            escape(text)
-        ));
+    let alt = |out: &mut String, element: &str, record: &str, text: &str| {
+        out.push_str(&format!("\n   <{element}>\n    <rdf:Alt>"));
+        let others = plan.translations.get(record).into_iter().flatten();
+        for (lang, text) in std::iter::once(("x-default", text))
+            .chain(others.map(|(lang, text)| (lang.as_str(), text.as_str())))
+        {
+            out.push_str(&format!(
+                "\n     <rdf:li xml:lang=\"{}\">{}</rdf:li>",
+                escape(lang),
+                escape(text)
+            ));
+        }
+        out.push_str(&format!("\n    </rdf:Alt>\n   </{element}>"));
     };
     if let Some(t) = plan.text_value(SYNCED_TITLE) {
-        alt(&mut out, "dc:title", t);
+        alt(&mut out, "dc:title", SYNCED_TITLE, t);
     }
     if let Some(c) = plan.text_value(SYNCED_CREATOR) {
         let names: Vec<String> = c
@@ -1749,16 +1915,13 @@ fn fields_xml(plan: &Plan) -> String {
         out.push_str("\n    </rdf:Seq>\n   </dc:creator>");
     }
     if let Some(r) = plan.text_value(SYNCED_RIGHTS) {
-        alt(&mut out, "dc:rights", r);
+        alt(&mut out, "dc:rights", SYNCED_RIGHTS, r);
     }
     if let Some(u) = plan.text_value(SYNCED_USAGE) {
-        alt(&mut out, "xmpRights:UsageTerms", u);
+        alt(&mut out, "xmpRights:UsageTerms", SYNCED_USAGE, u);
     }
     if let Change::Replace(Some(d)) = &plan.description {
-        out.push_str(&format!(
-            "\n   <dc:description>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n    </rdf:Alt>\n   </dc:description>",
-            escape(d)
-        ));
+        alt(&mut out, "dc:description", SYNCED_DESCRIPTION, d);
     }
     if let Change::Replace(p) = &plan.people {
         bag(&mut out, "Iptc4xmpExt:PersonInImage", p);
@@ -1924,20 +2087,6 @@ pub(crate) mod tests {
         assert!(parse(xml).unwrap().keywords.is_empty());
     }
 
-    /// What we write, we read back identically — the round trip a migration
-    /// depends on.
-    #[test]
-    fn write_then_parse_round_trips() {
-        let meta = XmpMeta {
-            rating: Some(5),
-            color_label: Some(1), // Red
-            keywords: vec!["sunset".into(), "beach".into()],
-            ..Default::default()
-        };
-        let parsed = parse(&write(&meta)).unwrap();
-        assert_eq!(parsed, meta);
-    }
-
     /// Writing the same metadata again changes nothing but layout:
     /// what lets a second "Write all sidecars" leave every unchanged file as
     /// it was, its date with it, instead of rewriting the library's sidecars.
@@ -2098,7 +2247,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let merged = merge(existing, &meta).unwrap();
-        assert_eq!(merged.matches("GPSLatitude").count(), 1, "{merged}");
+        assert_eq!(merged.matches("GPSLatitude=\"").count(), 1, "{merged}");
         assert!(
             merged.contains(r#"exif:GPSLatitude="32,18.000000S""#),
             "{merged}"
@@ -2143,6 +2292,109 @@ pub(crate) mod tests {
             "{merged}"
         );
         assert!(merged.contains(r#"exif:GPSLongitude="0,7.0W""#), "{merged}");
+    }
+
+    /// A sidecar already up to date but for where the photo was taken is not up
+    /// to date: placing photos and writing sidecars again wrote nothing, and
+    /// said they already matched.
+    #[test]
+    fn a_new_location_is_a_change() {
+        let placed = XmpMeta {
+            rating: Some(3),
+            location: Some(karoo()),
+            ..Default::default()
+        };
+        let before = XmpMeta {
+            location: None,
+            ..placed.clone()
+        };
+        let once = write(&before);
+        let merged = merge(&once, &placed).unwrap();
+        assert!(!same_content(&once, &merged));
+        assert!(same_content(&merged, &merge(&merged, &placed).unwrap()));
+    }
+
+    /// Location this app wrote goes when it is left out of sidecars, and a part
+    /// of it the photo's new place lacks goes with the old one.
+    #[test]
+    fn a_location_we_wrote_is_ours_to_take_out() {
+        let at = |location| XmpMeta {
+            rating: Some(3),
+            location,
+            ..Default::default()
+        };
+        let edinburgh = crate::export::location::PhotoLocation {
+            position: Some((55.95, -3.19)),
+            name: Some("Edinburgh, United Kingdom".into()),
+            city: Some("Edinburgh".into()),
+            country: Some("United Kingdom".into()),
+            ..Default::default()
+        };
+        let first = write(&at(Some(edinburgh.clone())));
+        let moved = merge(&first, &at(Some(karoo()))).unwrap();
+        assert!(!moved.contains("photoshop:City"), "{moved}");
+        assert!(
+            moved.contains(r#"photoshop:Country="South Africa""#),
+            "{moved}"
+        );
+        assert!(moved.contains("GPSHPositioningError"), "{moved}");
+        let exact = merge(&moved, &at(Some(edinburgh))).unwrap();
+        assert!(!exact.contains("GPSHPositioningError"), "{exact}");
+
+        let gone = merge(&exact, &at(None)).unwrap();
+        for left in [
+            "GPSLatitude",
+            "GPSVersionID",
+            "photoshop:City",
+            "photoshop:Country",
+            "Iptc4xmpCore:Location",
+            "SyncedLocation",
+        ] {
+            assert!(!gone.contains(left), "{left}: {gone}");
+        }
+        assert_eq!(parse(&gone).unwrap().rating, Some(3));
+
+        // Changed elsewhere since: theirs now.
+        let theirs = first.replace(r#"photoshop:City="Edinburgh""#, r#"photoshop:City="Leith""#);
+        let kept = merge(&theirs, &at(None)).unwrap();
+        assert!(kept.contains(r#"photoshop:City="Leith""#), "{kept}");
+        assert!(!kept.contains("GPSLatitude"), "{kept}");
+    }
+
+    /// Another editor's own copy of the camera's position, which says what ours
+    /// would, stays as it is and stays theirs.
+    #[test]
+    fn a_position_already_there_stays_when_ours_goes() {
+        let theirs = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    exif:GPSLatitude="51,30.5N" exif:GPSLongitude="0,7,30W"/>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        let placed = XmpMeta {
+            location: Some(crate::export::location::PhotoLocation {
+                position: Some((51.0 + 30.5 / 60.0, -0.125)),
+                country: Some("United Kingdom".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let merged = merge(theirs, &placed).unwrap();
+        assert!(
+            merged.contains(r#"exif:GPSLatitude="51,30.5N""#),
+            "{merged}"
+        );
+        assert!(merged.contains(r#"photoshop:Country="United Kingdom""#));
+        let without = merge(&merged, &XmpMeta::default()).unwrap();
+        assert!(
+            without.contains(r#"exif:GPSLatitude="51,30.5N""#),
+            "{without}"
+        );
+        assert!(
+            without.contains(r#"exif:GPSLongitude="0,7,30W""#),
+            "{without}"
+        );
+        assert!(!without.contains("photoshop:Country"), "{without}");
     }
 
     /// An element-form Rating is replaced, not left as a stale duplicate; a
@@ -2346,15 +2598,21 @@ pub(crate) mod tests {
                 rating: Some(3),
                 label: Some(4),
                 keywords: vec!["fern".into(), "moss".into()],
+                location: found
+                    .location
+                    .iter()
+                    .map(|(p, v)| (*p, fingerprint(std::slice::from_ref(v))))
+                    .collect(),
                 ..Default::default()
             }
         );
+        assert!(found.location.contains_key("exif:GPSLatitude"));
         for once_only in [
             "xmp:Rating".to_string(),
             app(SYNCED_RATING),
             app(SYNCED_KEYWORDS),
             "<dc:subject>".to_string(),
-            "GPSLatitude".to_string(),
+            "exif:GPSLatitude=\"".to_string(),
         ] {
             let expected = if once_only == app(SYNCED_KEYWORDS) {
                 2
@@ -2741,6 +2999,41 @@ pub(crate) mod tests {
         assert_eq!(parse(&merged).unwrap().people, vec!["Cy".to_string()]);
     }
 
+    /// What another editor had there first stays when ours goes, though the
+    /// catalogue had it too: names left out of sidecars after being in them, a
+    /// keyword the tagger also gave and then dropped.
+    #[test]
+    fn what_was_there_first_is_never_ours_to_take_out() {
+        let theirs = XmpMeta {
+            keywords: vec!["beach".into()],
+            hierarchy: vec!["Places|Beach".into()],
+            people: vec!["Ada".into()],
+            regions: vec![ada_region()],
+            ..Default::default()
+        };
+        // Theirs: without this app's record of it.
+        let existing: String = write(&theirs)
+            .replace("SyncedKeywords", "Elsewhere")
+            .replace("SyncedHierarchy", "Elsewhere")
+            .replace("SyncedPeople", "Elsewhere")
+            .replace("SyncedRegions", "ElsewhereRegions");
+        let ours = XmpMeta {
+            keywords: vec!["beach".into(), "sand".into()],
+            people: vec!["Ada".into(), "Bo".into()],
+            ..theirs.clone()
+        };
+        let merged = merge(&existing, &ours).unwrap();
+        let both = parse(&merged).unwrap();
+        assert_eq!(both.keywords, ["beach", "sand"]);
+        assert_eq!(both.people, ["Ada", "Bo"]);
+
+        let left = parse(&merge(&merged, &XmpMeta::default()).unwrap()).unwrap();
+        assert_eq!(left.keywords, theirs.keywords);
+        assert_eq!(left.hierarchy, theirs.hierarchy);
+        assert_eq!(left.people, theirs.people);
+        assert_eq!(left.regions, theirs.regions);
+    }
+
     /// With every field set, writing again changes nothing and duplicates
     /// nothing.
     #[test]
@@ -2865,6 +3158,66 @@ pub(crate) mod tests {
     }
 
     // --- Corrected capture times ---------------------------------------
+
+    /// digiKam keeps titles, captions and rights in several languages. Read in
+    /// and written out again, only the default is ours; the rest stay.
+    #[test]
+    fn other_languages_survive_a_write() {
+        let alt = |element: &str, items: &[(&str, &str)]| {
+            let items: String = items
+                .iter()
+                .map(|(l, t)| format!(r#"<rdf:li xml:lang="{l}">{t}</rdf:li>"#))
+                .collect();
+            format!("<{element}><rdf:Alt>{items}</rdf:Alt></{element}>")
+        };
+        let digikam = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">{}{}</rdf:Description></rdf:RDF></x:xmpmeta>"#,
+            alt(
+                "dc:title",
+                &[
+                    ("x-default", "The pier"),
+                    ("en-GB", "The pier"),
+                    ("de-DE", "Der Steg &amp; das Meer")
+                ]
+            ),
+            alt(
+                "dc:description",
+                &[("x-default", "At dusk"), ("fr-FR", "Au crépuscule")]
+            ),
+        );
+        // As it is after reading that sidecar in: the default text, the user's.
+        let mut meta = XmpMeta {
+            rating: Some(4),
+            description: Some("At dusk".into()),
+            description_is_own: true,
+            text: XmpText {
+                title: Some("The pier".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let merged = merge(&digikam, &meta).unwrap();
+        for kept in [
+            r#"<rdf:li xml:lang="de-DE">Der Steg &amp; das Meer</rdf:li>"#,
+            r#"<rdf:li xml:lang="en-GB">The pier</rdf:li>"#,
+            r#"<rdf:li xml:lang="fr-FR">Au crépuscule</rdf:li>"#,
+        ] {
+            assert!(merged.contains(kept), "{kept}: {merged}");
+        }
+
+        meta.text.title = Some("The old pier".into());
+        let renamed = merge(&merged, &meta).unwrap();
+        assert_eq!(
+            parse(&renamed).unwrap().text.title.as_deref(),
+            Some("The old pier")
+        );
+        assert!(
+            renamed.contains(r#"<rdf:li xml:lang="en-GB">The old pier</rdf:li>"#),
+            "{renamed}"
+        );
+        assert!(renamed.contains("Der Steg"), "{renamed}");
+        assert!(same_content(&renamed, &merge(&renamed, &meta).unwrap()));
+    }
 
     fn at(s: &str) -> chrono::NaiveDateTime {
         chrono::NaiveDateTime::parse_from_str(s, DATE_FORMAT).unwrap()

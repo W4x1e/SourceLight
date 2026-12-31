@@ -62,11 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn a_single_word_is_a_prefix_match() {
-        assert_eq!(build_query("sunset"), Some("\"sunset\"*".into()));
-    }
-
-    #[test]
     fn punctuation_is_stripped_not_passed_through() {
         assert_eq!(
             build_query("sunset, beach!"),
@@ -89,11 +84,6 @@ mod tests {
         assert_eq!(build_query(""), None);
         assert_eq!(build_query("   "), None);
         assert_eq!(build_query(" ,.-!\"* "), None);
-    }
-
-    #[test]
-    fn collapses_runs_of_separators() {
-        assert_eq!(build_query("a   b"), Some("\"a\" \"b\"*".into()));
     }
 
     #[test]

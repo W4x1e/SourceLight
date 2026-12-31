@@ -241,40 +241,40 @@ impl Readiness {
 mod tests {
     use super::*;
 
+    /// A purpose naming a model the catalogue doesn't have could never be set
+    /// up.
     #[test]
-    fn only_the_vlm_purposes_need_a_server() {
-        assert!(AiPurpose::Tagging.needs_vlm());
-        assert!(AiPurpose::Captions.needs_vlm());
-        assert!(!AiPurpose::Search.needs_vlm());
-        assert!(!AiPurpose::Faces.needs_vlm());
-        assert!(!AiPurpose::People.needs_vlm());
-        assert!(!AiPurpose::Analysis.needs_vlm());
-        assert!(!AiPurpose::SelectSubject.needs_vlm());
-        assert!(!AiPurpose::ClickSelect.needs_vlm());
+    fn every_model_a_purpose_names_is_in_the_catalogue() {
+        let catalogue = crate::ai_models::statuses(std::path::Path::new(""));
+        for purpose in [
+            AiPurpose::Tagging,
+            AiPurpose::Captions,
+            AiPurpose::Search,
+            AiPurpose::Faces,
+            AiPurpose::People,
+            AiPurpose::Analysis,
+            AiPurpose::SelectSubject,
+            AiPurpose::ClickSelect,
+            AiPurpose::Denoise,
+            AiPurpose::Erase,
+        ] {
+            for id in purpose.onnx_models() {
+                assert!(
+                    catalogue.iter().any(|model| model.id == *id),
+                    "{purpose:?}: {id}"
+                );
+            }
+        }
     }
 
+    /// Recognising who is in photos waits for a yes in People, so nothing that
+    /// runs without one fetches the recogniser.
     #[test]
-    fn onnx_purposes_name_a_catalogue_entry() {
-        assert_eq!(AiPurpose::Search.onnx_models(), ["tagger"]);
-        assert_eq!(AiPurpose::Captions.onnx_models(), [] as [&str; 0]);
-        // Culling must not fetch the recogniser; People needs both.
-        assert_eq!(AiPurpose::Faces.onnx_models(), ["faces"]);
-        assert_eq!(AiPurpose::People.onnx_models(), ["faces", "people"]);
-        // A first import sets up everything analysis runs, in one go — but
-        // not the recogniser, which People asks for.
-        assert_eq!(AiPurpose::Analysis.onnx_models(), ["tagger", "faces"]);
-        // The two masking tools are separate purposes on purpose: one is a
-        // 224 MB download and the other 180 MB, and clicking one tool must not
-        // fetch the other's model.
-        assert_eq!(AiPurpose::SelectSubject.onnx_models(), ["subject"]);
-        assert_eq!(AiPurpose::ClickSelect.onnx_models(), ["click"]);
-        assert_eq!(AiPurpose::Denoise.onnx_models(), ["denoise"]);
-        assert_eq!(AiPurpose::Erase.onnx_models(), ["erase"]);
-    }
-
-    #[test]
-    fn a_fresh_install_tags_with_the_built_in_model() {
-        assert_eq!(DEFAULT_PROVIDER, Provider::Builtin);
+    fn only_people_fetches_the_recogniser() {
+        assert!(AiPurpose::People.onnx_models().contains(&"people"));
+        for purpose in [AiPurpose::Faces, AiPurpose::Analysis] {
+            assert!(!purpose.onnx_models().contains(&"people"), "{purpose:?}");
+        }
     }
 
     #[test]

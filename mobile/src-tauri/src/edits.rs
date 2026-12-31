@@ -124,6 +124,27 @@ impl Edits {
         Ok(())
     }
 
+    /// These library photos are gone from the computer: the phone photos they
+    /// were added from can be edited here, and added, again. The computer
+    /// knows a photo it still has by its bytes, so adding one again is safe.
+    pub fn left_library(&self, library_ids: &[i64]) -> rusqlite::Result<()> {
+        let mut forget = self
+            .conn
+            .prepare("DELETE FROM adds WHERE library_id = ?1")?;
+        for id in library_ids {
+            forget.execute([id])?;
+        }
+        Ok(())
+    }
+
+    /// As [`Self::left_library`], for the whole library: another computer's,
+    /// or none now.
+    pub fn no_library(&self) -> rusqlite::Result<()> {
+        self.conn
+            .execute("DELETE FROM adds WHERE library_id IS NOT NULL", [])?;
+        Ok(())
+    }
+
     /// Every photo in line or added.
     pub fn adds(&self) -> rusqlite::Result<Vec<AddRow>> {
         let mut stmt = self
@@ -170,6 +191,23 @@ mod tests {
         // An added photo is not sent again; a failed one is, when asked.
         assert_eq!(edits.queue_adds(&[3, 5]).unwrap(), 1);
         assert_eq!(edits.waiting().unwrap(), vec![5]);
+    }
+
+    /// An added photo can't be edited or added on the phone. Once the library
+    /// it went to no longer has it, it can; one still waiting goes on waiting.
+    #[test]
+    fn a_photo_that_left_the_library_can_be_added_again() {
+        let edits = store();
+        edits.queue_adds(&[1, 2, 3]).unwrap();
+        edits.added(1, 811).unwrap();
+        edits.added(2, 812).unwrap();
+        edits.left_library(&[811, 9]).unwrap();
+        assert_eq!(edits.queue_adds(&[1, 2]).unwrap(), 1);
+        edits.no_library().unwrap();
+        assert_eq!(
+            edits.adds().unwrap(),
+            vec![(1, None, None), (3, None, None)]
+        );
     }
 
     #[test]

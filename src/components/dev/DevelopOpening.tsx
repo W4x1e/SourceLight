@@ -4,7 +4,7 @@ import { Icon } from "../../lib/icons";
 import { resolveAction } from "../../lib/keymap";
 import { isTextEntry, overlayOpen } from "../../lib/useEscape";
 import { useWindowWidth } from "../../lib/useWindowWidth";
-import { useStore } from "../../store";
+import { developPhotos, useStore } from "../../store";
 import { Spinner, useShownAfter } from "./AiMaskProgress";
 import Filmstrip from "./Filmstrip";
 import { railFit, savedRailWidth } from "./railWidth";
@@ -23,7 +23,7 @@ import { railFit, savedRailWidth } from "./railWidth";
 export default function DevelopOpening() {
   const name = useStore((s) => {
     const id = s.developWanted;
-    return (s.searchResults ?? s.photos).find((p) => p.id === id)?.filename ?? t("store.develop.thisPhoto");
+    return developPhotos(s).find((p) => p.id === id)?.filename ?? t("store.develop.thisPhoto");
   });
   const close = useStore((s) => s.closeDevelop);
   const railW = railFit(savedRailWidth(), useWindowWidth(), false);
@@ -49,8 +49,9 @@ export default function DevelopOpening() {
       if (action === "close-overlay") void s.closeDevelop();
       else if (action === "prev-photo" || action === "next-photo") {
         // From the photo asked for, as Develop steps.
-        const i = s.photos.findIndex((p) => p.id === s.developWanted);
-        const next = s.photos[i + (action === "next-photo" ? 1 : -1)];
+        const photos = developPhotos(s);
+        const i = photos.findIndex((p) => p.id === s.developWanted);
+        const next = photos[i + (action === "next-photo" ? 1 : -1)];
         if (i >= 0 && next) void s.openDevelop(next.id);
       } else return;
       e.preventDefault();

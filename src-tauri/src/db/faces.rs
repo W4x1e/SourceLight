@@ -120,8 +120,9 @@ pub fn store_eye_readings(
 }
 
 /// A face row as [`store_faces`] finds it before replacing it: id, box,
-/// person, detached flag, and the width/height of the image it was measured on.
-type OldFace = (i64, [f32; 4], Option<i64>, i64, f64, f64);
+/// person, detached flag, the width/height of the image it was measured on,
+/// and whether it is the chosen cover and whether it was said not to be a face.
+type OldFace = (i64, [f32; 4], Option<i64>, i64, f64, f64, i64, i64);
 
 /// Photos already analysed whose faces have no identity embedding: analysed
 /// while the People recogniser was not installed. As (id, preview).
@@ -151,6 +152,16 @@ pub fn unembedded_count(conn: &Connection) -> Result<i32> {
     )?)
 }
 
+/// [`unembedded_count`] as work to do: none while People is off, when no face
+/// pass recognises anyone.
+pub fn to_recognise_count(conn: &Connection) -> Result<i32> {
+    if people_enabled(conn)? {
+        unembedded_count(conn)
+    } else {
+        Ok(0)
+    }
+}
+
 /// Records a photo's face-analysis result: replaces its `faces` rows, stamps
 /// `faces_at`, and caches the per-photo aggregates the cull UI reads. Runs in one
 /// transaction so a photo is never left half-analysed. `faces` empty is a valid
@@ -171,7 +182,8 @@ pub fn store_faces(
     // re-detect) must not throw away who the user said anyone was.
     let old: Vec<OldFace> = {
         let mut stmt = tx.prepare(
-            "SELECT id, x, y, w, h, person_id, detached, COALESCE(img_w, 0), COALESCE(img_h, 0)
+            "SELECT id, x, y, w, h, person_id, detached, COALESCE(img_w, 0), COALESCE(img_h, 0),
+                    cover_pick, dismissed
                FROM faces WHERE photo_id = ?1 AND manual = 0",
         )?;
         let rows = stmt.query_map(params![photo_id], |r| {
@@ -187,6 +199,8 @@ pub fn store_faces(
                 r.get::<_, i64>(6)?,
                 r.get::<_, f64>(7)?,
                 r.get::<_, f64>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
@@ -218,8 +232,8 @@ pub fn store_faces(
         let mut ins = tx.prepare(
             "INSERT INTO faces
                  (photo_id, x, y, w, h, score, sharpness, eye_open, img_w, img_h,
-                  pose, person_id, detached, eyes_model)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                  pose, person_id, detached, eyes_model, cover_pick, dismissed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )?;
         let mut ins_embedding =
             tx.prepare("INSERT INTO face_embeddings (face_id, embedding) VALUES (?1, ?2)")?;
@@ -252,7 +266,9 @@ pub fn store_faces(
             if let Some(k) = matched {
                 taken[k] = true;
             }
-            let (person, detached) = matched.map_or((None, 0), |k| (old[k].2, old[k].3));
+            let (person, detached, cover_pick, dismissed) = matched.map_or((None, 0, 0, 0), |k| {
+                (old[k].2, old[k].3, old[k].6, old[k].7)
+            });
             // Parallel to `faces`; an empty vec (embedder absent) stores NULL.
             let blob = embeddings
                 .get(i)
@@ -276,6 +292,8 @@ pub fn store_faces(
                 person,
                 detached,
                 i64::from(f.eyes_read),
+                cover_pick,
+                dismissed,
             ])?;
             let id = tx.last_insert_rowid();
             if let Some(blob) = &blob {
@@ -467,7 +485,9 @@ pub fn face_sources(
 pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>> {
     let mut stmt = conn.prepare(
         "SELECT f.id, f.photo_id, COALESCE(ph.thumb_path, ph.preview_path),
-                f.x, f.y, f.w, f.h, f.img_w, f.img_h, f.score, f.detached, f.manual
+                f.x, f.y, f.w, f.h, f.img_w, f.img_h, f.score,
+                f.detached AND NOT EXISTS (SELECT 1 FROM face_links l WHERE l.a = f.id),
+                f.manual
          FROM faces f JOIN photos ph ON ph.id = f.photo_id
          WHERE f.person_id = ?1
          ORDER BY f.manual, f.w * f.h DESC",
@@ -476,6 +496,7 @@ pub fn person_faces(conn: &Connection, person_id: i32) -> Result<Vec<PersonFace>
         let (w, h): (f64, f64) = (r.get(5)?, r.get(6)?);
         let dims: (Option<f64>, Option<f64>) = (r.get(7)?, r.get(8)?);
         let score: Option<f64> = r.get(9)?;
+        // Pulled out and not since merged into anyone.
         let detached: i64 = r.get(10)?;
         let manual = r.get::<_, i64>(11)? != 0;
         Ok(PersonFace {
@@ -743,6 +764,11 @@ mod tests {
             unembedded_photos(&conn).unwrap(),
             vec![(1, "p.jpg".to_string())]
         );
+
+        // Work to do only once People is on.
+        assert_eq!(to_recognise_count(&conn).unwrap(), 0);
+        set_people_enabled(&conn, true).unwrap();
+        assert_eq!(to_recognise_count(&conn).unwrap(), 1);
 
         store_faces(
             &mut conn,

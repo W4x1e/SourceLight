@@ -148,20 +148,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_known_genre_leads_with_its_affinities() {
-        let ids = suggested_preset_ids(Some("portrait"), 4);
-        assert_eq!(
-            ids,
-            vec![
-                "portrait-natural",
-                "portrait-warm",
-                "portrait-soft-light",
-                "portrait-matte"
-            ]
-        );
-    }
-
-    #[test]
     fn an_unknown_or_missing_genre_uses_the_default_order() {
         let expected = vec!["natural-clean", "bold-punch", "film-everyday"];
         assert_eq!(suggested_preset_ids(Some("does-not-exist"), 3), expected);

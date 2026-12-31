@@ -134,7 +134,7 @@ const GAPS: { value: number; label: Key; count: number }[] = [
 
 /** A trip's identity across re-fetches: its span. Two trips never share one,
  *  because clusters are cut at gaps in time. */
-export function tripKey(c: Pick<TripCluster, "startDate" | "endDate">): string {
+function tripKey(c: Pick<TripCluster, "startDate" | "endDate">): string {
   return `${c.startDate}|${c.endDate}`;
 }
 
@@ -176,8 +176,7 @@ export default function PlacesWorkspace() {
       toast(String(e), "error");
     }
     refreshUnread();
-    refreshPlaces();
-    await reload();
+    await placesChanged();
   };
 
   // A GPX track places photos from a camera with no GPS.
@@ -220,10 +219,23 @@ export default function PlacesWorkspace() {
   // Countries folded away in the list, by name ("" for the unknown ones).
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
+  // Only the latest answer, for the gap chosen now: changing it twice could
+  // show the first gap's trips under the second.
+  const gapNow = useRef(gapHours);
+  gapNow.current = gapHours;
+  const asked = useRef(0);
+  const loadClusters = useCallback(async () => {
+    const mine = ++asked.current;
+    const found = await api.getTripClusters(gapNow.current).catch((e) => {
+      toast(String(e), "error");
+      return [];
+    });
+    if (mine === asked.current) setClusters(found);
+  }, []);
   useEffect(() => {
     setClusters(null);
-    void api.getTripClusters(gapHours).then(setClusters);
-  }, [gapHours]);
+    void loadClusters();
+  }, [gapHours, loadClusters]);
 
   /** Names a trip — what was typed into its card, or `suggested`. */
   const assign = async (c: TripCluster, suggested?: string) => {
@@ -233,7 +245,7 @@ export default function PlacesWorkspace() {
     setSaving(k);
     try {
       const out = await api.nameTrip(c.photoIds, name);
-      setClusters(await api.getTripClusters(gapHours));
+      await loadClusters();
       setNames((n) => ({ ...n, [k]: "" }));
       refreshPlaces();
       await reload(); // the grid behind this shows the new place too
@@ -263,11 +275,11 @@ export default function PlacesWorkspace() {
     await api.listPlaces().then(setPlaces).catch(() => {});
   };
 
-  /** After a place is renamed, merged or deleted: the list, the trip cards
+  /** After a place is renamed, merged or deleted, or photos gain one: the list, the trip cards
    *  naming it, and the grid behind all show it. */
   const placesChanged = async () => {
     refreshPlaces();
-    setClusters(await api.getTripClusters(gapHours).catch(() => null));
+    await loadClusters();
     await reload();
   };
 
@@ -335,6 +347,7 @@ export default function PlacesWorkspace() {
             <button
               onClick={() => viewPlace(p.id)}
               className={`facet-row min-w-0 flex-1 group-hover/place:bg-hover group-hover/place:text-ink ${viewing?.key === `place:${p.id}` ? "facet-row-active" : ""}`}
+              aria-pressed={viewing?.key === `place:${p.id}`}
               title={t("places.list.show", { photos: photos(p.count), name: localPlaceName(p.name) })}
             >
               <Icon name="pin" size={13} className="shrink-0 text-faint" />
@@ -650,8 +663,7 @@ export default function PlacesWorkspace() {
           onClose={() => setTracks(null)}
           onDone={() => {
             setTracks(null);
-            refreshPlaces();
-            void reload();
+            void placesChanged();
           }}
         />
       )}

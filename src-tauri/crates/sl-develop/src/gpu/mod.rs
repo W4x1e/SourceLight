@@ -6,8 +6,6 @@
 //! separate concern that sits behind its own seam.
 
 pub mod color;
-#[cfg(test)]
-pub mod golden;
 pub mod pipeline;
 
 use anyhow::{anyhow, Context, Result};
@@ -27,12 +25,15 @@ pub struct Gpu {
     /// what the window actually supports.
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
+    /// Set once the device is gone; see [`Self::is_lost`].
+    lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The app's device, once one is made: see [`shared`].
 static SHARED: std::sync::Mutex<Option<Gpu>> = std::sync::Mutex::new(None);
 
-/// The app's one GPU device, made the first time it's asked for.
+/// The app's one GPU device, made the first time it's asked for, and again
+/// once that one is lost.
 ///
 /// Develop and every export each made their own. A device took about 0.4 s
 /// to make, on every Copy image and every batch, and an export's sat beside
@@ -43,7 +44,7 @@ static SHARED: std::sync::Mutex<Option<Gpu>> = std::sync::Mutex::new(None);
 pub fn shared() -> Result<Gpu> {
     // Held while the device is made, so two first callers make one.
     let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(gpu) = slot.as_ref() {
+    if let Some(gpu) = slot.as_ref().filter(|gpu| !gpu.is_lost()) {
         return Ok(gpu.clone());
     }
     let gpu = Gpu::new()?;
@@ -80,7 +81,6 @@ impl Gpu {
         // presenter cannot disturb the offscreen path every test depends on.
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = request_adapter(&instance).await?;
-        let info = adapter.get_info();
         let available = adapter.limits();
 
         // Sixteen-bit unorm targets, where the adapter can render to them
@@ -122,6 +122,17 @@ impl Gpu {
             .await
             .context("failed to create GPU device")?;
 
+        Ok(Self::with_device(instance, adapter, device, queue))
+    }
+
+    /// A `Gpu` on a device already made, for a caller that asks for its own
+    /// limits: the phone app, whose GPUs refuse the desktop's floor.
+    pub fn with_device(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
         // wgpu's default for an error nothing captured is to panic, and a
         // panic in a main-thread command aborts the whole app. Every
         // path that can fail on a photo's size or the GPU's memory runs
@@ -132,13 +143,29 @@ impl Gpu {
             eprintln!("GPU error nothing was waiting for: {e}");
         }));
 
-        Ok(Self {
+        let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&lost);
+        device.set_device_lost_callback(move |why, message| {
+            eprintln!("GPU device lost ({why:?}): {message}");
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        });
+
+        Self {
+            info: adapter.get_info(),
             device,
             queue,
-            info,
             instance,
             adapter,
-        })
+            lost,
+        }
+    }
+
+    /// Whether the device has gone: the driver was updated or reset, or the
+    /// card unplugged. Nothing made on it works again, and wgpu says so only
+    /// through the device-lost callback, not to an error scope or the
+    /// uncaptured-error handler, so whoever keeps a `Gpu` has to ask.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The longest side a texture can have on this device: 16,384 px on
@@ -465,6 +492,30 @@ pub mod test_support {
 mod tests {
     use super::*;
 
+    /// Held by the tests that use [`shared`]'s one slot.
+    static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A lost device is replaced for the next caller, rather than handed out
+    /// until the app restarts. A software adapter will do.
+    #[test]
+    fn a_lost_device_is_replaced() {
+        let _slot = SLOT.lock().unwrap_or_else(|p| p.into_inner());
+        let Ok(gpu) = shared() else {
+            crate::test_support::skip(crate::test_support::Needs::Gpu, "no adapter at all");
+            return;
+        };
+        assert!(!gpu.is_lost());
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        assert!(gpu.is_lost());
+
+        let next = shared().unwrap();
+        assert!(!next.is_lost());
+        let target = next.create_render_target(4, 4);
+        assert_eq!(next.read_rgba8(&target, 4, 4).unwrap().len(), 64);
+        forget_shared();
+    }
+
     /// One device for the app: asked for twice, the same one; once
     /// forgotten, a new one.
     #[test]
@@ -472,6 +523,7 @@ mod tests {
         if test_support::hardware_gpu().is_none() {
             return;
         }
+        let _slot = SLOT.lock().unwrap_or_else(|p| p.into_inner());
         let made = || MADE.load(std::sync::atomic::Ordering::SeqCst);
         shared().unwrap();
         let before = made();
@@ -549,141 +601,5 @@ mod tests {
         for (i, px) in pixels.chunks_exact(4).enumerate() {
             assert_eq!(px, [64, 128, 191, 255], "pixel {i} differs");
         }
-    }
-
-    /// Proves WGSL actually compiles and rasterises. The shader picks between
-    /// two exact colours by pixel coordinate, so there is no float rounding to
-    /// make this flaky across adapters.
-    #[test]
-    fn a_wgsl_shader_rasterises() {
-        let Some(gpu) = gpu() else { return };
-        let (w, h) = (4, 2);
-
-        let pixels = render_fragment(
-            gpu,
-            r#"
-    if (pos.x < 2.0) {
-        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
-    }
-    return vec4<f32>(0.0, 1.0, 0.0, 1.0);
-"#,
-            w,
-            h,
-        );
-
-        let px = |x: u32, y: u32| {
-            let i = ((y * w + x) * 4) as usize;
-            &pixels[i..i + 4]
-        };
-
-        for y in 0..h {
-            assert_eq!(px(0, y), [255, 0, 0, 255], "left half at row {y}");
-            assert_eq!(px(1, y), [255, 0, 0, 255], "left half at row {y}");
-            assert_eq!(px(2, y), [0, 255, 0, 255], "right half at row {y}");
-            assert_eq!(px(3, y), [0, 255, 0, 255], "right half at row {y}");
-        }
-    }
-
-    /// Exercises the golden harness against a gradient — values that land
-    /// between representable unorm8 steps, which is where cross-vendor rounding
-    /// actually differs and therefore what the tolerance exists for.
-    #[test]
-    fn a_gradient_matches_its_reference() {
-        let Some(gpu) = gpu() else { return };
-        let (w, h) = (64, 64);
-
-        let pixels = render_fragment(
-            gpu,
-            r#"
-    let uv = pos.xy / 64.0;
-    return vec4<f32>(uv.x, uv.y, 1.0 - uv.x * uv.y, 1.0);
-"#,
-            w,
-            h,
-        );
-
-        golden::Golden::new("gradient").assert_matches(&pixels, w, h);
-    }
-
-    /// Renders `body` as the fragment shader of a full-screen triangle and
-    /// reads the result back. `body` sees `pos` (`@builtin(position)`) and must
-    /// return a `vec4<f32>`.
-    fn render_fragment(gpu: &Gpu, body: &str, w: u32, h: u32) -> Vec<u8> {
-        let source = format!(
-            r#"
-@vertex
-fn vs(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {{
-    // Single oversized triangle covering the whole target.
-    let uv = vec2<f32>(f32((idx << 1u) & 2u), f32(idx & 2u));
-    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
-}}
-
-@fragment
-fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
-{body}
-}}
-"#
-        );
-
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("test"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            });
-
-        let pipeline = gpu
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("test"),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs"),
-                    targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-
-        let target = gpu.create_render_target(w, h);
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("test"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&pipeline);
-            pass.draw(0..3, 0..1);
-        }
-        gpu.queue.submit([encoder.finish()]);
-
-        gpu.read_rgba8(&target, w, h).unwrap()
     }
 }

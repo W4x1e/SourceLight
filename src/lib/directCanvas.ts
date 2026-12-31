@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DirectFrame } from "../bindings";
 import { api } from "./api";
 import { useLatestFrame } from "./useLatestFrame";
@@ -17,9 +17,22 @@ import { useLatestFrame } from "./useLatestFrame";
  */
 
 /** Brings the surface up while `wanted` (and Develop is open). False until it
- *  is up, and for good if it cannot be — the images carry on. */
-export function useDirectSurface(wanted: boolean): boolean {
+ *  is up, and for good if it cannot be — the images carry on. The function
+ *  brings it up again once it has gone, as it does with a graphics device that
+ *  is lost; the images show meanwhile. */
+export function useDirectSurface(wanted: boolean): [boolean, () => void] {
   const [up, setUp] = useState(false);
+  const wantedRef = useRef(wanted);
+  wantedRef.current = wanted;
+  const again = useCallback(() => {
+    setUp(false);
+    api
+      .setDirectRendering(true)
+      .then(() => {
+        if (wantedRef.current) setUp(true);
+      })
+      .catch((e) => console.warn("direct preview unavailable, using images", e));
+  }, []);
   useEffect(() => {
     if (!wanted || !("__TAURI_INTERNALS__" in window)) return;
     let live = true;
@@ -35,7 +48,7 @@ export function useDirectSurface(wanted: boolean): boolean {
       void api.setDirectRendering(false).catch(() => undefined);
     };
   }, [wanted]);
-  return up;
+  return [up, again];
 }
 
 /** Makes the page a hole over the canvas while `on`. */
@@ -51,16 +64,20 @@ export function useTransparentPage(on: boolean) {
  * newest — the rule `useLatestFrame` keeps for the images, for the same reason
  * (a drag asks for frames far faster than they can be drawn). `version` is the
  * edit's frame number, so an edit redraws an unchanged view. `onDrawn` runs
- * once a frame is on screen, with the frame it drew.
+ * once a frame is on screen, with the frame it drew, and `onGone` when there
+ * is no surface to draw into any more.
  */
 export function useDirectFrames(
   frame: DirectFrame | null,
   version: number,
   onDrawn: (frame: DirectFrame) => void,
+  onGone?: () => void,
 ) {
   const [shown, settled] = useLatestFrame(frame ? `${version} ${JSON.stringify(frame)}` : "");
   const onDrawnRef = useRef(onDrawn);
   onDrawnRef.current = onDrawn;
+  const onGoneRef = useRef(onGone);
+  onGoneRef.current = onGone;
 
   useEffect(() => {
     if (!shown) {
@@ -73,7 +90,10 @@ export function useDirectFrames(
     api
       .renderDirect(drawn)
       .then(() => onDrawnRef.current(drawn))
-      .catch((e) => console.warn("direct frame failed", e))
+      .catch((e) => {
+        console.warn("direct frame failed", e);
+        if (String(e).includes("direct rendering is off")) onGoneRef.current?.();
+      })
       .finally(settled);
   }, [shown, settled]);
 }

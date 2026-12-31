@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", () => ({ api: { cancelJob: vi.fn(), cancelCaptioning: vi.fn() } }));
@@ -18,15 +19,6 @@ describe("jobs", () => {
     expect(isCancelled(null)).toBe(false);
   });
 
-  it("offers Cancel on exactly the jobs that can stop", () => {
-    for (const id of ["model:clip", "vision-runtime", "vlm-model", "index", "faces", "people", "caption", "denoise"]) {
-      expect(canCancel(id), id).toBe(true);
-    }
-    for (const id of ["quality", "model:", "export", "scan"]) {
-      expect(canCancel(id), id).toBe(false);
-    }
-  });
-
   it("routes captioning to its own command and everything else to the registry", async () => {
     await cancelJob("caption");
     expect(api.cancelCaptioning).toHaveBeenCalledOnce();
@@ -34,5 +26,16 @@ describe("jobs", () => {
 
     await cancelJob("model:clip");
     expect(api.cancelJob).toHaveBeenCalledWith("model:clip");
+  });
+});
+
+describe("canCancel", () => {
+  it("offers Cancel for every job the core can stop", () => {
+    const dir = "src-tauri/src/commands";
+    const ids = readdirSync(dir).flatMap((f) =>
+      [...readFileSync(`${dir}/${f}`, "utf8").matchAll(/jobs\s*\.start\("([a-z-]+)"\)/g)].map((m) => m[1]!),
+    );
+    expect(ids).toContain("colours");
+    expect(ids.filter((id) => !canCancel(id))).toEqual([]);
   });
 });

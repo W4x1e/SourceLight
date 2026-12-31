@@ -4,12 +4,17 @@ import { t } from "../i18n";
 import { humanBytes } from "../lib/format";
 import { trashName } from "../lib/platform";
 import type { Photo } from "../types";
+import { errorText } from "../lib/aiReady";
 import { DUPLICATE_THRESHOLD } from "./compare";
+import { noteVerdict } from "./library";
 import type { Slice } from "./types";
 
 /**
  * Cull: its preferences, its place in the queue, and the suggested verdicts.
  */
+
+/** Orders `loadCullGroups` responses: only the latest set's bursts land. */
+let groupsSeq = 0;
 
 /**
  * A cull pass's place in its queue.
@@ -81,11 +86,14 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,
   loadCullGroups: async () => {
+    const mine = ++groupsSeq;
     try {
       // The frames being culled, not the whole library.
       const scope = (get().searchResults ?? get().photos).map((p) => p.id);
-      set({ cullGroups: await api.duplicateGroups(DUPLICATE_THRESHOLD, scope) });
+      const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, scope);
+      if (mine === groupsSeq) set({ cullGroups: groups });
     } catch (e) {
+      if (mine !== groupsSeq) return;
       console.error("burst grouping for suggestions failed", e);
       // Without bursts every frame is judged on its own — still useful, so
       // suggest on rather than fail the whole feature.
@@ -98,7 +106,8 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       await api.setFlags(flags, what ?? null, suggested);
     } catch (e) {
       console.error("accepting suggestions failed", e);
-      set({ error: String(e) });
+      // A toast: Compare covers the error banner (see `compareApply`).
+      toast(errorText(e), "error");
       return false;
     }
     // Patched in place, like `compareApply`, so the frame on screen stays put.
@@ -107,6 +116,7 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       const flag = byId.get(p.id);
       return flag === undefined ? p : { ...p, flag, flagSuggested: suggested && flag !== 0 };
     };
+    noteVerdict(apply);
     const compare = get().compare;
     set({
       photos: get().photos.map(apply),
@@ -160,6 +170,10 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       danger: true,
     });
     if (!ok) return;
+    // What was selected, and the order it was shown in, for afterwards.
+    const chosen = [...get().selected];
+    const before = (get().lightboxSet ?? get().searchResults ?? get().photos).map((p) => p.id);
+    let failed = false;
     try {
       const out = await api.deletePhotos(photos.map((p) => p.id));
       const parts: string[] = [];
@@ -174,9 +188,21 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       toast(parts.join(" ") || t("store.bin.nothing"), out.rows > 0 ? "success" : "info");
     } catch (e) {
       toast(String(e), "error");
+      failed = true;
     }
     get().clearSelection();
     await get().reload();
+    // On to the photo after the ones deleted: with nothing in focus, the next
+    // arrow key started again from the top of the library. After a failure,
+    // what is still there stays selected, to try again.
+    if (get().mode === "browse" && get().selected.size === 0) {
+      const shown = new Set((get().searchResults ?? get().photos).map((p) => p.id));
+      const gone = new Set(photos.map((p) => p.id));
+      const last = before.reduce((at, id, i) => (gone.has(id) ? i : at), -1);
+      const next = [...before.slice(last + 1), ...before.slice(0, Math.max(0, last)).reverse()].find((id) => shown.has(id));
+      if (failed) get().selectPhotos(chosen.filter((id) => shown.has(id)));
+      else if (next !== undefined) get().select(next, "single");
+    }
     // The Lightbox stays open, on the photo after. A set of its own (a person,
     // a place) isn't touched by a reload, so it is re-read.
     const frames = get().lightboxSet;

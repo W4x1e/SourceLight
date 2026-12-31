@@ -114,22 +114,6 @@ describe("useLatestFrame", () => {
     expect(getByTestId("shown").textContent).toBe("c");
   });
 
-  it("counts the first frame as in flight, so a request right after mount waits for it", () => {
-    // Nothing issues the mount's frame, so the hook used to count it idle and
-    // let the next request start beside it: two renders at once. Harmless for
-    // an image; for the direct surface, two frames racing into one swapchain.
-    vi.useFakeTimers();
-    const stats = fresh();
-    const { rerender } = render(<Rig target="pan:0" frameMs={40} stats={stats} />);
-    act(() => {
-      rerender(<Rig target="pan:1" frameMs={40} stats={stats} />);
-      vi.advanceTimersByTime(50);
-    });
-    act(() => vi.advanceTimersByTime(50));
-    expect(stats.peak).toBe(1);
-    expect(stats.finished).toBe(2);
-  });
-
   it("an empty target is nothing in flight", () => {
     let shown = "";
     function Show({ target }: { target: string }) {

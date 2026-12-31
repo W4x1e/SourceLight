@@ -73,6 +73,7 @@ impl Inner {
     /// Making them takes the better part of a second on a phone (the shaders
     /// compile), so `edit_warm` makes them ahead of time.
     fn engine(&mut self) -> Result<&Engine, String> {
+        self.drop_lost();
         if self.engine.is_none() {
             let gpu = sl_gpu_test::bench::phone_gpu().map_err(err)?;
             let pipeline = gpu
@@ -83,6 +84,18 @@ impl Inner {
         Ok(self.engine.as_ref().expect("made above"))
     }
 
+    /// Lets everything on a GPU device that has gone go with it: a driver that
+    /// reset, or that the system took the GPU from while the app was away.
+    /// Nothing draws on it again, and until now every frame failed until the
+    /// app was closed. The page finds no photo open and opens it afresh, with
+    /// the edits on screen.
+    fn drop_lost(&mut self) {
+        if self.engine.as_ref().is_some_and(|e| e.gpu.is_lost()) {
+            self.open = None;
+            self.engine = None;
+        }
+    }
+
     fn next_token(&mut self) -> u64 {
         self.tokens += 1;
         self.tokens
@@ -90,6 +103,7 @@ impl Inner {
 
     /// The open photo, if `token` is the editor's that opened it.
     fn open_for(&mut self, token: u64) -> Result<&mut Open, String> {
+        self.drop_lost();
         self.open
             .as_mut()
             .filter(|o| o.token == token)
@@ -179,6 +193,24 @@ impl Editor {
             .lock()
             .unwrap()
             .added(photo, library_id)
+            .map_err(|e| e.to_string())
+    }
+
+    /// These library photos are gone from the computer (`Edits::left_library`).
+    pub fn left_library(&self, library_ids: &[i64]) -> Result<(), String> {
+        self.edits
+            .lock()
+            .unwrap()
+            .left_library(library_ids)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Another computer's library now, or none (`Edits::no_library`).
+    pub fn no_library(&self) -> Result<(), String> {
+        self.edits
+            .lock()
+            .unwrap()
+            .no_library()
             .map_err(|e| e.to_string())
     }
 
@@ -275,6 +307,7 @@ fn err(e: anyhow::Error) -> String {
 /// token: an editor that had it before may still be closing.
 fn already_open(editor: &Editor, is: impl Fn(&Source) -> bool) -> Option<Opened> {
     let mut inner = editor.inner.lock().unwrap();
+    inner.drop_lost();
     let token = inner.next_token();
     let open = inner.open.as_mut().filter(|o| is(&o.source))?;
     open.token = token;
@@ -802,6 +835,7 @@ fn parse_frame(path: &str, query: &str) -> Result<FrameRequest, String> {
 fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, String> {
     let editor = app.state::<Editor>();
     let mut inner = editor.inner.lock().unwrap();
+    inner.drop_lost();
     inner.use_look(&f.stack.lut.name);
     let (Some(engine), Some(open)) = (inner.engine.as_ref(), inner.open.as_ref()) else {
         return Err("No photo is open.".into());

@@ -129,14 +129,18 @@ pub struct AppState {
     /// while magic erase is readying one waits for it rather than encoding too.
     #[cfg(feature = "ai")]
     sam2_encoding: std::sync::Mutex<()>,
+    /// Photos the vision model could not describe this session, though it was
+    /// working: automatic descriptions pass over them, or the same few at the
+    /// head of the queue would stop every batch.
+    undescribed: std::sync::Mutex<std::collections::HashSet<i32>>,
     /// Held for the whole of a face pass or a regroup, so they queue rather
     /// than overlap. People, the Settings row and automatic analysis can each
     /// start one. Overlapping, a second pass re-did the first one's queue, and
     /// a regroup's long write held the catalogue past the busy timeout so face
     /// rows failed to store ("database is locked").
     people_work: std::sync::Mutex<()>,
-    /// Held while people are regrouped or edited — merged, "Not them", named
-    /// into someone, taken out of photos — so an edit never lands in the
+    /// Held while people are regrouped or edited — merged, "Not them", named,
+    /// hidden, put in or taken out of photos, by hand or by a sidecar — so an edit never lands in the
     /// middle of a regroup and is overwritten by it. Separate from
     /// `people_work`, which a face pass holds for minutes.
     people_edit: std::sync::Mutex<()>,
@@ -390,8 +394,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::render::set_develop_draft,
         commands::masks::ai_status,
         commands::masks::ai_select_subject,
-        commands::masks::develop_denoise,
-        commands::masks::develop_erase,
+        commands::masks::denoise_develop,
+        commands::masks::erase_develop,
         commands::masks::develop_remove_erase,
         commands::masks::develop_prepare_erase,
         commands::develop::reset_develop,
@@ -455,12 +459,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::cull::duplicate_groups,
         commands::develop::set_develop_stack,
         commands::develop::reframe_develop,
-        commands::develop::undo_develop,
+        commands::develop::develop_undo,
         commands::develop::redo_develop,
-        commands::develop::auto_tone_develop,
-        commands::develop::auto_wb_develop,
+        commands::develop::develop_auto_tone,
+        commands::develop::develop_auto_wb,
         commands::develop::pick_wb_develop,
-        commands::develop::auto_all_develop,
+        commands::develop::develop_auto_all,
         commands::presets::import_lut,
         commands::presets::list_luts,
         commands::presets::set_lut_group,
@@ -487,6 +491,24 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::presets::apply_preset,
         commands::develop::copy_settings_to,
     ])
+}
+
+/// What every way out of the app does: stops the vision model's server, so it
+/// never outlives the window that owns it (on Windows the job it was started
+/// in ends it even when the app does not exit cleanly), and marks the session
+/// as ended, so the next launch has nothing to report. Run on
+/// [`tauri::RunEvent::Exit`], and by the updater on Windows, which ends the
+/// process without that event.
+pub(crate) fn leaving<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        stop_vlm_server(&state);
+    }
+    if let Some(d) = app.try_state::<crash::Diagnostics>() {
+        eprintln!("session end");
+        if let Some(log) = &d.session_log {
+            session_log::finish(&d.log_dir, log);
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -783,6 +805,7 @@ pub fn run() {
             eraser: std::sync::Mutex::new(None),
             #[cfg(feature = "ai")]
             sam2_encoding: std::sync::Mutex::new(()),
+            undescribed: std::sync::Mutex::new(std::collections::HashSet::new()),
             people_work: std::sync::Mutex::new(()),
             people_edit: std::sync::Mutex::new(()),
             last_merge: std::sync::Mutex::new(None),
@@ -856,20 +879,8 @@ pub fn run() {
             }
             _ => {}
         }
-        // Stop the vision model's server when the app exits, so it never
-        // outlives the window that owns it (and on Windows the job it was
-        // started in ends it even when the app does not exit cleanly).
         if let tauri::RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                stop_vlm_server(&state);
-            }
-            // A normal exit: the next launch has nothing to report.
-            if let Some(d) = app_handle.try_state::<crash::Diagnostics>() {
-                eprintln!("session end");
-                if let Some(log) = &d.session_log {
-                    session_log::finish(&d.log_dir, log);
-                }
-            }
+            leaving(app_handle);
             // Last: ONNX Runtime must be released before `exit()` runs its
             // static destructors, or a Mac aborts on quit (see `release_ort`).
             #[cfg(feature = "ai")]

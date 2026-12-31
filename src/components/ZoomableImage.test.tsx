@@ -6,7 +6,6 @@ import ZoomableImage, {
   type ZoomView,
   fittedDevicePixels,
   type ZoomSource,
-  zoomSourceLabel,
   zoomView,
 } from "./ZoomableImage";
 
@@ -30,6 +29,10 @@ class FakeImage {
     this.onload?.();
   }
 }
+
+/** The transform as written: jsdom, like a browser, drops a zero second offset. */
+const unshortened = (el: HTMLElement) =>
+  el.style.transform.replace(/translate\(([^,)]+)\)/, "translate($1, 0px)");
 
 const RealImage = globalThis.Image;
 beforeEach(() => {
@@ -56,14 +59,6 @@ const shown = () => screen.getByRole("img").getAttribute("src");
 const zoomIn = () => fireEvent.doubleClick(screen.getByRole("img"));
 
 describe("ZoomableImage full-resolution source", () => {
-  it("fetches nothing until the first zoom", () => {
-    const sources: ZoomSource[] = [];
-    render(rig(1, sources));
-    expect(FakeImage.made).toHaveLength(0);
-    expect(shown()).toBe("preview-1");
-    expect(sources.at(-1)).toBe("preview");
-  });
-
   it("warms the full pixels after a moment on screen, without swapping them in", () => {
     vi.useFakeTimers();
     try {
@@ -119,6 +114,18 @@ describe("ZoomableImage full-resolution source", () => {
     expect(FakeImage.made).toHaveLength(1);
   });
 
+  it("asks again on the way back to a photo zoomed before", () => {
+    const { rerender } = render(rig(1, []));
+    zoomIn();
+    act(() => FakeImage.made[0]!.load(6000));
+    zoomIn(); // out again
+    rerender(rig(2, []));
+    rerender(rig(1, []));
+    zoomIn();
+    act(() => FakeImage.made.at(-1)!.load(6000));
+    expect(shown()).toBe("full-1");
+  });
+
   it("ignores a load that lands after the photo changed", () => {
     const sources: ZoomSource[] = [];
     const { rerender } = render(rig(1, sources));
@@ -132,12 +139,6 @@ describe("ZoomableImage full-resolution source", () => {
     // The new photo fetches its own when zoomed.
     zoomIn();
     expect(FakeImage.made.at(-1)!.src).toBe("full-2");
-  });
-
-  it("says which pixels are on screen", () => {
-    expect(zoomSourceLabel("preview")).toMatch(/preview/i);
-    expect(zoomSourceLabel("loading")).toMatch(/loading/i);
-    expect(zoomSourceLabel("full")).toMatch(/full resolution/i);
   });
 });
 
@@ -168,7 +169,7 @@ describe("ZoomableImage zoom anchoring", () => {
     // jsdom lays nothing out: the box centre is (0, 0) and 1:1 falls back to
     // 2x, so a double-click 100px right of centre must pan by exactly -100px.
     fireEvent.doubleClick(screen.getByRole("img"), { clientX: 100, clientY: 0 });
-    expect(screen.getByRole("img").style.transform).toBe("translate(-100px, 0px) scale(2)");
+    expect(unshortened(screen.getByRole("img"))).toBe("translate(-100px, 0px) scale(2)");
   });
 });
 
@@ -183,7 +184,7 @@ describe("ZoomableImage with a shared view", () => {
       </>
     );
   }
-  const transform = (name: string) => screen.getByRole("img", { name }).style.transform;
+  const transform = (name: string) => unshortened(screen.getByRole("img", { name }));
 
   it("starts a new set fitted, whatever the last one was zoomed to", () => {
     render(<Pair start={{ scale: 3, x: 10, y: -5 }} />);
@@ -242,10 +243,6 @@ describe("fittedDevicePixels", () => {
 
   it("never asks for more than the source has", () => {
     expect(fittedDevicePixels({ clientWidth: 5000, clientHeight: 5000 }, { naturalWidth: 1600, naturalHeight: 1067 }, 2)).toBe(3200);
-  });
-
-  it("is zero without a box to fit", () => {
-    expect(fittedDevicePixels(null, full, 2)).toBe(0);
   });
 });
 

@@ -37,7 +37,7 @@ describe("useDirectSurface", () => {
 
   it("brings the surface up, and takes it down when no longer wanted", async () => {
     m.setDirectRendering.mockResolvedValue("GPU via direct surface");
-    const { result, rerender } = renderHook(({ on }) => useDirectSurface(on), {
+    const { result, rerender } = renderHook(({ on }) => useDirectSurface(on)[0], {
       initialProps: { on: true },
     });
     await waitFor(() => expect(result.current).toBe(true));
@@ -49,7 +49,7 @@ describe("useDirectSurface", () => {
   it("stays on the images when the surface cannot be made", async () => {
     m.setDirectRendering.mockRejectedValue("direct rendering is not implemented on this platform");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { result } = renderHook(() => useDirectSurface(true));
+    const { result } = renderHook(() => useDirectSurface(true)[0]);
     await waitFor(() => expect(warn).toHaveBeenCalled());
     expect(result.current).toBe(false);
     warn.mockRestore();
@@ -57,7 +57,7 @@ describe("useDirectSurface", () => {
 
   it("asks for nothing outside the app", () => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
-    renderHook(() => useDirectSurface(true));
+    renderHook(() => useDirectSurface(true)[0]);
     expect(m.setDirectRendering).not.toHaveBeenCalled();
   });
 });

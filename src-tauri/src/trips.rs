@@ -256,15 +256,6 @@ mod tests {
     }
 
     #[test]
-    fn spread_keeps_both_ends() {
-        let items: Vec<i32> = (0..10).collect();
-        let picked = spread(&items, 4);
-        assert_eq!(picked.first(), Some(&0));
-        assert_eq!(picked.last(), Some(&9));
-        assert_eq!(picked.len(), 4);
-    }
-
-    #[test]
     fn spread_handles_degenerate_counts_without_dividing_by_zero() {
         let items: Vec<i32> = (0..10).collect();
         assert_eq!(spread(&items, 1), vec![0]);

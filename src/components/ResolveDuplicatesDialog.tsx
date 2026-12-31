@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import { KEEPERS, resolveAll, type Keeper } from "../lib/resolveDuplicates";
 
 /**
@@ -18,7 +18,8 @@ export default function ResolveDuplicatesDialog({ onClose }: { onClose: () => vo
   const [skipDecided, setSkipDecided] = useState(true);
   const [pickKeepers, setPickKeepers] = useState(true);
   const [busy, setBusy] = useState(false);
-  useEscape(true, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, onClose);
 
   const opts = { keeper, skipDecided, pickKeepers };
   const plan = useMemo(() => resolveAll(sets, { keeper, skipDecided, pickKeepers }), [sets, keeper, skipDecided, pickKeepers]);
@@ -35,7 +36,9 @@ export default function ResolveDuplicatesDialog({ onClose }: { onClose: () => vo
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-label={t("viewer.resolve.label")}
         className="anim-card flex max-h-[min(640px,calc(100vh-4rem))] w-full max-w-md flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >

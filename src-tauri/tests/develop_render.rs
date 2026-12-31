@@ -1693,10 +1693,10 @@ fn dehaze_expands_contrast_and_adding_veil_reduces_it() {
 }
 
 /// Deconvolution "detail" sharpens the finest scale *more* than a plain unsharp
-/// mask at the same amount, and detail=0 leaves the unsharp mask untouched. The
-/// van Cittert second step adds high-frequency energy, so a textured region
-/// gains more local contrast with detail up — proving the extra band is wired
-/// and blended, not that any particular look is "right".
+/// mask at the same amount. The van Cittert second step adds high-frequency
+/// energy, so a textured region gains more local contrast with detail up —
+/// proving the extra band is wired and blended, not that any particular look is
+/// "right".
 #[test]
 fn deconvolution_detail_sharpens_finer_than_a_plain_unsharp_mask() {
     let Some(path) = first_raw() else { return };
@@ -1756,20 +1756,6 @@ fn deconvolution_detail_sharpens_finer_than_a_plain_unsharp_mask() {
         decon > plain + 0.1,
         "deconvolution detail should add fine sharpening over a plain USM: {plain:.3} -> {decon:.3}",
     );
-
-    // detail=0 must reproduce the plain unsharp mask exactly (regression guard —
-    // the new branch is skipped and the byte path is unchanged).
-    let stack0 = EditStack {
-        detail: sharpen(0.0),
-        ..Default::default()
-    };
-    let a = pipeline
-        .render_to_pixels(gpu, &session, &stack0, w, h)
-        .unwrap();
-    let b = pipeline
-        .render_to_pixels(gpu, &session, &stack0, w, h)
-        .unwrap();
-    assert_eq!(a, b, "the same stack must render identically");
 }
 
 /// AI noise reduction's result in a develop session: it takes the

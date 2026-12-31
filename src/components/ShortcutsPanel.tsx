@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
 import { confirm } from "../lib/dialogs";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import { t } from "../i18n";
 import {
   ACTIONS,
@@ -27,10 +27,11 @@ export default function ShortcutsPanel({ closing = false }: { closing?: boolean 
 
   const [capturing, setCapturing] = useState<ActionId | null>(null);
 
-  // Escape closes — except while capturing, where Escape means "cancel this
-  // capture" and the capture listener (which runs on the capture phase, ahead
-  // of this one) has already claimed it.
-  useEscape(capturing === null, onClose);
+  // Escape closes — except while capturing, where it cancels the capture. A
+  // modal, so the keys stay here: X and the digits went on to the photos
+  // behind the panel, most of all when trying out a key just changed.
+  const card = useRef<HTMLDivElement>(null);
+  useModal(!closing, card, () => (capturing ? setCapturing(null) : onClose()));
 
   // While capturing, the next key press (that isn't a bare modifier) is bound.
   useEffect(() => {
@@ -63,10 +64,15 @@ export default function ShortcutsPanel({ closing = false }: { closing?: boolean 
       data-closing={closing || undefined}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="anim-card flex max-h-[min(680px,calc(100vh-4rem))] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
+      <div
+        ref={card}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcuts-title"
+        className="anim-card flex max-h-[min(680px,calc(100vh-4rem))] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
           <div>
-            <h2 className="font-display text-display text-ink">{t("shell.shortcuts.title")}</h2>
+            <h2 id="shortcuts-title" className="font-display text-display text-ink">{t("shell.shortcuts.title")}</h2>
             <p className="text-caption text-faint">
               {t("shell.shortcuts.subtitle")}
             </p>

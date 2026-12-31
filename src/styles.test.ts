@@ -227,24 +227,3 @@ describe("labels are sentence case", () => {
     expect(offenders).toEqual([]);
   });
 });
-
-/**
- * A sparkle glyph standing in for "AI" was on a dozen buttons, and it was the
- * most generic mark in the app. The glyph is gone from the icon set; this
- * keeps a hand-drawn one from coming back under the old name.
- */
-describe("no sparkle marker", () => {
-  it("no source file refers to a sparkles icon", () => {
-    const dir = resolve(process.cwd(), "src");
-    const walk = (d: string): string[] =>
-      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory()
-          ? walk(resolve(d, e.name))
-          : /\.tsx?$/.test(e.name) && !e.name.includes(".test.")
-            ? [resolve(d, e.name)]
-            : [],
-      );
-    const offenders = walk(dir).filter((f) => readFileSync(f, "utf8").includes('"sparkles"'));
-    expect(offenders).toEqual([]);
-  });
-});

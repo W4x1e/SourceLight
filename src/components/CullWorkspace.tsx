@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePreload } from "../lib/usePreload";
 import { sameFrames, useStable } from "../lib/useStable";
 import { tileName } from "../lib/tileName";
@@ -278,13 +278,14 @@ export default function CullWorkspace() {
   // Suggested verdicts, over the whole Cull set rather than the strip,
   // recomputed as verdicts land: judging one frame of a burst re-plans the rest
   // of it. The bursts come from `duplicate_groups`, fetched whenever
-  // suggestions are shown, so photos scanned since are taken into account.
-  useEffect(() => {
-    if (suggestOn) void loadCullGroups();
-  }, [suggestOn, loadCullGroups]);
+  // suggestions are shown and again when the frames change: photos scanned
+  // since, or a shoot opened from Browse, whose own arrive after Cull does.
   // The frames as they stand apart from verdicts: their order and
   // focus, kept while only ratings, flags and labels move.
   const frames = useStable(allPhotos, sameFrames);
+  useEffect(() => {
+    if (suggestOn) void loadCullGroups();
+  }, [suggestOn, loadCullGroups, frames]);
   const allMedian = useMemo(() => medianSharpness(frames), [frames]);
   const suggestions = useMemo(
     () => (suggestOn && cullGroups ? suggestCull(allPhotos, cullGroups, allMedian) : NO_SUGGESTIONS),
@@ -344,9 +345,11 @@ export default function CullWorkspace() {
   // Keep the cursor in range as the set changes (a reject can drain the queue).
   const clamped = Math.min(cursor, Math.max(0, set.length - 1));
   useEffect(() => {
-    if (clamped !== cursor) setCursor(clamped);
+    // From where it is by then: keeping its frame (below) may have moved it.
+    if (clamped !== cursor) setCursor((c) => Math.min(c, clamped));
   }, [clamped, cursor]);
   const current = set[clamped];
+  const currentId = current?.id;
   // The frames either side, ready before a step reaches them.
   const near = (i: number) => set[i] && fileUrl(set[i]!.previewPath ?? set[i]!.thumbPath);
   usePreload([near(clamped + 1), near(clamped + 2), near(clamped - 1)]);
@@ -373,6 +376,24 @@ export default function CullWorkspace() {
     }
   }, [saved, set]);
 
+  // The frame on screen keeps its place when the strip or the order changes
+  // around it: "To review" at frame 500 showed the 500th frame to review, and
+  // focus scores landing under "Sharpest" slid another frame in. One that isn't
+  // in the new strip gives way to the next that is.
+  const onScreen = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const at = ordered.findIndex((p) => p.id === onScreen.current);
+    if (at < 0 || restoring.current !== "done") return;
+    const here = set.findIndex((p) => p.id === onScreen.current);
+    const before = new Set(ordered.slice(0, at).map((p) => p.id));
+    setCursor(here >= 0 ? here : set.filter((p) => before.has(p.id)).length);
+    // Not on a verdict, which changes `set` alone: the next frame moves up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordered, strip]);
+  useEffect(() => {
+    if (currentId !== undefined) onScreen.current = currentId;
+  }, [currentId]);
+
   // Save the position on every move. Synchronous localStorage underneath, so a
   // crash loses at most the frame in flight.
   useEffect(() => {
@@ -395,7 +416,6 @@ export default function CullWorkspace() {
   // been on screen a moment: arrowing through a burst must not ask for every
   // frame on the way, and the first look at a frame cuts its portraits.
   const [closeUps, setCloseUps] = useState<{ id: number; faces: PhotoFace[] } | null>(null);
-  const currentId = current?.id;
   const currentHasFaces = !!current && facesAnalysed(current) && (current.faceCount ?? 0) > 0;
   useEffect(() => {
     if (currentId === undefined || !currentHasFaces) return;
@@ -439,10 +459,14 @@ export default function CullWorkspace() {
   // Reviewing the picks happens here, on the Picks strip — it used to select
   // them and jump to Browse, and getting back meant finding your place again.
   // From that strip the same button exports them, the job Browse was for.
+  const showFromStart = (s: Strip) => {
+    onScreen.current = undefined;
+    setStrip(s);
+    setCursor(0);
+  };
   const reviewPicks = () => {
     if (pickIds.length === 0) return;
-    setStrip("picks");
-    setCursor(0);
+    showFromStart("picks");
   };
   const exportPicks = () => {
     if (pickIds.length === 0) return;
@@ -526,7 +550,7 @@ export default function CullWorkspace() {
   const acceptKind = async (flag: 1 | -1) => {
     const flags = [...suggestions].filter(([, s]) => s.flag === flag).map(([id, s]) => ({ id, flag: s.flag }));
     if (flags.length === 0) return;
-    await acceptSuggestions(flags, undefined, true);
+    if (!(await acceptSuggestions(flags, undefined, true))) return;
     toast(
       t(flag < 0 ? "cull.toast.acceptedRejects" : "cull.toast.acceptedPicks", {
         count: flags.length,
@@ -854,7 +878,7 @@ export default function CullWorkspace() {
       {/* Progress + tally */}
       <div className="flex h-[38px] shrink-0 items-center gap-4 border-b border-line bg-panel/60 px-4">
         <span className="section-label px-0 pb-0">{t("cull.tally.label")}</span>
-        <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+        <div className="data-colour flex h-1.5 flex-1 overflow-hidden rounded-full bg-line">
           <span style={{ width: `${(tally.picks / Math.max(1, tally.total)) * 100}%`, background: "var(--color-positive)" }} />
           <span style={{ width: `${(tally.rejects / Math.max(1, tally.total)) * 100}%`, background: "var(--color-danger)" }} />
         </div>
@@ -884,7 +908,7 @@ export default function CullWorkspace() {
             className="text-caption text-accent"
             title={t("cull.tally.chosenTip", { modifier: IS_MAC ? "⌘" : "Ctrl" })}
           >
-            {tx("cull.tally.chosen", { count: <span className="tabular-nums">{formatNumber(chosen.size)}</span> })}
+            {tx("cull.tally.chosen", { count: <span className="tabular-nums">{formatNumber(chosen.size)}</span> }, chosen.size)}
           </span>
         )}
         {tally.picks > 0 && strip === "picks" && (
@@ -936,10 +960,11 @@ export default function CullWorkspace() {
             </span>
           ) : (
             <>
-              <span className="text-positive">
+              {/* Whole, on the bar's one line: the footnote is what gives way. */}
+              <span className="shrink-0 whitespace-nowrap text-positive">
                 {tx("cull.tally.picks", { count: <span className="tabular-nums">{formatNumber(suggested.picks)}</span> }, suggested.picks)}
               </span>
-              <span className="text-danger">
+              <span className="shrink-0 whitespace-nowrap text-danger">
                 {tx("cull.tally.rejects", { count: <span className="tabular-nums">{formatNumber(suggested.rejects)}</span> }, suggested.rejects)}
               </span>
               {/* Cut short at the minimum window, so whole on hover. */}
@@ -960,8 +985,7 @@ export default function CullWorkspace() {
           {suggested.rejects > 0 && strip !== "suggested" && (
             <button
               onClick={() => {
-                setStrip("suggested");
-                setCursor(0);
+                showFromStart("suggested");
               }}
               className="btn-ghost shrink-0 text-caption"
               title={t("cull.suggestBar.checkRejectsTip")}
@@ -1005,7 +1029,10 @@ export default function CullWorkspace() {
                 grid={aids.grid}
               />
             ) : (
-              <div className="text-title text-faint">{t("cull.loupe.empty")}</div>
+              // With nothing in scope the Show filters below can't help.
+              <div className="text-title text-faint">
+                {t(allPhotos.length === 0 ? "cull.loupe.nothingInScope" : "cull.loupe.empty")}
+              </div>
             )}
 
             {current && zoomed && (
@@ -1027,7 +1054,7 @@ export default function CullWorkspace() {
                 <div className="loupe-chip pointer-events-none absolute left-4 top-4 flex flex-col gap-2 px-2.5 py-2">
                   <div className="text-xl leading-none text-accent">
                     {"★".repeat(current.rating)}
-                    <span className="text-white/35">{"★".repeat(5 - current.rating)}</span>
+                    <span className="star-off text-white/35">{"★".repeat(5 - current.rating)}</span>
                   </div>
                   {current.flag !== 0 && (
                     <div className="flex items-center gap-2 text-caption font-semibold text-ink">
@@ -1360,7 +1387,7 @@ export default function CullWorkspace() {
                         onClick={() => verdict({ colorLabel: current.colorLabel === c.value ? 0 : c.value })}
                         aria-label={t(c.nameKey)}
                         aria-pressed={current.colorLabel === c.value}
-                        className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+                        className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                           current.colorLabel === c.value ? "border-ink ring-2 ring-accent" : "border-black/30"
                         }`}
                         style={{ backgroundColor: c.hex }}
@@ -1479,7 +1506,7 @@ export default function CullWorkspace() {
                     <div className="grid h-full w-full place-items-center bg-raised text-faint">?</div>
                   )}
                   {p.flag !== 0 && (
-                    <span className="absolute inset-x-0 bottom-0 h-1" style={{ background: flagColor(p.flag) }} />
+                    <span className="data-colour absolute inset-x-0 bottom-0 h-1" style={{ background: flagColor(p.flag) }} />
                   )}
                   {(() => {
                     const sug = suggestions.get(p.id);
@@ -1487,7 +1514,7 @@ export default function CullWorkspace() {
                       // A suggested pick is a solid bar, a suggested reject a
                       // broken one: told apart without the hue.
                       <span
-                        className="absolute inset-x-0 bottom-0 h-1"
+                        className="data-colour absolute inset-x-0 bottom-0 h-1"
                         style={{
                           background:
                             sug.flag > 0

@@ -65,7 +65,7 @@ that opens badly is one of the most useful reports there is. Open a bug report
 
 Requirements:
 
-- Node 20+ and Rust 1.91 or newer
+- Node 22 (22.22.2 or newer) or 24, and Rust 1.91 or newer
 - Windows (x64), or a Mac with Apple silicon (below)
 - **On Windows:**
   - The Visual Studio C++ build tools (the "Desktop development with C++"
@@ -95,7 +95,7 @@ To build without raw decoding — no LLVM and no LibRaw needed, and the library,
 tagging and filtering all still work:
 
 ```bash
-cargo run --manifest-path src-tauri/Cargo.toml --no-default-features
+npm run tauri dev -- -- --no-default-features
 ```
 
 **On-device AI on Windows.** `npm run tauri:ai` and `cargo test --features ai`

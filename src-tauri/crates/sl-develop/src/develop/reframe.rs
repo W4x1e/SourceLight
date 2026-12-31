@@ -32,7 +32,7 @@
 
 use crate::develop::geometry::Geometry;
 use crate::develop::mask::{self, MaskShape};
-use crate::develop::stack::EditStack;
+use crate::develop::stack::{EditStack, Group};
 
 /// Framed UV → oriented-image UV for one geometry: `M·(p − ½) + c`.
 #[derive(Clone, Copy)]
@@ -139,6 +139,44 @@ pub fn reframe(stack: &mut EditStack, from: &Geometry, width: u32, height: u32) 
             }
         }
     }
+}
+
+/// After `stack` took `groups` from another edit
+/// ([`EditStack::take_groups`]): a crop that came without the masks or spots
+/// moves the photo's own under them, so those are carried from the frame
+/// `from` gave. Any that came with the crop were placed in it already.
+pub fn reframe_kept(
+    stack: &mut EditStack,
+    from: &Geometry,
+    groups: &[Group],
+    width: u32,
+    height: u32,
+) {
+    if !groups.contains(&Group::Crop) {
+        return;
+    }
+    let masks = groups
+        .contains(&Group::Masks)
+        .then(|| std::mem::take(&mut stack.masks));
+    let spots = groups
+        .contains(&Group::Spots)
+        .then(|| std::mem::take(&mut stack.spots));
+    reframe(stack, from, width, height);
+    if let Some(masks) = masks {
+        stack.masks = masks;
+    }
+    if let Some(spots) = spots {
+        stack.spots = spots;
+    }
+}
+
+/// `stack` with its crop released to the whole frame, still turned, flipped
+/// and straightened, its masks and spots kept on the content: what the crop
+/// tool shows.
+pub fn release_crop(stack: &mut EditStack, width: u32, height: u32) {
+    let from = stack.geometry;
+    stack.geometry.crop = Default::default();
+    reframe(stack, &from, width, height);
 }
 
 /// An ellipse `(rx, ry, angle)` in UV under the linear map `a`: the shape
@@ -382,6 +420,39 @@ mod tests {
             (o.2 - n.2).abs() < 1e-3 && (o.3 - n.3).abs() < 1e-3,
             "{o:?} {n:?}"
         );
+    }
+
+    /// A crop pasted from another photo leaves this photo's own spots on what
+    /// they were put on; spots pasted with it are already in its frame.
+    #[test]
+    fn a_pasted_crop_keeps_the_photos_own_spots_on_the_content() {
+        let ellipse = MaskShape::Radial {
+            cx: 0.5,
+            cy: 0.5,
+            radius_x: 0.1,
+            radius_y: 0.1,
+            angle: 0.0,
+            feather: 0.3,
+        };
+        let mut from = with(spot(0.1, 0.9, 0.02), ellipse.clone());
+        from.geometry = cropped(0.2, 0.2, 0.5, 0.4);
+        let onto = with(spot(0.6, 0.4, 0.02), ellipse);
+        let subject = image_of(&onto.geometry, (0.6, 0.4));
+
+        let groups = [Group::Crop];
+        let mut got = from.take_groups(&onto, &groups);
+        reframe_kept(&mut got, &onto.geometry, &groups, W, H);
+        let s = &got.spots[0];
+        assert!(close(
+            image_of(&got.geometry, (s.target_x, s.target_y)),
+            subject
+        ));
+
+        let groups = [Group::Crop, Group::Spots];
+        let mut got = from.take_groups(&onto, &groups);
+        reframe_kept(&mut got, &onto.geometry, &groups, W, H);
+        assert_eq!(got.spots, from.spots, "came with its crop");
+        assert_ne!(got.masks, onto.masks, "its own mask is still carried");
     }
 
     #[test]

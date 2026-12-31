@@ -2,7 +2,7 @@
 
 use tauri::State;
 
-use super::common::{count, ensure_luts_dir, err, luts_dir, persist_develop, with_develop};
+use super::common::{check_open, count, edit_open, ensure_luts_dir, err, luts_dir, with_develop};
 use crate::{db, develop, fsutil, AppState};
 
 /// One installed LUT, as the picker lists it.
@@ -153,6 +153,8 @@ pub(crate) fn import_lut(
         }
     };
 
+    forget_lut(&state, &name);
+
     // File it as it lands. Asking where a LUT belongs at import time is the
     // only moment the user still remembers which pack it came out of.
     let conn = state.conn()?;
@@ -232,7 +234,19 @@ pub(crate) fn delete_lut(state: State<'_, AppState>, name: String) -> Result<(),
     if path.exists() {
         std::fs::remove_file(&path).map_err(err)?;
     }
+    forget_lut(&state, &name);
     Ok(())
+}
+
+/// Has Develop, if it has started, read LUT `name` again. It kept the first
+/// answer for the session, so a new version of a LUT, deleted and imported
+/// again under its name, showed the old one there and exported as the new.
+fn forget_lut(state: &AppState, name: &str) {
+    if let Ok(mut develop) = state.develop.lock() {
+        if let Some(dev) = develop.as_mut() {
+            dev.forget_lut(name);
+        }
+    }
 }
 
 #[tauri::command]
@@ -248,10 +262,14 @@ pub(crate) fn list_presets(state: State<'_, AppState>) -> Result<Vec<db::Preset>
 #[specta::specta]
 pub(crate) fn save_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     name: String,
     groups: Vec<develop::stack::Group>,
 ) -> Result<i32, String> {
-    let stack = with_develop(&state, |dev| dev.current_stack().map_err(err))?;
+    let stack = with_develop(&state, |dev| {
+        check_open(dev.open_photo_id(), photo_id)?;
+        dev.current_stack().map_err(err)
+    })?;
     let conn = state.conn()?;
     let groups = (!groups.is_empty()).then_some(groups.as_slice());
     db::save_preset(&conn, &name, &stack, groups).map_err(err)
@@ -269,6 +287,7 @@ pub(crate) fn delete_preset(state: State<'_, AppState>, id: i32) -> Result<(), S
 #[specta::specta]
 pub(crate) fn apply_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     id: i32,
 ) -> Result<develop::DevelopInfo, String> {
     let conn = state.conn()?;
@@ -278,11 +297,11 @@ pub(crate) fn apply_preset(
         .find(|p| p.id == id)
         .ok_or_else(|| format!("preset {id} not found"))?;
 
-    let info = with_develop(&state, |dev| {
+    edit_open(&state, photo_id, |dev| {
         let applied = preset.applied_to(&dev.current_stack().map_err(err)?);
+        let applied = dev.keep_on_content(applied, preset.groups.as_deref().unwrap_or_default());
         dev.apply(&preset.name, applied).map_err(err)
-    })?;
-    persist_develop(&state, info)
+    })
 }
 
 /// The built-in presets, by group, in display order.
@@ -369,6 +388,8 @@ pub(crate) fn preset_previews(
         let mut out = Vec::with_capacity(presets.len());
         for preset in presets {
             let applied = preset.applied_to(&dev.current_stack().map_err(err)?);
+            let applied =
+                dev.keep_on_content(applied, preset.groups.as_deref().unwrap_or_default());
             let preview = dev.render_look_preview(&applied).map_err(err)?;
             out.push(develop::suggest::LookPreview {
                 id: preset.id.to_string(),

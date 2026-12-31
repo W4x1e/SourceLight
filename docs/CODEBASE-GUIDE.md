@@ -147,7 +147,7 @@ command in the app:
 tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
     commands::export::export_space_check,
     commands::app::take_opened_folders,
-    // …234 commands in all
+    // …and every other command
 ])
 ```
 
@@ -284,8 +284,8 @@ has it as a diagram.
   `tags.rs`, `keywords.rs`, `faces.rs`, `people.rs`, `places.rs`,
   `collections.rs`…), and `db/mod.rs` opens the database and re-exports them
   all, so callers write `db::photos_by_ids(...)` whatever file it is in.
-  - `MIGRATIONS`, in `migrations.rs` — one SQL string per schema version (52
-    so far). At startup the app runs only those it hasn't run yet (tracked by
+  - `MIGRATIONS`, in `migrations.rs` — one SQL string per schema version.
+    At startup the app runs only those it hasn't run yet (tracked by
     SQLite's `user_version`), after taking a backup. To change the schema you **append** a migration;
     you never edit an old one.
   - `PHOTO_COLUMNS` and `row_to_photo`, in `query.rs` — the one place that
@@ -379,7 +379,7 @@ The most advanced part; you can treat it as a black box until you need it.
 - **`gpu/`** (in sl-develop) — the rendering, with **wgpu** (a Rust GPU
   library that runs on Metal, DirectX 12 or Vulkan) and **WGSL** shaders: `mosaic.wgsl` (demosaic),
   `develop.wgsl` (every adjustment) and `downsample.wgsl`. `pipeline.rs` drives
-  them; `golden.rs` supports tests that catch a shader quietly changing output.
+  them.
 - **`present/`** — getting a rendered frame onto the screen. The portable
   **readback** presenter reads the frame back and serves it over `develop://`,
   on every platform. On a Mac the live preview is instead drawn straight into
@@ -464,8 +464,8 @@ Every AI feature is optional and runs on the machine.
 - **`vector.rs`** — the dot product that search, near-duplicates, tagging and
   people all compare embeddings with, summed in sixteen lanes so the compiler
   can use SIMD (a single running float sum it cannot).
-- **`vlm.rs`** — the vision-model catalogue (Qwen3-VL 2B, 4B, 8B, and the older
-  qwen2.5vl 7B), and pure logic that grades each against the machine's GPU
+- **`vlm.rs`** — the vision-model catalogue (Qwen3-VL 2B, 4B and 8B),
+  and pure logic that grades each against the machine's GPU
   memory: `fit(min_vram, vram) -> WillRun | Tight | TooLarge | Unknown`, and
   `recommended(vram)`.
 
@@ -831,8 +831,9 @@ sequence diagrams.
 ### Flow E — developing and exporting
 1. **D** on a photo → `open_develop`: LibRaw decodes the sensor, and the mosaic
    pass demosaics it on the GPU, once.
-2. Each slider change → `set_develop_stack`, and the canvas requests the next
-   frame over `develop://`; the develop pass renders it in a few milliseconds.
+2. Each slider change → `set_develop_stack`, which is refused if another photo
+   has been opened since, and the canvas requests the next frame over
+   `develop://`; the develop pass renders it in a few milliseconds.
 3. **Export** → `export_batch` runs the same shader at full resolution for each
    photo, resizes, tags the colour profile and metadata, and writes the file.
 

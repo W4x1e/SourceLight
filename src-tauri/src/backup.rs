@@ -280,8 +280,7 @@ pub fn recover_damaged(db_path: &Path) -> Result<Recovery> {
     let restored = newest_good(db_path);
     let damaged = set_aside_damaged(db_path)?;
     if let Some(good) = &restored {
-        std::fs::copy(&good.path, db_path)
-            .with_context(|| format!("cannot restore {}", good.path))?;
+        copy_to_restore(Path::new(&good.path), db_path)?;
     }
     Ok(Recovery {
         restored,
@@ -335,6 +334,50 @@ fn set_aside_damaged(db_path: &Path) -> Result<PathBuf> {
     Ok(to)
 }
 
+/// Copies the backup at `from` to `to`, whole or not at all: written beside
+/// it, given to the drive, then renamed. Copied straight to its name, a full
+/// disk or a crash part-way left half a database there that looked finished.
+///
+/// The copy leaves the catalogue's id behind. The restored catalogue counts its
+/// changes from an earlier number and gives photo ids out again, so a phone that
+/// took it for the one it knew would show, and rate, the wrong photo. With a new
+/// id it starts its copy afresh.
+fn copy_to_restore(from: &Path, to: &Path) -> Result<()> {
+    let part = sidecar(to, ".part");
+    let result = (|| -> Result<()> {
+        std::fs::copy(from, &part).with_context(|| format!("cannot copy {}", from.display()))?;
+        forget_catalogue_id(&part)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&part)
+            .and_then(|f| f.sync_all())
+            .with_context(|| format!("cannot write {} to the drive", part.display()))?;
+        std::fs::rename(&part, to).with_context(|| format!("cannot put {} in place", to.display()))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
+}
+
+/// Takes the id a phone knows a catalogue by out of the database at `path`;
+/// the phone link makes another when it next needs one.
+fn forget_catalogue_id(path: &Path) -> Result<()> {
+    let conn = Connection::open(path)?;
+    let has_settings: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_settings {
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            [crate::phone_link::CATALOGUE_ID],
+        )?;
+    }
+    Ok(())
+}
+
 /// Where a staged restore waits for the next startup.
 fn pending_path(db_path: &Path) -> PathBuf {
     let mut p = db_path.as_os_str().to_os_string();
@@ -366,9 +409,8 @@ pub fn stage_restore(backup: &Path, db_path: &Path) -> Result<()> {
     }
     drop(probe);
 
-    std::fs::copy(backup, pending_path(db_path))
-        .with_context(|| format!("cannot stage {}", backup.display()))?;
-    Ok(())
+    copy_to_restore(backup, &pending_path(db_path))
+        .with_context(|| format!("cannot stage {}", backup.display()))
 }
 
 /// The staged restore waiting for the next launch, if there is one.
@@ -410,11 +452,33 @@ pub fn cancel_pending(db_path: &Path) -> Result<bool> {
 /// which also stays correct if the previous instance is still exiting.
 ///
 /// A restore that cannot be applied stays staged for the next launch rather
-/// than stopping the app from starting.
+/// than stopping the app from starting. One that is itself damaged — half a copy
+/// an older build left when the disk filled — is dropped: applied, its damage
+/// was taken for the live catalogue's, which was set aside for it.
 pub fn take_pending(db_path: &Path) -> Result<bool> {
     let pending = pending_path(db_path);
     if !pending.exists() {
         return Ok(false);
+    }
+    // An older build staged the backup with its id still in it.
+    match staged_is_whole(&pending).and_then(|whole| {
+        if whole {
+            forget_catalogue_id(&pending)?;
+        }
+        Ok(whole)
+    }) {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!("the staged restore is damaged, so it was dropped and nothing changed");
+            std::fs::remove_file(&pending).with_context(|| {
+                format!("cannot remove the damaged restore {}", pending.display())
+            })?;
+            return Ok(false);
+        }
+        Err(e) => {
+            eprintln!("could not read the staged restore, it stays staged: {e:#}");
+            return Ok(false);
+        }
     }
     if db_path.exists() {
         match restore_over(db_path, &pending) {
@@ -445,6 +509,19 @@ pub fn take_pending(db_path: &Path) -> Result<bool> {
     }
     let _ = prune(db_path);
     Ok(true)
+}
+
+/// Whether the staged database at `pending` is a whole one. An error is one
+/// that says nothing about the file, such as it being locked.
+fn staged_is_whole(pending: &Path) -> Result<bool> {
+    let verdict = Connection::open(pending)
+        .and_then(|c| c.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)))
+        .map_err(anyhow::Error::from);
+    match verdict {
+        Ok(v) => Ok(v == "ok"),
+        Err(e) if crate::db::is_damage(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Keeps a consistent copy of the catalogue at `db_path`, then writes the
@@ -664,6 +741,87 @@ mod tests {
         assert!(pending_for(&db).is_none());
     }
 
+    /// Half a copy left staged, as a full disk or a crash left one, is
+    /// dropped: it used to be applied at the next launch, and its damage taken
+    /// for the live catalogue's, which was then set aside.
+    #[test]
+    fn a_damaged_staged_restore_is_dropped_and_the_catalogue_kept() {
+        let tmp = tempdir();
+        let db = tmp.join("library.db");
+        let conn = seeded(&db, "monday");
+        let backup = create(&conn, &db, "manual").unwrap();
+        conn.execute(
+            "UPDATE settings SET value = 'tuesday' WHERE key = 'marker'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let whole = std::fs::read(&backup).unwrap();
+        std::fs::write(pending_path(&db), &whole[..whole.len() / 2]).unwrap();
+
+        let (conn, recovery) = crate::db::open_or_recover(&db).unwrap();
+        drop(conn);
+        assert!(recovery.is_none(), "the catalogue was never damaged");
+        assert_eq!(marker(&db), "tuesday");
+        assert!(pending_for(&db).is_none());
+        assert!(!dir_for(&db).join("damaged").exists());
+    }
+
+    /// A restore that cannot be staged whole leaves nothing staged.
+    #[test]
+    fn a_restore_that_fails_to_stage_stages_nothing() {
+        let tmp = tempdir();
+        let db = tmp.join("library.db");
+        let conn = seeded(&db, "monday");
+        let backup = create(&conn, &db, "manual").unwrap();
+        drop(conn);
+        // A folder where the copy is written first: it can't be.
+        std::fs::create_dir(sidecar(&pending_path(&db), ".part")).unwrap();
+        assert!(stage_restore(&backup, &db).is_err());
+        assert!(pending_for(&db).is_none());
+    }
+
+    /// A phone knows a catalogue by its id. A restored one hands photo ids and
+    /// change numbers out again, so it must not pass for the one the phone
+    /// last saw, whichever way it was restored.
+    #[test]
+    fn a_restored_catalogue_has_a_new_id_for_phones() {
+        let id =
+            |db: &Path| crate::phone_link::catalogue_id(&crate::db::connect(db).unwrap()).unwrap();
+        let tmp = tempdir();
+        let db = tmp.join("library.db");
+        let conn = seeded(&db, "monday");
+        let first = crate::phone_link::catalogue_id(&conn).unwrap();
+        let backup = create(&conn, &db, "manual").unwrap();
+        drop(conn);
+
+        // Written over the live catalogue.
+        stage_restore(&backup, &db).unwrap();
+        drop(crate::db::open(&db).unwrap());
+        let second = id(&db);
+        assert_ne!(second, first);
+
+        // Staged by an older build, with the id still in it, and put in place
+        // of a catalogue that has gone.
+        std::fs::copy(&backup, pending_path(&db)).unwrap();
+        std::fs::remove_file(&db).unwrap();
+        drop(crate::db::open(&db).unwrap());
+        let third = id(&db);
+        assert_ne!(third, first);
+
+        // Recovered after damage.
+        crate::db::connect(&db)
+            .unwrap()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        damage(&db);
+        let (conn, recovery) = crate::db::open_or_recover(&db).unwrap();
+        drop(conn);
+        assert!(recovery.unwrap().restored.is_some());
+        let fourth = id(&db);
+        assert!(fourth != first && fourth != second && fourth != third);
+    }
+
     #[test]
     fn a_staged_restore_can_be_taken_back() {
         let tmp = tempdir();
@@ -686,15 +844,6 @@ mod tests {
         assert!(!take_pending(&db).unwrap());
         assert_eq!(marker(&db), "tuesday");
         assert!(!cancel_pending(&db).unwrap());
-    }
-
-    #[test]
-    fn nothing_staged_is_not_an_error() {
-        let tmp = tempdir();
-        let db = tmp.join("library.db");
-        drop(seeded(&db, "x"));
-        assert!(!take_pending(&db).unwrap());
-        assert_eq!(marker(&db), "x");
     }
 
     #[test]

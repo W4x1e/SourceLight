@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
+import { describeISODay } from "../lib/captureTime";
 import { humanBytes } from "../lib/format";
 import { Icon } from "../lib/icons";
 import { useModal } from "../lib/useEscape";
@@ -167,13 +168,19 @@ export default function ImportDialog() {
 
   useEffect(() => {
     if (!show || !source) return;
+    // Another card chosen while this one is read: its counts must not show
+    // under the other's name, where "nothing new" could get it formatted.
+    let live = true;
     setPreview(null);
     setPreviewing(true);
     void api
       .importPreview(source)
-      .then(setPreview)
-      .catch((e) => toast(String(e), "error"))
-      .finally(() => setPreviewing(false));
+      .then((found) => live && setPreview(found))
+      .catch((e) => live && toast(String(e), "error"))
+      .finally(() => live && setPreviewing(false));
+    return () => {
+      live = false;
+    };
   }, [source, reread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const newFiles = preview ? preview.files - preview.already : 0;
@@ -368,13 +375,13 @@ export default function ImportDialog() {
                       <ul className="mt-1.5 max-h-28 space-y-0.5 overflow-y-auto font-mono text-label tabular-nums text-faint">
                         {preview.days.map((d) => (
                           <li key={d.date} className="flex gap-3">
-                            <span>{d.date}</span>
+                            <span>{describeISODay(d.date)}</span>
                             <span className="ml-auto">
                               {d.newFiles === 0
                                 ? t("transfer.import.dayAlready", { count: d.files })
                                 : d.newFiles < d.files
-                                  ? t("transfer.import.dayNewOf", { newCount: d.newFiles, total: d.files })
-                                  : t("transfer.import.dayNew", { newCount: d.newFiles })}
+                                  ? t("transfer.import.dayNewOf", { count: d.newFiles, total: d.files })
+                                  : t("transfer.import.dayNew", { count: d.newFiles })}
                             </span>
                           </li>
                         ))}
@@ -399,12 +406,18 @@ export default function ImportDialog() {
                   {folderName(f.path)}
                 </button>
               ))}
-              <button onClick={() => void pickDestination()} className="btn-ghost">
-                {t("transfer.import.anotherFolder")}
+              <button
+                onClick={() => void pickDestination()}
+                className={destination || lib?.folders.length ? "btn-ghost" : "btn-solid"}
+              >
+                {destination || lib?.folders.length ? t("transfer.import.anotherFolder") : t("transfer.import.chooseFolder")}
               </button>
             </div>
+            {/* From the welcome screen there is no library folder yet, and
+                Import stays off until there is one to copy into. */}
+            {!destination && <p className="mt-1.5 text-label text-faint">{t("transfer.import.noDestination")}</p>}
             {destination && !(lib?.folders ?? []).some((f) => f.path === destination) && (
-              <p className="mt-1.5 truncate text-label text-faint" title={destination}>
+              <p className="mt-1.5 break-words text-label text-faint">
                 {t("transfer.import.addedToLibrary", { path: destination })}
               </p>
             )}

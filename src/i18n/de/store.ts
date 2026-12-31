@@ -1,6 +1,7 @@
 import type { Catalogue } from "..";
 
 export default {
+  "store.backup.dailyFailed": "Das heutige Katalog-Backup ist fehlgeschlagen: {error}",
   "store.resolve.done": { one: "{count} Foto {groups} abgelehnt.", other: "{count} Fotos {groups} abgelehnt." },
   "store.resolve.groups": { one: "in {count} Gruppe", other: "in {count} Gruppen" },
   "store.resolve.skipped": { one: "{count} bereits bewertete unverändert gelassen.", other: "{count} bereits bewertete unverändert gelassen." },
@@ -62,6 +63,7 @@ export default {
   "store.types.faces6": "Sechs oder mehr",
   "store.develop.openFailed": "{name} ließ sich nicht öffnen: {error}",
   "store.develop.thisPhoto": "dieses Foto",
+  "store.develop.notMade": "Die Änderung wurde nicht übernommen: {name} war nicht in Entwickeln geöffnet.",
   "store.selection.narrowed": { one: "{count} ausgewähltes Foto wird nicht mehr angezeigt und wurde abgewählt.", other: "{count} ausgewählte Fotos werden nicht mehr angezeigt und wurden abgewählt." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Nicht jetzt",
@@ -96,6 +98,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "Gespeicherte Ansicht „{name}“ ersetzen?",
+  "store.view.replaceMessage": "Es gibt bereits eine gespeicherte Ansicht mit diesem Namen. Ihre Filter werden durch die aktuellen ersetzt.",
+  "store.view.replaceConfirm": "Ersetzen",
   "store.highlights.nothing": "Nichts zur Auswahl. Jedes Foto hier ist abgelehnt, unscharf oder hat geschlossene Augen.",
   "store.highlights.notIndexed": "Keines dieser Fotos ist bisher für die Suche indexiert. Indexieren Sie sie zuerst (Aktivität).",
   "store.highlights.collectionName": "Highlights · {label}",
@@ -112,11 +117,11 @@ export default {
     one: "{count} abgelehntes Foto in den {trash} verschoben – {freed} freigegeben.",
     other: "{count} abgelehnte Fotos in den {trash} verschoben – {freed} freigegeben.",
   },
-  "store.bin.kept": "{count} behalten, weil eine Kopie nicht abgelehnt ist.",
-  "store.bin.skipped": "{count} übersprungen – die Datei fehlt.",
+  "store.bin.kept": { other: "{count} behalten, weil eine Kopie nicht abgelehnt ist." },
+  "store.bin.skipped": { other: "{count} übersprungen – die Datei fehlt." },
   "store.bin.nothing": "Es wurde nichts verschoben.",
   "store.delete.title": { one: "Dieses Foto löschen?", other: "{count} Fotos löschen?" },
-  "store.delete.message": "Die Dateien kommen samt XMP-Sidecars und zugehörigen JPEGs in den {trash}, wo du sie wiederherstellen kannst. Sie werden auch mit allen Kopien aus dem Katalog entfernt. Der Katalog wird vorher gesichert.",
+  "store.delete.message": "Die Dateien kommen samt XMP-Sidecars und zugehörigen JPEGs in den {trash}, wo Sie sie wiederherstellen können. Außerdem werden sie mit allen Kopien aus dem Katalog entfernt. Der Katalog wird vorher gesichert.",
   "store.delete.copiesTitle": { one: "Diese Kopie löschen?", other: "{count} Kopien löschen?" },
   "store.delete.copiesMessage": "Nur die Kopie und ihre Bearbeitungen werden gelöscht. Das Original und seine Datei bleiben. Der Katalog wird vorher gesichert.",
   "store.delete.confirm": "Löschen",
@@ -137,6 +142,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Ähnlich wie {label}",
+  "store.colours.label": "Farben wie {label}",
   "store.similar.none": "Keine Fotos sehen diesem ähnlich genug.",
 
   // Duplicates, bursts and compare

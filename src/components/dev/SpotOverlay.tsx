@@ -63,6 +63,7 @@ export default function SpotOverlay({ frameAspect, spots, selected, onSelect, on
   };
 
   const beginGrab = (e: React.PointerEvent, i: number, which: "target" | "source") => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     held.current = { i, which };
@@ -110,6 +111,7 @@ export default function SpotOverlay({ frameAspect, spots, selected, onSelect, on
         <div
           className="absolute inset-0 cursor-crosshair"
           onPointerDown={(e) => {
+            if (e.button !== 0) return;
             const p = uvAt(e);
             onAdd(p.x, p.y);
           }}

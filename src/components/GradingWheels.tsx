@@ -86,6 +86,12 @@ export function Wheel({
     latest.current = g;
     onChange(g);
   };
+  const release = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    setLive(false);
+    onCommit(latest.current);
+  };
 
   const angle = (grade.hue * Math.PI) / 180;
   const kx = 50 + Math.cos(angle) * grade.saturation * 50;
@@ -108,7 +114,7 @@ export function Wheel({
       aria-valuetext={t("tools.grading.wheelValue", { hue: Math.round(grade.hue), saturation: sat })}
       title={t("tools.grading.wheelHint")}
       style={{ width: size, height: size, background: HUE_CONIC }}
-      className="relative shrink-0 cursor-crosshair touch-none rounded-full outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
+      className="data-colour relative shrink-0 cursor-crosshair touch-none rounded-full outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
       onKeyDown={(e) => {
         const big = e.shiftKey ? 10 : 1;
         const g = latest.current;
@@ -140,22 +146,16 @@ export function Wheel({
         onReset(g);
       }}
       onPointerDown={(e) => {
+        // A right-click tinted the photo.
+        if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         dragging.current = true;
         setLive(true);
         emit(fromEvent(e));
       }}
       onPointerMove={(e) => dragging.current && emit(fromEvent(e))}
-      onPointerUp={() => {
-        if (!dragging.current) return;
-        dragging.current = false;
-        setLive(false);
-        onCommit(latest.current);
-      }}
-      onPointerCancel={() => {
-        dragging.current = false;
-        setLive(false);
-      }}
+      onPointerUp={release}
+      onPointerCancel={release}
     >
       {/* A small soft neutral eye at dead centre (zero saturation) — just enough
           to cover where every hue converges, not a grey disc over the wheel. */}
@@ -198,6 +198,14 @@ export default function GradingWheels({ grading, onChange, onCommit }: Props) {
     ...grading,
     [name]: grade,
   });
+  // What a slider last set. A typed value and a double-click change and commit
+  // in one go, before `grading` has caught up, and committed the old value.
+  const latest = useRef(grading);
+  latest.current = grading;
+  const slide = (name: GradeRangeName, patch: Partial<Grade>) => {
+    latest.current = { ...latest.current, [name]: { ...latest.current[name], ...patch } };
+    onChange(latest.current);
+  };
 
   const active = grading[range];
   const touched = (g: Grade) => g.saturation > 0.001 || Math.abs(g.luminance) > 0.001;
@@ -256,8 +264,8 @@ export default function GradingWheels({ grading, onChange, onCommit }: Props) {
                   min={-1}
                   max={1}
                   step={0.01}
-                  onChange={(v) => onChange(withRange(name, { ...grading[name], luminance: v }))}
-                  onCommit={() => onCommit(withRange(name, grading[name]), history("luminance", name))}
+                  onChange={(v) => slide(name, { luminance: v })}
+                  onCommit={() => onCommit(latest.current, history("luminance", name))}
                 />
               </div>
             </div>
@@ -301,8 +309,8 @@ export default function GradingWheels({ grading, onChange, onCommit }: Props) {
             min={-1}
             max={1}
             step={0.01}
-            onChange={(v) => onChange(withRange(range, { ...active, luminance: v }))}
-            onCommit={() => onCommit(withRange(range, active), history("luminance", range))}
+            onChange={(v) => slide(range, { luminance: v })}
+            onCommit={() => onCommit(latest.current, history("luminance", range))}
           />
           <NumberSlider
             label={t("tools.grading.saturation")}
@@ -310,8 +318,8 @@ export default function GradingWheels({ grading, onChange, onCommit }: Props) {
             min={0}
             max={1}
             step={0.01}
-            onChange={(v) => onChange(withRange(range, { ...active, saturation: v }))}
-            onCommit={() => onCommit(withRange(range, active), history("saturation", range))}
+            onChange={(v) => slide(range, { saturation: v })}
+            onCommit={() => onCommit(latest.current, history("saturation", range))}
           />
           <NumberSlider
             label={t("tools.grading.hue")}
@@ -321,8 +329,8 @@ export default function GradingWheels({ grading, onChange, onCommit }: Props) {
             step={1}
             precision={0}
             suffix="°"
-            onChange={(v) => onChange(withRange(range, { ...active, hue: v }))}
-            onCommit={() => onCommit(withRange(range, active), history("hue", range))}
+            onChange={(v) => slide(range, { hue: v })}
+            onCommit={() => onCommit(latest.current, history("hue", range))}
           />
         </>
       )}

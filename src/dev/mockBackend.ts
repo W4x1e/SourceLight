@@ -226,6 +226,12 @@ let historyAt = HISTORY.length - 1;
 let denoiseReady = false;
 /** The edit last handed back, which an erase is added to or taken from. */
 let lastStack = DEFAULT_STACK as unknown as EditStack;
+/** The photo a change to the edit names, refused as the core refuses it when
+ *  that isn't the open one (`check_open` in commands/common.rs). */
+function madeFor(a: Record<string, unknown>): number {
+  if (a.photoId !== openId) throw new Error("another photo is open in Develop now");
+  return openId;
+}
 function developInfo(photoId: number, stack: EditStack) {
   if (photoId !== openId) denoiseReady = false;
   openId = photoId;
@@ -503,17 +509,17 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
   ],
   delete_shoot: () => null,
   // AI noise reduction: a pause standing in for the model, then the Amount.
-  develop_denoise: (a) =>
+  denoise_develop: (a) =>
     new Promise((resolve) =>
       window.setTimeout(() => {
         denoiseReady = true;
         const detail = { ...DEFAULT_STACK.detail, aiDenoise: (a.amount as number | null) ?? 1 };
-        resolve(developInfo(openId, { ...DEFAULT_STACK, detail } as unknown as EditStack));
+        resolve(developInfo(a.photoId as number, { ...DEFAULT_STACK, detail } as unknown as EditStack));
       }, 1500),
     ),
   // The eyedropper: a fixed cooling, as if the picked point were warm.
-  pick_wb_develop: () =>
-    developInfo(openId, { ...DEFAULT_STACK, warmth: -0.32, tint: 0.08 } as unknown as EditStack),
+  pick_wb_develop: (a) =>
+    developInfo(madeFor(a), { ...DEFAULT_STACK, warmth: -0.32, tint: 0.08 } as unknown as EditStack),
   name_face: () => null,
   detach_face: () => 1,
   rename_collection: () => null,
@@ -604,6 +610,8 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
     // A sidecar dated by another editor, to exercise the offer.
     times: (a.photoIds as number[]).slice(0, 1).map((photoId) => ({ photoId, time: "2025-06-14 09:30:00" })),
     verdictsChanged: (a.photoIds as number[]).length > 0 ? 1 : 0,
+    unreadable: 0,
+    firstUnreadable: null,
   }),
   // Sidecars beside a dozen photos, for "Import all" to ask about.
   count_sidecars: () => 12,
@@ -735,25 +743,25 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
   }),
   // Develop: the stack round-trips so sliders move; the canvas is a placeholder.
   open_develop: (a) => developInfo(a.photoId as number, DEFAULT_STACK as unknown as EditStack),
-  set_develop_stack: (a) => developInfo(openId, a.stack as EditStack),
-  reset_develop: () => developInfo(openId, DEFAULT_STACK as unknown as EditStack),
+  set_develop_stack: (a) => developInfo(madeFor(a), a.stack as EditStack),
+  reset_develop: (a) => developInfo(madeFor(a), DEFAULT_STACK as unknown as EditStack),
   // Magic erase: a pause standing in for the model, then one more erase.
-  develop_erase: (a) =>
+  erase_develop: (a) =>
     new Promise((resolve) =>
       window.setTimeout(() => {
         const piece = { fill: "0".repeat(64), x: 0, y: 0, size: 512 };
         const erases = [...(lastStack.erases ?? []), { label: a.label as string, pieces: [piece] }];
-        resolve(developInfo(openId, { ...lastStack, erases }));
+        resolve(developInfo(a.photoId as number, { ...lastStack, erases }));
       }, 1500),
     ),
   develop_prepare_erase: () => null,
   develop_remove_erase: (a) =>
-    developInfo(openId, {
+    developInfo(madeFor(a), {
       ...lastStack,
       erases: (lastStack.erases ?? []).filter((_, i) => i !== (a.index as number)),
     }),
-  undo_develop: () => developInfo(openId, DEFAULT_STACK as unknown as EditStack),
-  redo_develop: () => developInfo(openId, DEFAULT_STACK as unknown as EditStack),
+  develop_undo: (a) => developInfo(madeFor(a), DEFAULT_STACK as unknown as EditStack),
+  redo_develop: (a) => developInfo(madeFor(a), DEFAULT_STACK as unknown as EditStack),
   close_develop: () => null,
   list_luts: () => [
     { name: "PortraitNegative.cube", title: "Portrait Negative", family: "film", blurb: "Warm skin tones and muted greens.", grouped: false, imported: false },
@@ -762,10 +770,11 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
   ],
   list_presets: () => [],
   develop_go_to: (a) => {
+    const photoId = madeFor(a);
     historyAt = a.index as number;
-    return developInfo(openId, DEFAULT_STACK as unknown as EditStack);
+    return developInfo(photoId, DEFAULT_STACK as unknown as EditStack);
   },
-  paste_settings_from: () => developInfo(openId, DEFAULT_STACK as unknown as EditStack),
+  paste_settings_from: (a) => developInfo(madeFor(a), DEFAULT_STACK as unknown as EditStack),
   copy_settings_to: (a) => (a.photoIds as number[]).length,
   // Colours.
   palette_status: () => 0,

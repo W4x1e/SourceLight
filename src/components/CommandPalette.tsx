@@ -9,7 +9,7 @@ import { countryName, localPlaceName } from "../lib/countries";
 import { developShown, useStore, type AppMode } from "../store";
 import { EMPTY_FILTER, isFilterEmpty, normaliseFilter } from "../types";
 import { useHeld, usePresence } from "../lib/usePresence";
-import { scrimOpen } from "../lib/useEscape";
+import { isTextEntry, scrimOpen } from "../lib/useEscape";
 
 /**
  * The command palette, Ctrl+K, and the keys that work anywhere.
@@ -42,8 +42,8 @@ export default function CommandPalette() {
         setOpen(false);
         return;
       }
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      // A slider isn't one: it keeps focus after a drag, and these went dead.
+      if (isTextEntry(e.target)) return;
       if (scrimOpen()) return;
       e.preventDefault();
       runGlobal(action, () => setOpen(true));
@@ -167,11 +167,14 @@ export default function CommandPalette() {
 }
 
 /** Looks for the search box for up to half a second: it mounts a render or
- *  two after switching to Browse. */
+ *  two after switching to Browse, and takes a content search's place once the
+ *  filter without it is committed. Its text is selected, to type over. */
 function focusSearch(tries = 30) {
   const input = document.querySelector<HTMLInputElement>('[data-tour="search"] input');
-  if (input) input.focus();
-  else if (tries > 0) requestAnimationFrame(() => focusSearch(tries - 1));
+  if (input) {
+    input.focus();
+    input.select();
+  } else if (tries > 0) requestAnimationFrame(() => focusSearch(tries - 1));
 }
 
 function goTo(mode: AppMode) {
@@ -205,6 +208,9 @@ function runGlobal(action: ActionId, openPalette: () => void) {
     case "focus-search":
       goTo("browse");
       if (s.searchResults) s.clearSearch();
+      // A content search shows as a banner where the box would be: back into
+      // the box with it, to change.
+      if (s.filter.semantic) s.setFilter({ ...s.filter, semantic: null, search: s.filter.semantic });
       focusSearch();
       break;
     case "add-folder":
@@ -232,16 +238,20 @@ function runGlobal(action: ActionId, openPalette: () => void) {
   }
 }
 
-/** Where the keyboard is: which keymap actions apply right now. */
-function currentContext(): Context {
+/** Where the keyboard is: which keymap actions apply right now. Null in
+ *  Places, which has no keys of its own. */
+function currentContext(): Context | null {
   const s = useStore.getState();
   if (developShown(s)) return "develop";
   if (s.compare) return "compare";
   if (s.lightboxIndex !== null) return "lightbox";
   if (s.mode === "cull") return "cull";
   if (s.mode === "people") return "people";
-  return "library";
+  return s.mode === "places" ? null : "library";
 }
+
+/** The grid's actions that need no photo selected; the rest do nothing without. */
+const WITHOUT_SELECTION = new Set<ActionId>(["undo-verdict", "toggle-filters", "select-all"]);
 
 function buildCommands(people: Person[], places: Place[]): Command[] {
   const s = useStore.getState();
@@ -313,7 +323,8 @@ function buildCommands(people: Person[], places: Place[]): Command[] {
   // The keyboard's actions that apply where you are, each with its key.
   const here = currentContext();
   for (const a of ACTIONS) {
-    if (!a.contexts.includes(here)) continue;
+    if (!here || !a.contexts.includes(here)) continue;
+    if (here === "library" && s.selected.size === 0 && !WITHOUT_SELECTION.has(a.id)) continue;
     out.push({
       id: `key:${a.id}`,
       label: t(a.label),
@@ -325,7 +336,7 @@ function buildCommands(people: Person[], places: Place[]): Command[] {
 
   const show = (filter: typeof EMPTY_FILTER) => {
     goTo("browse");
-    s.setFilter({ ...filter, sort: s.filter.sort ?? "newest" });
+    s.replaceFilter({ ...filter, sort: s.filter.sort ?? "newest" });
   };
   for (const p of people) {
     if (!p.name || p.hidden) continue;

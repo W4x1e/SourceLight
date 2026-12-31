@@ -9,7 +9,10 @@ import { textIsSelected } from "../lib/copyImage";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, fileUrl, fullUrl } from "../lib/api";
 import { useEditedPath } from "../lib/useEditedPath";
-import { useStore, type PhotoPatch } from "../store";
+import { keepingVerdicts, useStore, type PhotoPatch } from "../store";
+import { sameIds } from "../lib/gridRows";
+import { errorText } from "../lib/aiReady";
+import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
 import LightboxFaces from "./LightboxFaces";
 import ZoomableImage, {
@@ -20,6 +23,7 @@ import ZoomableImage, {
 import { COLOR_LABELS } from "../types";
 import { formatNumber, t } from "../i18n";
 import { tagName } from "../i18n/tags";
+import { describePhotoTime } from "../lib/captureTime";
 import { sentenceCase } from "../lib/format";
 import { localPlaceName } from "../lib/countries";
 import { comboToLabel, resolveAction, type ActionId } from "../lib/keymap";
@@ -55,6 +59,9 @@ export default function Lightbox() {
   // else the same set the grid shows (search results when searching).
   const scoped = useStore((s) => s.lightboxSet);
   const photos = useStore((s) => s.lightboxSet ?? s.searchResults ?? s.photos);
+  // Whether it opened on a workspace's own set: `onMutated` gives the grid's
+  // one of its own to hold still, which is not that.
+  const [ownSet] = useState(scoped !== null);
   // Only rendered while `lightboxIndex` is non-null, so the fallback is unreachable.
   const index = useStore((s) => s.lightboxIndex) ?? 0;
   const openLightbox = useStore((s) => s.openLightbox);
@@ -84,11 +91,13 @@ export default function Lightbox() {
     void reload();
     const set = useStore.getState().lightboxSet;
     if (!set) return;
-    void api.getPhotosByIds(set.map((p) => p.id)).then((fresh) => {
-      const byId = new Map(fresh.map((p) => [p.id, p]));
+    void keepingVerdicts(async (land) => {
+      const fresh = await api.getPhotosByIds(set.map((p) => p.id));
+      const byId = new Map(land(fresh).map((p) => [p.id, p]));
       // Only if the Lightbox is still on this set.
-      if (useStore.getState().lightboxSet === set) {
-        useStore.setState({ lightboxSet: set.map((p) => byId.get(p.id) ?? p) });
+      const now = useStore.getState().lightboxSet;
+      if (now && sameIds(now, set)) {
+        useStore.setState({ lightboxSet: now.map((p) => byId.get(p.id) ?? p) });
       }
     });
   }, [reload]);
@@ -164,7 +173,8 @@ export default function Lightbox() {
       else if (action === "copy-image") {
         if (textIsSelected()) return;
         void useStore.getState().copyImage(photo.id);
-      } else if (action === "toggle-zoom") zoomRef.current?.toggle();
+      } else if (action === "delete-photo") void deletePhotos([photo]);
+      else if (action === "toggle-zoom") zoomRef.current?.toggle();
       else if (action === "toggle-peaking") useStore.getState().togglePeaking("lightbox");
       else if (action === "cycle-grid") useStore.getState().cycleGrid("lightbox");
       else if (action.startsWith("rate-")) applyVerdict(photo.id, { rating: Number(action.slice(5)) });
@@ -178,7 +188,7 @@ export default function Lightbox() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, photos.length, photo, onClose, onIndexChange, applyVerdict, openDevelop]);
+  }, [index, photos.length, photo, onClose, onIndexChange, applyVerdict, openDevelop, deletePhotos]);
 
   // Tab stays in the Lightbox, and focus goes back to the grid on close.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -189,7 +199,12 @@ export default function Lightbox() {
   const addTag = async () => {
     const name = newTag.trim();
     if (!name) return;
-    await api.addTag([photo.id], name, "subject");
+    try {
+      await api.addTag([photo.id], name, "subject");
+    } catch (e) {
+      toast(errorText(e), "error");
+      return;
+    }
     setNewTag("");
     onMutated();
   };
@@ -341,7 +356,7 @@ export default function Lightbox() {
           {/* Similar shows its results in the Browse grid, so it is left out
               where the Lightbox was opened from People or Places on a set of
               their own: it would close this and change a grid you can't see. */}
-          {!scoped && (
+          {!ownSet && (
             <button
               onClick={() => void findSimilar(photo.id, photo.filename)}
               className="btn-solid shrink-0 gap-1.5 text-caption"
@@ -404,7 +419,7 @@ export default function Lightbox() {
                 }
                 aria-label={t(c.nameKey)}
                 aria-pressed={photo.colorLabel === c.value}
-                className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+                className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                   photo.colorLabel === c.value ? "border-ink ring-2 ring-accent" : "border-black/30"
                 }`}
                 style={{ backgroundColor: c.hex }}
@@ -414,7 +429,7 @@ export default function Lightbox() {
           </div>
 
           <div className="section-label px-0">{t("viewer.lightbox.capture")}</div>
-          <Row label={t("viewer.lightbox.date")} value={photo.captureDate?.replace(" ", " · ")} />
+          <Row label={t("viewer.lightbox.date")} value={describePhotoTime(photo.captureDate)} />
           <Row label={t("viewer.lightbox.camera")} value={photo.camera} />
           <Row label={t("viewer.lightbox.lens")} value={photo.lens} />
           <Row label={t("viewer.lightbox.iso")} value={photo.iso} />
@@ -448,10 +463,12 @@ export default function Lightbox() {
               </span>
             </div>
           ) : (
-            <Row
-              label={t("viewer.lightbox.focus")}
-              value={<span className="text-faint">{t("viewer.lightbox.notScored")}</span>}
-            />
+            photo.sharpness == null && (
+              <Row
+                label={t("viewer.lightbox.focus")}
+                value={<span className="text-faint">{t("viewer.lightbox.notScored")}</span>}
+              />
+            )
           )}
           <Row
             label={t("viewer.lightbox.faces")}
@@ -523,7 +540,7 @@ export default function Lightbox() {
               <span key={s} className="chip">
                 {sentenceCase(tagName(s))}
                 <button
-                  onClick={() => api.removeTag([photo.id], s).then(onMutated)}
+                  onClick={() => api.removeTag([photo.id], s).then(onMutated, (e) => toast(errorText(e), "error"))}
                   className="chip-x"
                   aria-label={t("viewer.lightbox.removeTag", { tag: tagName(s) })}
                 >

@@ -944,7 +944,9 @@ pub fn run(
                 let there = held
                     .entry(dir.clone())
                     .or_insert_with(|| quick_hashes_in(&dir));
-                if there.contains(&f.hash) {
+                // By the clock as it was too, or every photo went on the
+                // backup a second time after daylight saving began or ended.
+                if already_have(f, &|h| there.contains(h)) {
                     continue;
                 }
                 let seq = if opts.rename.contains("{seq}") {

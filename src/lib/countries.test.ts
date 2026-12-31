@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../i18n";
 import { countryName, localPlaceName } from "./countries";
@@ -6,11 +7,6 @@ import { COUNTRY_CODES } from "./countryCodes";
 afterEach(() => setLocale("en"));
 
 describe("countryName", () => {
-  it("is the English name in English", async () => {
-    await setLocale("en");
-    expect(countryName("Germany")).toBe("Germany");
-  });
-
   it("names a country in the interface language", async () => {
     await setLocale("de");
     expect(countryName("Germany")).toBe("Deutschland");
@@ -26,8 +22,13 @@ describe("countryName", () => {
   });
 
   it("covers the core's whole country table", () => {
-    expect(Object.keys(COUNTRY_CODES).length).toBeGreaterThan(240);
-    expect(COUNTRY_CODES["United Kingdom"]).toBe("GB");
+    // `countryCodes.ts` is generated from this file, by hand.
+    const core = readFileSync("src-tauri/resources/geo/countries.tsv", "utf8")
+      .split(/\r?\n/)
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => l.split("\t"));
+    expect(core.length).toBeGreaterThan(240);
+    expect(COUNTRY_CODES).toEqual(Object.fromEntries(core.map(([code, name]) => [name, code])));
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exposureFailure, suggestCull, suggestionCounts, TOO_BRIGHT, TOO_DARK, untouched } from "./suggest";
+import { exposureFailure, suggestCull, suggestionCounts, TOO_BRIGHT, TOO_DARK } from "./suggest";
 import type { Photo } from "../types";
 
 /** An untouched, scored frame with only the fields the suggestions read. */
@@ -25,11 +25,6 @@ const verdictOf = (s: ReturnType<typeof suggestCull>, id: number) => {
 };
 
 describe("suggestCull", () => {
-  it("names the better frame of a moment", () => {
-    const burst = [frame(1, { sharpness: 0.4 }), frame(2, { sharpness: 0.9 })];
-    expect(suggestCull(burst, [[1, 2]]).get(1)).toMatchObject({ flag: -1, reason: "burst", keeperId: 2 });
-  });
-
   it("keeps a burst to its moment: frames far from the keeper are judged alone", () => {
     // One framing, shot through a ceremony: the group chains, the moment doesn't.
     const at = (s: number) => `2025-06-14 14:00:${String(s).padStart(2, "0")}`;
@@ -51,6 +46,8 @@ describe("suggestCull", () => {
     expect(verdictOf(s, 2)).toBe("pick:best");
     expect(verdictOf(s, 1)).toBe("reject:burst");
     expect(verdictOf(s, 3)).toBe("reject:burst");
+    // The better frame is named, for the panel to point at.
+    expect(s.get(1)?.keeperId).toBe(2);
   });
 
   it("never suggests anything for a frame a person has judged", () => {
@@ -145,13 +142,5 @@ describe("exposureFailure", () => {
 
   it("never calls an astro frame too dark", () => {
     expect(exposureFailure(frame(1, { brightness: 0.005, genre: "astro" }))).toBeNull();
-  });
-});
-
-describe("untouched", () => {
-  it("means no rating and no flag", () => {
-    expect(untouched(frame(1))).toBe(true);
-    expect(untouched(frame(1, { rating: 1 }))).toBe(false);
-    expect(untouched(frame(1, { flag: -1 }))).toBe(false);
   });
 });

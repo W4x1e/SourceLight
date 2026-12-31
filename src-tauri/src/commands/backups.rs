@@ -70,11 +70,14 @@ pub(crate) fn restore_newest_backup(
     Ok(good)
 }
 
-/// Restarts the app, for a staged restore to take effect.
+/// Restarts the app, for a staged restore to take effect. Asked for rather
+/// than done here: `restart` on the main thread, where this runs, ends the
+/// process without the exit event, and the next launch then said the app had
+/// closed unexpectedly.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn restart_app(app: AppHandle) {
-    app.restart();
+    app.request_restart();
 }
 
 /// Staged rather than applied, because the app is holding the database open

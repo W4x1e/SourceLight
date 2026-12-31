@@ -85,6 +85,14 @@ export function exportOptions(s: ExportSettings, metadata: Required<MetadataChoi
   };
 }
 
+/** What a watermark that is switched on still lacks, so would be left off the
+ *  file; null when it is off or ready. */
+export function watermarkLacks(s: ExportSettings): "logo" | "text" | "font" | null {
+  if (s.wmMode === "image") return s.wmImage.imagePath ? null : "logo";
+  if (s.wmMode !== "text") return null;
+  return !s.wmText.text.trim() ? "text" : s.wmText.fontPath ? null : "font";
+}
+
 /** The rename pattern a batch sends, numbering included; null for none. */
 export function renamePattern(s: ExportSettings): string | null {
   const rename = s.rename.trim();

@@ -616,8 +616,12 @@ pub(crate) fn set_ai_settings(
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn turn_ai_on(state: State<'_, AppState>) -> Result<(), String> {
-    let conn = state.conn()?;
-    let before = db::get_setting(&conn, "ai_before_off")
+    turn_on(&state.conn()?)
+}
+
+/// [`turn_ai_on`]'s work on the settings.
+fn turn_on(conn: &Connection) -> Result<(), String> {
+    let before = db::get_setting(conn, "ai_before_off")
         .map_err(err)?
         .unwrap_or_default();
     let (provider, model) = before.split_once('|').unwrap_or(("builtin", ""));
@@ -628,8 +632,8 @@ pub(crate) fn turn_ai_on(state: State<'_, AppState>) -> Result<(), String> {
         tagger::Provider::None | tagger::Provider::Vision => (tagger::Provider::Builtin, ""),
         other => (other, model),
     };
-    db::set_setting(&conn, "ai_provider", provider.as_str()).map_err(err)?;
-    db::set_setting(&conn, "ai_model", model.trim()).map_err(err)
+    db::set_setting(conn, "ai_provider", provider.as_str()).map_err(err)?;
+    db::set_setting(conn, "ai_model", model.trim()).map_err(err)
 }
 
 #[tauri::command]
@@ -987,6 +991,21 @@ pub(crate) async fn local_vlm_storage(
     })
 }
 
+/// Puts the built-in tagger back where the vision model is the provider, and
+/// where it is what switching AI back on would restore: removed while AI was
+/// off, it came back with the switch and downloaded again unasked.
+fn leave_descriptions(conn: &Connection) -> Result<(), String> {
+    let builtin = tagger::Provider::Builtin.as_str();
+    for key in ["ai_provider", "ai_before_off"] {
+        let stored = db::get_setting(conn, key).map_err(err)?.unwrap_or_default();
+        let provider = stored.split('|').next().unwrap_or_default();
+        if tagger::Provider::parse(provider) == tagger::Provider::Vision {
+            db::set_setting(conn, key, builtin).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
 /// Turns detailed descriptions off and deletes what they downloaded: stops the
 /// server, removes the runtime and the vision models. Descriptions already
 /// written stay in the catalogue and stay searchable; tagging carries on with
@@ -995,18 +1014,7 @@ pub(crate) async fn local_vlm_storage(
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn remove_local_vlm(state: State<'_, AppState>) -> Result<(), String> {
-    {
-        let conn = state.conn()?;
-        if tagger::Provider::parse(
-            &db::get_setting(&conn, "ai_provider")
-                .map_err(err)?
-                .unwrap_or_default(),
-        ) == tagger::Provider::Vision
-        {
-            db::set_setting(&conn, "ai_provider", tagger::Provider::Builtin.as_str())
-                .map_err(err)?;
-        }
-    }
+    leave_descriptions(&state.conn()?)?;
     stop_vlm_server(&state);
     // The process needs a moment to release its files on Windows.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -1019,4 +1027,30 @@ pub(crate) async fn remove_local_vlm(state: State<'_, AppState>) -> Result<(), S
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Detailed descriptions removed while AI is off stay removed when it is
+    /// switched on; switched off and on alone, they come back.
+    #[test]
+    fn removed_descriptions_do_not_come_back_with_the_switch() {
+        let conn = db::open_memory().unwrap();
+        let provider = || db::get_setting(&conn, "ai_provider").unwrap().unwrap();
+        let off = || {
+            db::set_setting(&conn, "ai_before_off", "vision|qwen3-vl-4b").unwrap();
+            db::set_setting(&conn, "ai_provider", "none").unwrap();
+        };
+        off();
+        turn_on(&conn).unwrap();
+        assert_eq!(provider(), "vision");
+
+        off();
+        leave_descriptions(&conn).unwrap();
+        assert_eq!(provider(), "none", "removing them does not switch AI on");
+        turn_on(&conn).unwrap();
+        assert_eq!(provider(), "builtin");
+    }
 }

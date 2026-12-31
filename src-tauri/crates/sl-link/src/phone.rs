@@ -30,6 +30,33 @@ pub struct PairedDesktop {
     pub relay: Option<String>,
 }
 
+impl PairedDesktop {
+    /// This desktop as it introduced itself just now. What it doesn't say
+    /// stays: an older one gives no addresses, and one that has just started
+    /// may not have reached its relay yet.
+    pub fn updated(&self, now: &Greeting) -> PairedDesktop {
+        PairedDesktop {
+            id: self.id.clone(),
+            name: now.name.clone(),
+            addrs: if now.addrs.is_empty() {
+                self.addrs.clone()
+            } else {
+                now.addrs.clone()
+            },
+            relay: now.relay.clone().or_else(|| self.relay.clone()),
+        }
+    }
+}
+
+/// A desktop's answer to [`Session::hello`]: its name, and where to find it
+/// next time ([`PairedDesktop::updated`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Greeting {
+    pub name: String,
+    pub addrs: Vec<String>,
+    pub relay: Option<String>,
+}
+
 /// A running phone end.
 pub struct Phone {
     endpoint: Endpoint,
@@ -46,7 +73,7 @@ impl Phone {
         relay: Relay,
         test: TestOptions,
     ) -> Result<Self, LinkError> {
-        let endpoint = bind(&secret_key, &relay, Vec::new(), &test).await?;
+        let endpoint = bind(&secret_key, &relay, Vec::new(), None, &test).await?;
         Ok(Phone { endpoint })
     }
 
@@ -145,8 +172,8 @@ impl Session {
         Ok(read_frame(&mut recv).await?)
     }
 
-    /// Introduces this phone. Returns the desktop's current name.
-    pub async fn hello(&self, app_version: &str, device_name: &str) -> Result<String, LinkError> {
+    /// Introduces this phone. Returns the desktop's name and addresses now.
+    pub async fn hello(&self, app_version: &str, device_name: &str) -> Result<Greeting, LinkError> {
         let request = Request::Hello {
             protocol: PROTOCOL_VERSION,
             app_version: app_version.to_string(),
@@ -156,11 +183,17 @@ impl Session {
             Response::Welcome {
                 protocol,
                 desktop_name,
+                addrs,
+                relay,
             } => {
                 if protocol < PROTOCOL_VERSION {
                     return Err(LinkError::Refused(Refusal::UpdateDesktop));
                 }
-                Ok(desktop_name)
+                Ok(Greeting {
+                    name: desktop_name,
+                    addrs,
+                    relay,
+                })
             }
             Response::Refused { reason } => Err(LinkError::Refused(reason)),
             other => Err(LinkError::Protocol(format!(

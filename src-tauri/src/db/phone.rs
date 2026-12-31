@@ -9,6 +9,8 @@ pub struct ChangePage {
     pub rows: Vec<crate::phone_link::PhoneRow>,
     /// Deleted, missing, or a copy (phones show originals only).
     pub removed: Vec<i64>,
+    /// Those of them that are deleted.
+    pub deleted: Vec<i64>,
     /// The cursor to ask from next.
     pub next: i64,
     pub more: bool,
@@ -22,19 +24,23 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
     let head: i64 = conn.query_row("SELECT seq FROM sync_clock WHERE id = 1", [], |r| r.get(0))?;
     let mut stmt = conn.prepare(
         "SELECT seq, id, gone, filename, capture_date, width, height, orientation,
-                rating, flag, variant, missing, path, develop_settings
+                rating, flag, variant, missing, path, develop_settings,
+                thumb_path, preview_path
          FROM (
              SELECT sync_seq AS seq, id, 0 AS gone, filename, capture_date, width, height,
-                    orientation, rating, flag, variant, missing, path, develop_settings
+                    orientation, rating, flag, variant, missing, path, develop_settings,
+                    thumb_path, preview_path
              FROM photos WHERE sync_seq > ?1
              UNION ALL
-             SELECT seq, photo_id, 1, '', NULL, 0, 0, 1, 0, 0, 0, 0, '', NULL
+             SELECT seq, photo_id, 1, '', NULL, 0, 0, 1, 0, 0, 0, 0, '', NULL,
+                    NULL, NULL
              FROM sync_deleted WHERE seq > ?1
          )
          ORDER BY seq LIMIT ?2",
     )?;
     let mut rows = Vec::new();
     let mut removed = Vec::new();
+    let mut deleted = Vec::new();
     let mut next = since;
     let mut seen = 0u32;
     let mut more = false;
@@ -53,6 +59,9 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
         let missing: bool = r.get(11)?;
         if gone || variant > 0 || missing {
             removed.push(id);
+            if gone {
+                deleted.push(id);
+            }
             continue;
         }
         let (w, h): (i64, i64) = (r.get(5)?, r.get(6)?);
@@ -66,6 +75,8 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
         };
         let path: String = r.get(12)?;
         let settings: Option<String> = r.get(13)?;
+        let thumb: Option<String> = r.get(14)?;
+        let preview: Option<String> = r.get(15)?;
         rows.push(crate::phone_link::PhoneRow {
             id,
             filename: r.get(3)?,
@@ -76,11 +87,13 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
             flag: r.get::<_, i64>(9)?.clamp(-1, 1) as i8,
             edit_tag: crate::phone_link::edit_tag(settings.as_deref()),
             edit_on: crate::phone_link::edit_on(&path, settings.as_deref()),
+            image_tag: crate::phone_link::image_tag(thumb.as_deref(), preview.as_deref()),
         });
     }
     Ok(ChangePage {
         rows,
         removed,
+        deleted,
         next,
         more,
         head,

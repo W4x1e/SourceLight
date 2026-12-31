@@ -55,6 +55,36 @@ pub(crate) fn beyond_undo<T>(
     result
 }
 
+/// [`beyond_undo`] for a change that only knows afterwards how many photos it
+/// touched: `n` reads it from the result.
+pub(crate) fn beyond_undo_by<T>(
+    state: &AppState,
+    what: &str,
+    result: Result<T, String>,
+    n: impl Fn(&T) -> usize,
+) -> Result<T, String> {
+    let touched = result.as_ref().map_or(0, n);
+    beyond_undo(state, what, touched, result)
+}
+
+/// [`beyond_undo`] for a change to a keyword or a place itself, whichever
+/// photos have it.
+pub(crate) fn beyond_undo_named<T>(
+    state: &AppState,
+    label: &str,
+    result: Result<T, String>,
+) -> Result<T, String> {
+    if result.is_ok() {
+        push_undo(
+            state,
+            UndoStep::Beyond {
+                label: label.to_string(),
+            },
+        );
+    }
+    result
+}
+
 /// Formats an error for the UI, **including its cause chain**.
 ///
 /// `to_string()` on an `anyhow::Error` prints only the outermost context and
@@ -103,6 +133,7 @@ pub(crate) fn with_develop<T>(
     // Develop call then failed until a restart. The state it left is
     // dropped — outside the lock, since dropping a direct surface waits on
     // the GPU — and made afresh below: the edits are in the catalogue.
+    let mut histories = Vec::new();
     let mut guard = match state.develop.lock() {
         Ok(guard) => guard,
         Err(poisoned) => {
@@ -116,11 +147,27 @@ pub(crate) fn with_develop<T>(
             state.develop.lock().map_err(|_| "develop state poisoned")?
         }
     };
+    // One on a graphics device that has gone (a driver update or reset) can't
+    // draw again either: made afresh too, on a new device.
+    if guard.as_ref().is_some_and(|dev| dev.gpu().is_lost()) {
+        eprintln!("develop: the graphics device was lost; starting the editor afresh");
+        let mut broken = guard.take();
+        // The page opens its photo again when it finds none open, and Undo
+        // still has its steps.
+        histories = broken
+            .as_mut()
+            .map(|dev| dev.take_histories())
+            .unwrap_or_default();
+        drop(guard);
+        drop(broken);
+        guard = state.develop.lock().map_err(|_| "develop state poisoned")?;
+    }
     if guard.is_none() {
         let presenter = Box::new(present::readback::ReadbackPresenter::new());
         let mut created = develop::DevelopState::new(presenter).map_err(err)?;
         created.set_luts_dir(ensure_luts_dir(state));
         created.set_fills_dir(fills_dir(state));
+        created.set_histories(histories);
         eprintln!("develop: {}", created.describe());
         *guard = Some(created);
     }
@@ -206,6 +253,35 @@ pub(crate) fn ensure_luts_dir(state: &AppState) -> PathBuf {
         eprintln!("luts: could not seed built-in pack: {e}");
     }
     dir
+}
+
+/// What a change to the edit is refused with when the photo it was made for is
+/// no longer the one open. The page knows it by this text (store/develop.ts).
+pub(crate) const OTHER_PHOTO_OPEN: &str = "another photo is open in Develop now";
+
+/// Refuses a change made for photo `made_for` unless that is the one `open`.
+/// Ask under the develop lock, in
+/// the same turn as the change: that is where one photo is swapped for the next.
+pub(crate) fn check_open(open: Option<i32>, made_for: i32) -> Result<(), String> {
+    if open == Some(made_for) {
+        Ok(())
+    } else {
+        Err(OTHER_PHOTO_OPEN.to_string())
+    }
+}
+
+/// Changes the open photo's edit with `change` and saves it, refusing a change
+/// made for another photo ([`check_open`]).
+pub(crate) fn edit_open(
+    state: &AppState,
+    made_for: i32,
+    change: impl FnOnce(&mut develop::DevelopState) -> Result<develop::DevelopInfo, String>,
+) -> Result<develop::DevelopInfo, String> {
+    let info = with_develop(state, |dev| {
+        check_open(dev.open_photo_id(), made_for)?;
+        change(dev)
+    })?;
+    persist_develop(state, info)
 }
 
 /// Writes the open photo's current edit to the catalogue and passes the info
@@ -297,5 +373,20 @@ pub(crate) fn wait_while_developing(state: &AppState, cancel: &jobs::CancelToken
         && !cancel.is_cancelled()
     {
         std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The next photo is swapped in while the page still shows the last one.
+    /// A slider let go then belongs to the last one, and is refused rather
+    /// than put, with the whole of that photo's edit, on the next.
+    #[test]
+    fn a_change_made_for_another_photo_is_refused() {
+        assert_eq!(check_open(Some(1), 1), Ok(()));
+        assert_eq!(check_open(Some(2), 1), Err(OTHER_PHOTO_OPEN.to_string()));
+        assert_eq!(check_open(None, 1), Err(OTHER_PHOTO_OPEN.to_string()));
     }
 }

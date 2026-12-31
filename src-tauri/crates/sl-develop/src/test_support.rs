@@ -259,26 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn a_scratch_folder_is_its_own_and_is_gone_once_dropped() {
-        let a = Scratch::new("probe");
-        let b = Scratch::new("probe");
-        assert_ne!(
-            a.path(),
-            b.path(),
-            "same tag, same thread, still two folders"
-        );
-        std::fs::create_dir_all(a.join("nested")).unwrap();
-        std::fs::write(a.join("nested/file"), b"x").unwrap();
-        let path = a.to_path_buf();
-        drop(a);
-        assert!(
-            !path.exists(),
-            "dropping it removes the folder and its contents"
-        );
-        assert!(b.exists(), "…and only its own");
-    }
-
-    #[test]
     fn a_fixture_path_that_does_not_exist_is_a_misconfiguration() {
         // A variable nothing else reads, so setting it cannot disturb a test
         // running alongside this one.

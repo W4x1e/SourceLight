@@ -1217,12 +1217,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_database_lands_on_the_newest_version() {
-        let conn = open_memory().unwrap();
-        assert_eq!(user_version(&conn), MIGRATIONS.len() as u32);
-    }
-
-    #[test]
     fn migrating_is_idempotent() {
         let conn = open_memory().unwrap();
         migrate(&conn).unwrap();

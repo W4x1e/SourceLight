@@ -4,7 +4,7 @@ import { ensureAi } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
 import { describePeopleRun, findPeople, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
-import { scrimOpen, useEscape } from "../lib/useEscape";
+import { scrimOpen, useEscape, useModal } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { Icon } from "../lib/icons";
 import { confirm, toast } from "../lib/dialogs";
@@ -249,7 +249,8 @@ function MatchReview({
     };
   }, [a.id, b.id]);
 
-  useEscape(!closing, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(!closing, card, onClose);
   useEffect(() => {
     if (closing) return;
     const onKey = (e: KeyboardEvent) => {
@@ -274,7 +275,9 @@ function MatchReview({
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="match-review-title"
         className="anim-card flex max-h-[calc(100vh-4rem)] w-full max-w-[640px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >
@@ -407,7 +410,8 @@ function FaceReview({
   // A page at a time: thousands of faces mounted at once froze the
   // sheet for someone in most of the library.
   const [shownCount, setShownCount] = useState(FACE_PAGE);
-  useEscape(true, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, onClose);
   const single = faces.length <= 1;
   const q = query.trim().toLocaleLowerCase();
   // Same name first — the likeliest answer — then named people, then by size.
@@ -422,7 +426,9 @@ function FaceReview({
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="face-review-title"
         className="anim-card flex max-h-[min(720px,calc(100vh-4rem))] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >
@@ -609,17 +615,29 @@ export default function PeopleWorkspace() {
   // The person whose photos are showing, in place of the page of people.
   const [viewing, setViewing] = useState<{ title: string; filter: PhotoFilter } | null>(null);
 
-  // Suggestions are worked out off the main thread, so after two quick
-  // changes the older answer can arrive last; only the latest is kept.
+  // Both are worked out off the main thread, so after two quick changes the
+  // older answer can arrive last; only the latest is kept.
   const loads = useRef(0);
   const load = useCallback(async () => {
     const mine = ++loads.current;
-    setPeople(await api.listPeople().catch(() => []));
+    const found = await api.listPeople().catch(() => []);
+    if (mine === loads.current) setPeople(found);
     setStatus(await api.facesStatus().catch(() => null));
     const suggestions = await api.peopleSuggestions().catch(() => []);
     if (mine === loads.current) setSuggestions(suggestions);
   }, []);
   useEffect(() => void load(), [load]);
+  // Browse comes back as it was, with the names and people of before: one
+  // merged away was still offered in its rail, and led to nothing.
+  useEffect(
+    () => () => {
+      if (loads.current < 2) return;
+      const s = useStore.getState();
+      if (s.filter.personIds?.length) void s.reload();
+      else void s.refreshExtraFacets();
+    },
+    [],
+  );
   const backlog = peopleBacklog(status);
 
   const group = useCallback(
@@ -708,7 +726,12 @@ export default function PeopleWorkspace() {
 
   /** The yes: recognising starts, fetching the recogniser first. */
   const turnOn = async () => {
-    await api.setPeopleEnabled(true);
+    try {
+      await api.setPeopleEnabled(true);
+    } catch (e) {
+      toast(String(e), "error");
+      return;
+    }
     setPeopleOn(true);
     autoStarted.current = true;
     await run();
@@ -759,6 +782,9 @@ export default function PeopleWorkspace() {
     try {
       await api.resetFaces();
       await load();
+    } catch (e) {
+      toast(String(e), "error");
+      return;
     } finally {
       setBusy(null);
     }
@@ -769,7 +795,12 @@ export default function PeopleWorkspace() {
   const rename = async (p: Person) => {
     const name = (names[p.id] ?? p.name ?? "").trim();
     if (name === (p.name ?? "")) return;
-    await api.setPersonName(p.id, name);
+    try {
+      await api.setPersonName(p.id, name);
+    } catch (e) {
+      toast(String(e), "error");
+      return;
+    }
     // A name someone else already has is usually the same person split in
     // two — but not always, so it is a question, never a merge by name.
     const namesake = (people ?? [])

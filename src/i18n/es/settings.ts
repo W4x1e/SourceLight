@@ -258,7 +258,7 @@ export default {
   "settings.aiReady.notReady": "La IA local aún no está lista.",
   // Translated 2026-10-01 (machine; native review owed).
   "settings.activity.step.palette": "Leyendo colores",
-  "settings.activity.readSidecars.title": { one: "¿Leer el sidecar de {count} foto?", other: "¿Leer los sidecars de {count} fotos?" },
+  "settings.activity.readSidecars.title": { one: "¿Leer el archivo auxiliar de {count} foto?", other: "¿Leer los archivos auxiliares de {count} fotos?" },
   "settings.activity.readSidecars.message": "Las valoraciones, etiquetas de color, indicadores, títulos y derechos de los archivos auxiliares sustituyen a los de aquí, incluidos los que hayas cambiado desde entonces. Las palabras clave, los nombres y los pies de foto se añaden. Antes se hace una copia de seguridad del catálogo, y Deshacer restaura las valoraciones, etiquetas e indicadores.",
   "settings.activity.readSidecars.confirm": "Leer y sustituir",
   "settings.ai.apps.title": "Apps de IA",

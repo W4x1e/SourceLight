@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::common::{count, err, push_undo};
 use crate::models::{ScanProgress, XmpImport};
+use crate::sync::lock_recover;
 use crate::{
     backup, db, export, fsutil, jobs, models, shell, xmp, AppState, UndoStep, VerdictChange,
 };
@@ -69,8 +70,9 @@ fn verdicts_in_chunks(
 
 /// Reads the sidecars of the given photos (empty = the whole library) into the
 /// catalogue — see [`db::import_xmp_meta`] for what each field does. A missing
-/// or unreadable sidecar is skipped, not an error — most photos will not have
-/// one. A virtual copy reads its original's, which is the file's.
+/// sidecar is skipped — most photos will not have one — and one that can't be
+/// read is counted and the first named, as writing them does. A virtual copy
+/// reads its original's, which is the file's.
 ///
 /// A sidecar is the authority on rating, label and flag, so reading one
 /// overwrites the catalogue's — across a whole library, a month of culling
@@ -86,7 +88,13 @@ pub(crate) fn import_xmp(
 ) -> Result<XmpImport, String> {
     let mut conn = state.conn()?;
     let run = |total| SidecarRun::start(&app, &state, total);
-    let (out, change) = read_sidecars(&mut conn, &state.db_path, &photo_ids, run)?;
+    let (out, change) = read_sidecars(
+        &mut conn,
+        &state.db_path,
+        &photo_ids,
+        &state.people_edit,
+        run,
+    )?;
     if let Some(change) = change {
         push_undo(&state, UndoStep::Verdicts(change));
     }
@@ -178,10 +186,14 @@ impl Drop for SidecarRun {
 
 /// [`import_xmp`]'s work, with the catalogue it backs up named by `db_path`:
 /// what was read, and the verdicts it replaced as one undoable change.
+/// `people_edit` is held for each photo's names and for the regroup, not
+/// throughout: a library's worth takes minutes, and an edit in People waits
+/// for it.
 fn read_sidecars(
     conn: &mut rusqlite::Connection,
     db_path: &Path,
     photo_ids: &[i32],
+    people_edit: &std::sync::Mutex<()>,
     run: impl FnOnce(usize) -> Result<SidecarRun, String>,
 ) -> Result<(XmpImport, Option<VerdictChange>), String> {
     let ids = db::sidecar_photos(conn, photo_ids).map_err(err)?;
@@ -209,12 +221,15 @@ fn read_sidecars(
         let Some(path) = existing_sidecar(&photo.path, &mut stems) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        match xmp::read(&text) {
+        let sidecar = std::fs::read_to_string(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| xmp::read(&text));
+        match sidecar {
             Ok(sidecar) => {
-                let people = db::import_xmp_meta(conn, id, &sidecar).map_err(err)?;
+                let people = {
+                    let _no_regroup = lock_recover(people_edit);
+                    db::import_xmp_meta(conn, id, &sidecar).map_err(err)?
+                };
                 if let Some(t) = db::sidecar_time_offer(conn, &photo, &sidecar).map_err(err)? {
                     out.times.push(t);
                 }
@@ -223,12 +238,18 @@ fn read_sidecars(
                 out.kept += people.kept;
                 regroup |= people.regroup;
             }
-            Err(e) => eprintln!("skipping malformed sidecar {}: {e}", path.display()),
+            Err(e) => {
+                eprintln!("skipping unreadable sidecar {}: {e:#}", path.display());
+                out.unreadable += 1;
+                out.first_unreadable
+                    .get_or_insert_with(|| format!("{}: {e:#}", sidecar_name(&path)));
+            }
         }
     }
     // Faces linked to someone by name join them on a regroup — one, however
     // many there were.
     if regroup {
+        let _no_edits = lock_recover(people_edit);
         db::regroup_people(conn).map_err(err)?;
     }
     // What the sidecars replaced, as one undoable change.
@@ -419,6 +440,41 @@ mod tests {
         );
     }
 
+    /// A sidecar that can't be read, not UTF-8 or not XML, is counted and
+    /// the first named, not passed over as if it weren't there.
+    #[test]
+    fn sidecars_that_cannot_be_read_are_reported() {
+        let dir = crate::test_support::Scratch::new("lib-unreadable-sidecars");
+        let db_path = dir.join("library.db");
+        let mut conn = db::open(&db_path).unwrap();
+        let sidecars: [(&str, Option<&[u8]>); 4] = [
+            ("a", Some(b"\xff\xfe<\0x\0")),
+            ("b", Some(b"<x:xmpmeta><unclosed></x:xmpmeta>")),
+            ("c", None),
+            ("d", Some(b"<x/>")),
+        ];
+        for (id, (stem, sidecar)) in (1..).zip(sidecars) {
+            let photo = dir.join(format!("{stem}.ARW"));
+            std::fs::write(&photo, "raw").unwrap();
+            conn.execute(
+                "INSERT INTO photos (id, path, filename, file_hash, indexed_at)
+                 VALUES (?1, ?2, ?3, 'h', 'x')",
+                rusqlite::params![id, photo.to_string_lossy(), format!("{stem}.ARW")],
+            )
+            .unwrap();
+            if let Some(bytes) = sidecar {
+                std::fs::write(dir.join(format!("{stem}.xmp")), bytes).unwrap();
+            }
+        }
+        let (read, _) = read_sidecars(&mut conn, &db_path, &[], &Default::default(), |_| {
+            Ok(SidecarRun::quiet())
+        })
+        .unwrap();
+        assert_eq!((read.read, read.unreadable), (1, 2));
+        let first = read.first_unreadable.unwrap();
+        assert!(first.starts_with("a.xmp: "), "{first}");
+    }
+
     /// Reading sidecars across several photos backs the catalogue up first and
     /// records what it overwrote as one undoable change; a photo whose
     /// verdicts it left alone isn't in it.
@@ -446,8 +502,11 @@ mod tests {
             std::fs::write(dir.join(name), xmp::write(&meta)).unwrap();
         }
 
-        let (read, change) =
-            read_sidecars(&mut conn, &db_path, &[1, 2], |_| Ok(SidecarRun::quiet())).unwrap();
+        let people_edit = std::sync::Mutex::new(());
+        let (read, change) = read_sidecars(&mut conn, &db_path, &[1, 2], &people_edit, |_| {
+            Ok(SidecarRun::quiet())
+        })
+        .unwrap();
         assert_eq!((read.read, read.verdicts_changed), (2, 1));
         let change = change.expect("an undoable change");
         assert_eq!(change.before.len(), 1);

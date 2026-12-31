@@ -5,7 +5,7 @@
 use std::path::Path;
 use tauri::{AppHandle, Emitter, State};
 
-use super::common::{beyond_undo, count, err};
+use super::common::{beyond_undo, beyond_undo_by, beyond_undo_named, count, err};
 use crate::models::{Place, ScanProgress, TripCluster, TripNamed};
 #[cfg(feature = "libraw")]
 use crate::raw;
@@ -226,7 +226,7 @@ pub(crate) async fn gpx_apply(
     offset_minutes: i32,
 ) -> Result<GpxOutcome, String> {
     let db_path = state.db_path.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let done = tauri::async_runtime::spawn_blocking(move || {
         let mut conn = db::connect(&db_path).map_err(err)?;
         let (matched, _) = match_track(&conn, &paths, Some(offset_minutes))?;
         // Recorded with each photo, so a later clock fix can move it.
@@ -243,7 +243,10 @@ pub(crate) async fn gpx_apply(
         })
     })
     .await
-    .map_err(err)?
+    .map_err(err)?;
+    beyond_undo_by(&state, "Location from a track", done, |o| {
+        o.matched as usize
+    })
 }
 
 /// What moving photos along their tracks did.
@@ -282,12 +285,13 @@ pub(crate) async fn gpx_replace(
     photo_ids: Vec<i32>,
 ) -> Result<GpxReplaced, String> {
     let db_path = state.db_path.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let done = tauri::async_runtime::spawn_blocking(move || {
         let mut conn = db::connect(&db_path).map_err(err)?;
         replace_along_tracks(&mut conn, &photo_ids)
     })
     .await
-    .map_err(err)?
+    .map_err(err)?;
+    beyond_undo_by(&state, "Location from a track", done, |o| o.moved as usize)
 }
 
 /// [`gpx_replace`]'s work: each track read once, and every photo it placed
@@ -373,7 +377,8 @@ pub(crate) fn name_trip(
         return Err("a place needs a name".into());
     }
     let mut conn = state.conn()?;
-    db::name_trip(&mut conn, &photo_ids, &name).map_err(err)
+    let done = db::name_trip(&mut conn, &photo_ids, &name).map_err(err);
+    beyond_undo_by(&state, "Place", done, |t| t.placed as usize)
 }
 
 /// Renames a place, or — when another place already has the name — renames
@@ -386,7 +391,11 @@ pub(crate) fn rename_place(
     name: String,
 ) -> Result<Option<i32>, String> {
     let conn = state.conn()?;
-    db::rename_place(&conn, place_id, &name).map_err(err)
+    let clash = db::rename_place(&conn, place_id, &name).map_err(err)?;
+    if clash.is_some() {
+        return Ok(clash);
+    }
+    beyond_undo_named(&state, "Place renamed", Ok(clash))
 }
 
 /// Folds places into one; see [`db::merge_places`].
@@ -398,7 +407,8 @@ pub(crate) fn merge_places(
     into_id: i32,
 ) -> Result<(), String> {
     let mut conn = state.conn()?;
-    db::merge_places(&mut conn, &from_ids, into_id).map_err(err)
+    let done = db::merge_places(&mut conn, &from_ids, into_id).map_err(err);
+    beyond_undo_named(&state, "Places merged", done)
 }
 
 /// A few thumbnails from a place, for the map's hover card.
@@ -417,7 +427,8 @@ pub(crate) fn place_thumbs(
 #[specta::specta]
 pub(crate) fn delete_place(state: State<'_, AppState>, place_id: i32) -> Result<(), String> {
     let conn = state.conn()?;
-    db::delete_place(&conn, place_id).map_err(err)
+    let done = db::delete_place(&conn, place_id).map_err(err);
+    beyond_undo_named(&state, "Place deleted", done)
 }
 
 /// Pins a place to the map where the user clicked, or moves its pin.
@@ -430,7 +441,8 @@ pub(crate) fn set_place_position(
     lon: f64,
 ) -> Result<(), String> {
     let conn = state.conn()?;
-    db::set_place_position(&conn, place_id, lat, lon).map_err(err)
+    let done = db::set_place_position(&conn, place_id, lat, lon).map_err(err);
+    beyond_undo_named(&state, "Place moved on the map", done)
 }
 
 #[tauri::command(async)]

@@ -64,6 +64,7 @@ describe("reading a search", () => {
       const r = read("sunset with Anna and Ben");
       expect(r.parts.map((p) => p.label)).toEqual(["Anna", "Ben Okafor"]);
       expect(r.rest).toBe("sunset");
+      expect(read("Anna or Ben").rest).toBe("");
     });
   });
 
@@ -113,8 +114,62 @@ describe("reading a search", () => {
       expect(read(q).rest).toBe("");
     });
 
+    it.each([
+      ["June 12 2024", "2024-06-12", "2024-06-12"],
+      ["12 June 2024", "2024-06-12", "2024-06-12"],
+      ["12th of June, 2024", "2024-06-12", "2024-06-12"],
+      ["12 august", "2026-08-12", "2026-08-12"],
+      ["october 3rd", "2025-10-03", "2025-10-03"],
+      ["29 february", "2024-02-29", "2024-02-29"],
+      ["since 2020", "2020-01-01", null],
+      ["after 2020", "2021-01-01", null],
+      ["before 2020", null, "2019-12-31"],
+      ["before June 2024", null, "2024-05-31"],
+      ["until 2021", null, "2021-12-31"],
+      ["since last summer", "2026-06-01", null],
+      ["2020 to 2023", "2020-01-01", "2023-12-31"],
+      ["from 2020 to 2023", "2020-01-01", "2023-12-31"],
+      ["from 2020 until 2023", "2020-01-01", "2023-12-31"],
+      ["since 2020 until 2023", "2020-01-01", "2023-12-31"],
+      ["after 2020 and before 2023", "2021-01-01", "2022-12-31"],
+      ["between 2020 and 2023", "2020-01-01", "2023-12-31"],
+      ["2020 - 2023", "2020-01-01", "2023-12-31"],
+      ["july to august 2024", "2024-07-01", "2024-08-31"],
+      ["july and august 2024", "2024-07-01", "2024-08-31"],
+      ["november to february 2024", "2023-11-01", "2024-02-29"],
+      ["november 2023 to february", "2023-11-01", "2024-02-29"],
+      ["august to october", "2025-08-01", "2025-10-31"],
+      ["may to july 2024", "2024-05-01", "2024-07-31"],
+      ["jan to mar 2024", "2024-01-01", "2024-03-31"],
+      ["in may", "2026-05-01", "2026-05-31"],
+      // Not June the person, with a date after it.
+      ["june to august 2024", "2024-06-01", "2024-08-31"],
+      ["christmas last year", "2025-12-24", "2025-12-26"],
+      ["october last year", "2025-10-01", "2025-10-31"],
+    ])("in a phrase: %s", (q, from, to) => {
+      expect(dateOf(q)?.slice(0, 2)).toEqual([from, to]);
+      expect(read(q).rest).toBe("");
+    });
+
+    it("say which side of them was meant", () => {
+      expect(dateOf("since 2020")?.[2]).toBe("Since 2020");
+      expect(dateOf("july to august 2024")?.[2]).toBe("July 2024 – August 2024");
+    });
+
+    it("are not made one long range when nothing joins them", () => {
+      const r = read("2021 beach 2023");
+      expect(r.parts).toMatchObject([{ kind: "date", from: "2021-01-01", to: "2021-12-31" }]);
+      expect(r.rest).toBe("beach 2023");
+      // One within the other is the narrower; a month takes the year said.
+      expect(dateOf("2024 beach july 2024")?.slice(0, 2)).toEqual(["2024-07-01", "2024-07-31"]);
+      const july = read("july in London 2022");
+      expect(july.parts.map((p) => p.label)).toEqual(["July 2022", "London"]);
+      expect(july.rest).toBe("");
+      expect(read("31 february 2024").parts).toMatchObject([{ kind: "date", label: "February 2024" }]);
+    });
+
     it("leave words that only look like them", () => {
-      for (const q of ["may the fourth", "christmas tree", "summer dress", "the fall of rome", "dec"]) {
+      for (const q of ["may the fourth", "christmas tree", "summer dress", "the fall of rome", "dec", "the march of the penguins"]) {
         expect(labels(q), q).toEqual([]);
       }
     });
@@ -242,6 +297,109 @@ describe("reading a search in other languages", () => {
     expect(r.parts.map((p) => p.kind)).toEqual(["date", "person"]);
   });
 
+  it("reads one side of a date, days and ranges in each language", async () => {
+    const cases: Record<string, [string, string | null, string | null][]> = {
+      de: [
+        ["seit 2020", "2020-01-01", null],
+        ["nach 2020", "2021-01-01", null],
+        ["vor 2020", null, "2019-12-31"],
+        ["bis 2021", null, "2021-12-31"],
+        ["12. Juni 2024", "2024-06-12", "2024-06-12"],
+        ["von 2020 bis 2023", "2020-01-01", "2023-12-31"],
+        ["zwischen 2020 und 2023", "2020-01-01", "2023-12-31"],
+        ["Juli bis August 2024", "2024-07-01", "2024-08-31"],
+        ["im Mai", "2026-05-01", "2026-05-31"],
+        ["seit letztem Jahr", "2025-01-01", null],
+      ],
+      fr: [
+        ["depuis 2020", "2020-01-01", null],
+        ["après 2020", "2021-01-01", null],
+        ["avant l'été 2023", null, "2023-05-31"],
+        ["jusqu'en 2021", null, "2021-12-31"],
+        ["1er juin 2024", "2024-06-01", "2024-06-01"],
+        ["de 2020 à 2023", "2020-01-01", "2023-12-31"],
+        ["l'an dernier", "2025-01-01", "2025-12-31"],
+        ["entre 2020 et 2023", "2020-01-01", "2023-12-31"],
+        ["juillet et août 2024", "2024-07-01", "2024-08-31"],
+      ],
+      es: [
+        ["desde 2020", "2020-01-01", null],
+        ["después de 2020", "2021-01-01", null],
+        ["antes de 2020", null, "2019-12-31"],
+        ["hasta 2021", null, "2021-12-31"],
+        ["12 de junio de 2024", "2024-06-12", "2024-06-12"],
+        ["julio de 2024", "2024-07-01", "2024-07-31"],
+        ["de 2020 a 2023", "2020-01-01", "2023-12-31"],
+        ["entre julio y agosto de 2024", "2024-07-01", "2024-08-31"],
+      ],
+      ja: [
+        ["2020年以降", "2020-01-01", null],
+        ["2020年より後", "2021-01-01", null],
+        ["2020年より前", null, "2019-12-31"],
+        ["2021年まで", null, "2021-12-31"],
+        ["2024年6月12日", "2024-06-12", "2024-06-12"],
+        ["2020年から2023年", "2020-01-01", "2023-12-31"],
+        ["2020年から2023年まで", "2020-01-01", "2023-12-31"],
+        ["2024-06-12", "2024-06-12", "2024-06-12"],
+        ["2020年〜2023年", "2020-01-01", "2023-12-31"],
+      ],
+    };
+    for (const [locale, list] of Object.entries(cases)) {
+      await setLocale(locale as "de");
+      for (const [q, from, to] of list) {
+        expect(range(q), q).toEqual([from, to]);
+        expect(read(q).rest, q).toBe("");
+      }
+    }
+  });
+
+  it("reads names that hold a joining word, and countries, in each language", async () => {
+    const V: Vocabulary = {
+      ...VOCAB,
+      people: [{ id: 6, name: "山田 花子" }],
+      places: [
+        { id: 20, name: "Palma de Mallorca, Spain", country: "Spain" },
+        { id: 21, name: "Frankfurt am Main, Germany", country: "Germany" },
+      ],
+    };
+    for (const [locale, q, found] of [
+      ["es", "fotos de Palma de Mallorca", { ids: [20] }],
+      ["es", "España", { ids: [20] }],
+      ["de", "Frankfurt am Main", { ids: [21] }],
+      ["de", "nach Deutschland", { ids: [21] }],
+      ["ja", "山田花子の写真", { id: 6 }],
+      ["ja", "ILCE-6400", { values: ["Sony ILCE-6400"] }],
+    ] as const) {
+      await setLocale(locale);
+      const r = readQuery(q, V, NOW);
+      expect(r.parts, q).toMatchObject([found]);
+      expect(r.rest, q).toBe("");
+    }
+  });
+
+  it("does not take an ordinary word for a short month name", async () => {
+    for (const [locale, q] of [["es", "puesta de sol en el mar"], ["fr", "sept chats"], ["de", "Jan"]] as const) {
+      await setLocale(locale);
+      expect(labels(q), q).toEqual([]);
+    }
+  });
+
+  it("does not show who or where was turned away, in each language", async () => {
+    const cases: Record<string, string[]> = {
+      de: ["Strand ohne Anna", "nicht in Edinburgh", "kein Paris", "Strand nicht 2023"],
+      fr: ["plage sans Anna", "pas Edinburgh", "sauf Anna et Ben", "plage pas 2023"],
+      es: ["playa sin Anna", "no en Edinburgh", "excepto Anna y Ben", "playa no 2023"],
+      ja: ["Anna以外", "Annaなし", "AnnaとBen以外", "2023年以外"],
+    };
+    for (const [locale, list] of Object.entries(cases)) {
+      await setLocale(locale as "de");
+      for (const q of list) {
+        expect(read(q).parts, q).toEqual([]);
+        expect(read(q).rest.replace(/ /g, ""), q).toBe(q.replace(/ /g, ""));
+      }
+    }
+  });
+
   it("keeps English working whatever the language", async () => {
     await setLocale("de");
     expect(range("last summer")).toEqual(["2026-06-01", "2026-08-31"]);
@@ -272,6 +430,16 @@ describe("leaving things out", () => {
     expect(parts("without dog")).toEqual(["subject:not dog"]);
   });
 
+  it("leaves a person, place or date turned away as typed, rather than asking for it", () => {
+    for (const q of ["beach without Anna", "not Edinburgh", "beach not 2023", "without Anna and Ben", "not in London", "not portraits"]) {
+      expect(readV(q).parts, q).toEqual([]);
+      expect(readV(q).rest, q).toBe(q);
+    }
+    expect(parts("London, not Anna")).toEqual(["place:London"]);
+    expect(parts("Anna without Ben")).toEqual(["person:Anna"]);
+    expect(parts("not the clouds")).toEqual(["subject:not clouds"]);
+  });
+
   it("takes a dash as a negation", () => {
     const r = readV("-clouds beach");
     expect(parts("-clouds beach")).toEqual(["subject:not clouds"]);
@@ -281,6 +449,14 @@ describe("leaving things out", () => {
   it("leaves out genres and conditions too, a genre first when a word is both", () => {
     expect(parts("not golden hour")).toEqual(["condition:not golden hour"]);
     expect(parts("no landscape")).toEqual(["genre:not landscape"]);
+  });
+
+  it("knows a tag by its name in the interface's language", async () => {
+    for (const [locale, q] of [["fr", "sans chien"], ["es", "sin perro"], ["de", "ohne Hund"]] as const) {
+      await setLocale(locale);
+      expect(readV(q).parts, q).toMatchObject([{ kind: "exclude", value: "dog" }]);
+    }
+    await setLocale("en");
   });
 
   it("leaves a keyword said plainly to content search", () => {

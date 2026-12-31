@@ -59,7 +59,7 @@ export default function SelectionPanel() {
   const findSimilar = useStore((s) => s.findSimilar);
   const openDevelop = useStore((s) => s.openDevelop);
   const exportSelection = useStore((s) => s.exportSelection);
-  const reload = useStore((s) => s.reload);
+  const setKeywordOn = useStore((s) => s.setKeywordOn);
   const emptyHidden = useStore((s) => s.emptyPanelHidden);
   const setEmptyHidden = useStore((s) => s.setEmptyPanelHidden);
   const clearCombo = useStore((s) => s.keymap["clear-selection"]);
@@ -265,7 +265,7 @@ export default function SelectionPanel() {
               onClick={() => void colorLabelSelection(toggleTarget(colorLabel, c.value))}
               aria-label={count === 1 ? t(c.nameKey) : t("library.selection.colourAll", { count, name: t(c.nameKey) })}
               aria-pressed={colorLabel.kind === "uniform" && colorLabel.value === c.value}
-              className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+              className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                 colorLabel.kind === "uniform" && colorLabel.value === c.value
                   ? "border-ink ring-2 ring-accent"
                   : "border-black/30"
@@ -360,7 +360,7 @@ export default function SelectionPanel() {
                     </button>
                   )}
                   <button
-                    onClick={() => void api.removeTag([focus.id], s).then(() => void reload())}
+                    onClick={() => void setKeywordOn([focus.id], s, false)}
                     className="chip-x"
                     title={suggested ? t("library.selection.declineTitle") : t("library.selection.takeOffTitle")}
                     aria-label={t("library.selection.removeTag", { tag: tagName(s) })}

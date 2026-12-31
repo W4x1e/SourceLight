@@ -1,6 +1,7 @@
 import type { Catalogue } from "..";
 
 export default {
+  "store.backup.dailyFailed": "La sauvegarde quotidienne du catalogue a échoué : {error}",
   "store.resolve.done": { one: "{count} photo rejetée {groups}.", other: "{count} photos rejetées {groups}." },
   "store.resolve.groups": { one: "dans {count} groupe", other: "dans {count} groupes" },
   "store.resolve.skipped": { one: "{count} déjà jugé laissé tel quel.", other: "{count} déjà jugés laissés tels quels." },
@@ -25,14 +26,14 @@ export default {
   "store.track.missing": { one: "Le fichier de trace de {count} a disparu, elle reste donc en place.", other: "Le fichier de trace de {count} a disparu, elles restent donc en place." },
   "store.captureTime.reverted": { one: "{count} photo remise à l’heure de son fichier.", other: "{count} photos remises à l’heure de leur fichier." },
   "store.captureTime.nothingToRevert": "Rien à rétablir — elles ont encore les heures de leurs fichiers.",
-  "store.captureTime.fromSidecars": { one: "Heure de prise de vue du sidecar reprise pour {count} photo.", other: "Heure de prise de vue du sidecar reprise pour {count} photos." },
+  "store.captureTime.fromSidecars": { one: "Heure de prise de vue du fichier annexe reprise pour {count} photo.", other: "Heure de prise de vue du fichier annexe reprise pour {count} photos." },
   "store.captureTime.changed": { one: "Heure de prise de vue modifiée pour {count} photo.", other: "Heure de prise de vue modifiée pour {count} photos." },
   "store.captureTime.undated": { one: "{count} n’avait pas d’heure à décaler et a été laissée telle quelle.", other: "{count} n’avaient pas d’heure à décaler et ont été laissées telles quelles." },
-  "store.sidecarTimes.titleOne": "Utiliser l’heure de prise de vue du sidecar de {name} ?",
-  "store.sidecarTimes.titleMany": { one: "Utiliser l’heure de prise de vue de {count} sidecar ?", other: "Utiliser les heures de prise de vue de {count} sidecars ?" },
-  "store.sidecarTimes.oneDiffers": "Son sidecar indique {sidecar} ; ici, c’est {here}.",
+  "store.sidecarTimes.titleOne": "Utiliser l’heure de prise de vue du fichier annexe de {name} ?",
+  "store.sidecarTimes.titleMany": { one: "Utiliser l’heure de prise de vue de {count} fichier annexe ?", other: "Utiliser les heures de prise de vue de {count} fichiers annexes ?" },
+  "store.sidecarTimes.oneDiffers": "Son fichier annexe indique {sidecar} ; ici, c’est {here}.",
   "store.sidecarTimes.undated": "sans date",
-  "store.sidecarTimes.manyDiffer": "Leurs sidecars donnent d’autres heures que celles d’ici.",
+  "store.sidecarTimes.manyDiffer": "Leurs fichiers annexes donnent d’autres heures que celles d’ici.",
   "store.sidecarTimes.why": "Elles ont été définies dans une autre application, peut-être pour corriger l’horloge d’un appareil. Les fichiers ne sont pas modifiés, et « {revert} » dans {dialog} l’annule.",
   "store.sidecarTimes.useIts": "Utiliser son heure",
   "store.sidecarTimes.useTheirs": "Utiliser leurs heures",
@@ -62,6 +63,7 @@ export default {
   "store.types.faces6": "Six ou plus",
   "store.develop.openFailed": "Impossible d’ouvrir {name} : {error}",
   "store.develop.thisPhoto": "cette photo",
+  "store.develop.notMade": "La modification n’a pas été appliquée : {name} n’était pas dans Développement.",
   "store.selection.narrowed": { one: "{count} photo sélectionnée n’est plus affichée et a été désélectionnée.", other: "{count} photos sélectionnées ne sont plus affichées et ont été désélectionnées." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Plus tard",
@@ -96,6 +98,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "Remplacer la vue enregistrée « {name} » ?",
+  "store.view.replaceMessage": "Une vue enregistrée porte déjà ce nom. Ses filtres sont remplacés par les filtres actuels.",
+  "store.view.replaceConfirm": "Remplacer",
   "store.highlights.nothing": "Rien à choisir. Toutes les photos ici sont rejetées, floues ou ont les yeux fermés.",
   "store.highlights.notIndexed": "Aucune de ces photos n’est encore indexée pour la recherche. Indexez-les d’abord (Activité).",
   "store.highlights.collectionName": "Temps forts · {label}",
@@ -112,11 +117,11 @@ export default {
     one: "{count} photo rejetée déplacée vers la {trash} — {freed} libérés.",
     other: "{count} photos rejetées déplacées vers la {trash} — {freed} libérés.",
   },
-  "store.bin.kept": "{count} conservées, car une copie n’est pas rejetée.",
-  "store.bin.skipped": "{count} ignorées — le fichier est introuvable.",
+  "store.bin.kept": { one: "{count} conservée, car une copie n’est pas rejetée.", other: "{count} conservées, car une copie n’est pas rejetée." },
+  "store.bin.skipped": { one: "{count} ignorée — le fichier est introuvable.", other: "{count} ignorées — le fichier est introuvable." },
   "store.bin.nothing": "Rien n’a été déplacé.",
   "store.delete.title": { one: "Supprimer cette photo ?", other: "Supprimer {count} photos ?" },
-  "store.delete.message": "Les fichiers vont dans la {trash}, avec leurs sidecars XMP et JPEG associés, et vous pouvez les y restaurer. Ils sont aussi retirés du catalogue avec leurs copies. Le catalogue est sauvegardé avant.",
+  "store.delete.message": "Les fichiers vont dans la {trash}, avec leurs fichiers annexes XMP et les JPEG associés, et vous pouvez les y restaurer. Ils sont aussi retirés du catalogue avec leurs copies. Le catalogue est sauvegardé avant.",
   "store.delete.copiesTitle": { one: "Supprimer cette copie ?", other: "Supprimer {count} copies ?" },
   "store.delete.copiesMessage": "Seules la copie et ses retouches disparaissent. L’original et son fichier restent. Le catalogue est sauvegardé avant.",
   "store.delete.confirm": "Supprimer",
@@ -137,6 +142,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Similaires à {label}",
+  "store.colours.label": "Couleurs proches de {label}",
   "store.similar.none": "Aucune photo n’est visuellement assez proche de celle-ci.",
 
   // Duplicates, bursts and compare

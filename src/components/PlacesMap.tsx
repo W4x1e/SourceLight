@@ -298,11 +298,15 @@ export default function PlacesMap({
       )}
 
       {placingPlace && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md bg-chip px-3 py-1.5 text-caption text-ink backdrop-blur">
-          {tx("places.map.placingPrompt", {
-            name: <span className="font-semibold">{placingPlace.name}</span>,
-            cancel: <span className="text-faint">{t("places.map.placingCancel")}</span>,
-          })}
+        // Beside the tray (`w-60`), which is always up while one waits: centred
+        // on the map, it ran under it in a small window.
+        <div className="pointer-events-none absolute left-3 right-[16.5rem] top-3 flex justify-center">
+          <div className="rounded-md bg-chip px-3 py-1.5 text-caption text-ink backdrop-blur">
+            {tx("places.map.placingPrompt", {
+              name: <span className="font-semibold">{localPlaceName(placingPlace.name, placingPlace.country)}</span>,
+              cancel: <span className="text-faint">{t("places.map.placingCancel")}</span>,
+            })}
+          </div>
         </div>
       )}
 
@@ -331,6 +335,7 @@ export default function PlacesMap({
                 key={p.id}
                 onClick={() => setPlacing(placing === p.id ? null : p.id)}
                 className={`facet-row ${placing === p.id ? "facet-row-active" : ""}`}
+                aria-pressed={placing === p.id}
                 title={placing === p.id ? t("common.cancel") : t("places.map.pin", { name: localPlaceName(p.name, p.country) })}
               >
                 <Icon name="pin" size={13} className={`shrink-0 ${placing === p.id ? "text-accent" : "text-faint"}`} />
@@ -350,12 +355,12 @@ export default function PlacesMap({
           <Icon name="minus" size={14} />
         </button>
         <button
-          className="grid h-7 w-7 place-items-center border-t border-line text-label font-semibold text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+          className="grid h-7 w-7 place-items-center border-t border-line text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
           title={t("places.map.fitHint")}
           disabled={own == null}
           onClick={() => setOwn(null)}
         >
-          {t("places.map.fit")}
+          <Icon name="expand" size={14} />
         </button>
       </div>
 

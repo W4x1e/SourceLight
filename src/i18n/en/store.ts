@@ -1,5 +1,6 @@
 /** English strings for the store area. See ../index.ts for the message format. */
 export default {
+  "store.backup.dailyFailed": "Today's catalogue backup failed: {error}",
   "store.resolve.done": { one: "Rejected {count} photo {groups}.", other: "Rejected {count} photos {groups}." },
   "store.resolve.groups": { one: "in {count} group", other: "in {count} groups" },
   "store.resolve.skipped": { one: "Left {count} already judged alone.", other: "Left {count} already judged alone." },
@@ -61,6 +62,7 @@ export default {
   "store.types.faces6": "Six or more",
   "store.develop.openFailed": "Couldn't open {name}: {error}",
   "store.develop.thisPhoto": "this photo",
+  "store.develop.notMade": "That change wasn't made: {name} wasn't open in Develop.",
   "store.selection.narrowed": { one: "{count} selected photo is no longer shown and was deselected.", other: "{count} selected photos are no longer shown and were deselected." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Not now",
@@ -100,6 +102,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "Replace the saved view “{name}”?",
+  "store.view.replaceMessage": "There's already a saved view with this name. Its filters are replaced with the ones set now.",
+  "store.view.replaceConfirm": "Replace",
   "store.highlights.nothing": "Nothing to choose from. Every photo here is rejected, soft or has closed eyes.",
   "store.highlights.notIndexed": "None of these photos is indexed for search yet. Index them first (Activity).",
   // The name of the collection made from the best photos of a search or a shoot.
@@ -117,8 +122,8 @@ export default {
     one: "Moved {count} reject to the {trash} — {freed} freed.",
     other: "Moved {count} rejects to the {trash} — {freed} freed.",
   },
-  "store.bin.kept": "{count} kept, because a copy isn't rejected.",
-  "store.bin.skipped": "{count} skipped — the file is missing.",
+  "store.bin.kept": { other: "{count} kept, because a copy isn't rejected." },
+  "store.bin.skipped": { other: "{count} skipped — the file is missing." },
   "store.bin.nothing": "Nothing was moved.",
   // Deleting chosen photos, whatever their flag. A copy is a virtual copy: a second set of edits on the same file.
   "store.delete.title": { one: "Delete this photo?", other: "Delete {count} photos?" },
@@ -143,6 +148,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Similar to {label}",
+  "store.colours.label": "Colours like {label}",
   "store.similar.none": "No photos are visually similar enough to that one.",
 
   // Duplicates, bursts and compare

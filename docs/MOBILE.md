@@ -13,7 +13,8 @@ Built so far (2026-10-02), each part stacked on the one before:
   rejects in both directions.
 - Shoot track (Android): a plugin (`mobile/plugins/shoot-track`) records a
   fix every 10 seconds from a foreground service, with the screen off. A
-  stopped track is sent as GPX; the desktop keeps it in `tracks/` and offers
+  stopped track is sent as GPX, and one the phone or the app went down during
+  is kept the next time the app opens (`track::left_behind`); the desktop keeps it in `tracks/` and offers
   to place the shoot's photos through the Places track dialog.
 - QR scanning on ZXing (`mobile/plugins/qr-scan`), replacing the official
   plugin's closed-source ML Kit.
@@ -52,8 +53,8 @@ Built so far (2026-10-02), each part stacked on the one before:
 - Edited previews: the library loupe shows an edited photo as edited, raws
   as the computer develops them. The desktop renders it on request at
   preview size (`ImageSize::Edited`, one at a time, without AI noise
-  reduction), keeps it in `thumbs/edited/` by its edits' tag, and the phone
-  caches it the same way; the plain preview stands in when it can't be had.
+  reduction), keeps it in `thumbs/edited/` by the file's content and its
+  edits' tag, and the phone caches it by the tag; the plain preview stands in when it can't be had.
   Grid tiles stay as the desktop's thumbnails, unedited, as on the desktop.
 - Effects in the phone editor: texture, clarity and dehaze, the vignette,
   grain and its size, and halation, with the desktop's labels and ranges.
@@ -319,7 +320,7 @@ src-tauri/         the desktop, and the Cargo workspace root
   crates/
     sl-protocol/   message types, protocol version
     sl-link/       iroh endpoint, pairing, peer allow-list
-    sl-develop/    planned (section 4): the edit model, GPU pipeline and image
+    sl-develop/    the edit model, GPU pipeline and image
                    decoding, shared by both apps
 src/               the desktop interface
 mobile/
@@ -408,7 +409,14 @@ to a relay. Most traffic ends up direct.
   with our relay's address; a setting can point it at another.
 - With one relay of our own, the phone needs no lookup service: it stores the
   desktop's key and relay address at pairing and on every connection, and
-  dials that.
+  dials that. The desktop's addresses go with them (`Response::Welcome`), and
+  the desktop keeps its UDP port (`phone.port` in `settings`), so a phone at
+  home finds it again after a restart with no relay. A desktop given a new
+  address by the router while Away from home is off is not found until Bonjour
+  is built, or the phone is paired again.
+- With a relay on, iroh also asks the router to open a port (UPnP, NAT-PMP or
+  PCP) for direct connections. With Away from home off it doesn't
+  (`port_mapping` in `sl-link`).
 - The relay cannot read the traffic, but it sees IP addresses and timing. Say
   so where away-from-home is switched on, and keep relay logs off. It is on by
   default once a phone is paired, with a switch in Settings → Phone.
@@ -445,10 +453,9 @@ Measured on a real library of 1,117 photos: thumbnails (512 px) are about
   person on both devices, so conflicts are rare, and a later decision on
   either side wins. Tags are added and removed individually, never replaced as
   a list.
-- **Catalogue identity.** The desktop gets a catalogue id (new) and an epoch
-  that changes when a backup is restored. A different id or epoch makes the
-  phone start a full resync rather than trust sequence numbers that went
-  backwards.
+- **Catalogue identity.** The desktop gets a catalogue id (new), and another
+  when a backup is restored. A different id makes the phone start a full
+  resync rather than trust sequence numbers that went backwards.
 
 ### Licensing on the phone
 
@@ -462,7 +469,7 @@ Measured on a real library of 1,117 photos: thumbnails (512 px) are about
 
 ### Desktop changes needed
 
-1. A catalogue id and a restore epoch in `settings`.
+1. A catalogue id in `settings`, dropped by a restore so another is made.
 2. A migration for the change feed: a sequence column on photos, triggers on
    photos and `photo_tags`, a tombstone table, and per-field change times for
    last-writer-wins.
@@ -498,7 +505,8 @@ phone's own photos as a second library kept apart from the synced one.
   the phone photo shows "In library" and points to the Library tab, so there
   are never two sets of edits drifting apart. The phone remembers which library
   photo each one became, so nothing is added twice; the desktop also skips a
-  file it already has.
+  file it already has. A photo deleted from the library, or added to another
+  computer's, can be edited on the phone and added again.
 
 ### What can be edited where
 
@@ -635,7 +643,7 @@ phone's own photos as a second library kept apart from the synced one.
      IJG's to MIT or Apache-2.0: IJG was allowed (2026-10-04), whose one
      condition, the credit line, is in the phone's notices.
 2. **The `sl-develop` crate**, once magic erase has merged. The desktop does
-   not change, and its render tests (`gpu/golden.rs`) show it.
+   not change, and its render tests show it.
 
    Done 2026-10-03: `src-tauri/crates/sl-develop` holds the edit
    model, the GPU pipeline, image decoding, the raw decode contract and

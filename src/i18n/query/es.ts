@@ -18,6 +18,18 @@ export default {
     e: "and",
     cerca: "near",
     por: "by",
+    // One side of a date, or from one to another
+    despues: "after",
+    antes: "before",
+    hasta: "until",
+    entre: "between",
+    // What to leave out ("no" is the same word)
+    sin: "without",
+    excepto: "except",
+    salvo: "except",
+    o: "or",
+    u: "or",
+    ni: "nor",
     // About the search, not the photo
     foto: "photos",
     fotos: "photos",
@@ -47,6 +59,8 @@ export default {
     una: "the",
     unos: "the",
     unas: "the",
+    // The sea, not March: "fotos del mar 2023".
+    mar: "sea",
     // Dates — "el verano pasado": the parser takes "pasado" after its noun too.
     pasado: "last",
     pasada: "last",

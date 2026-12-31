@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { sentenceCase } from "../lib/format";
+import { describeISODay } from "../lib/captureTime";
 import { PAGE, useStore } from "../store";
 import { api } from "../lib/api";
 import { Icon } from "../lib/icons";
@@ -111,7 +112,7 @@ export default function ContextHeader() {
       read?.date && read.date.from === filter.dateFrom && read.date.to === filter.dateTo ? read.date.label : null;
     if (filter.dateFrom || filter.dateTo)
       out.push({
-        label: readDate ?? t("library.header.chip.dateRange", { from: filter.dateFrom ?? "…", to: filter.dateTo ?? "…" }),
+        label: readDate ?? t("library.header.chip.dateRange", { from: describeISODay(filter.dateFrom ?? "…"), to: describeISODay(filter.dateTo ?? "…") }),
         asIs: readDate !== null,
         clear: () => setFilter({ ...filter, dateFrom: null, dateTo: null }),
       });

@@ -17,6 +17,15 @@ use crate::raw::decoder::RawDecoder;
 /// How many photos' histories are kept for going back to.
 const KEPT_HISTORIES: usize = 50;
 
+/// Preview-frame counter, **shared across photos**, and across editors when
+/// one is made afresh. The frame number is a cache-buster in the preview URL, so
+/// it must never repeat for a different render — including when a new photo is
+/// opened. Resetting it per photo made switching to a freshly-opened photo reuse
+/// the previous photo's URL, and the webview served the stale cached image (the
+/// filmstrip looked dead). The page also takes the larger for the newer, so
+/// starting again at nothing had it drop every answer.
+static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// GPU context plus whichever photo is open.
 ///
 /// The GPU and pipeline are built on first use rather than at startup: someone
@@ -34,13 +43,6 @@ pub struct DevelopState {
     /// `develop://` handler, on a webview thread, never touches a swapchain.
     direct: Option<Box<dyn Presenter>>,
     open: Option<OpenPhoto>,
-    /// Monotonic preview-frame counter, **shared across photos**. The frame
-    /// number is a cache-buster in the preview URL, so it must never repeat for a
-    /// different render — including when a new photo is opened. Resetting it per
-    /// photo made switching to a freshly-opened photo reuse the previous photo's
-    /// URL, and the webview served the stale cached image (the filmstrip looked
-    /// dead).
-    frame_seq: u32,
     /// The histories of photos left this session, so going back to one
     /// keeps its undo steps rather than starting again at "Open".
     /// Most recent last; bounded by [`KEPT_HISTORIES`].
@@ -265,7 +267,6 @@ impl DevelopState {
             presenter,
             direct: None,
             open: None,
-            frame_seq: 0,
             left: Vec::new(),
             draft: None,
             draft_seq: 0,
@@ -544,10 +545,28 @@ impl DevelopState {
         loaded
     }
 
+    /// Forgets what was read of LUT `name`, or that there was none: its file
+    /// has just been deleted, or put there.
+    pub fn forget_lut(&mut self, name: &str) {
+        self.lut_cache.remove(name);
+        self.refresh_lut();
+    }
+
     /// The next never-before-used preview-frame number.
     fn next_frame(&mut self) -> u32 {
-        self.frame_seq = self.frame_seq.wrapping_add(1);
-        self.frame_seq
+        FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    /// The histories to go back to, the open photo's among them, for the
+    /// editor that replaces this one when its graphics device is lost.
+    pub fn take_histories(&mut self) -> Vec<(i32, History)> {
+        self.leave();
+        std::mem::take(&mut self.left)
+    }
+
+    /// Takes over what [`Self::take_histories`] gave.
+    pub fn set_histories(&mut self, left: Vec<(i32, History)>) {
+        self.left = left;
     }
 
     /// Turns the direct surface on (`Some`) or off, keeping the open photo
@@ -683,26 +702,62 @@ impl DevelopState {
     /// once it is committed or abandoned. Returns the number the preview URL
     /// asks for it by, new for every draft so no cached frame is reused.
     pub fn set_draft(&mut self, draft: Option<EditStack>) -> u32 {
-        // A crop or straighten mid-drag draws its masks and spots on the
-        // content too, as the commit will place them — not left in the
-        // frame until release and then snapping across.
-        let draft = draft.map(|mut d| {
-            if let Some(open) = self.open.as_ref() {
-                let now = open.history.current();
-                if d.geometry != now.geometry && d.masks == now.masks && d.spots == now.spots {
-                    crate::develop::reframe::reframe(
-                        &mut d,
-                        &now.geometry,
-                        open.session.width,
-                        open.session.height,
-                    );
-                }
-            }
-            d
-        });
-        self.draft = draft;
+        self.draft = draft.map(|d| self.placed(d));
         self.draft_seq = self.draft_seq.wrapping_add(1);
         self.draft_seq
+    }
+
+    /// `draft` as the page sends it mid-drag, with its masks and spots on the
+    /// content: a crop or straighten draws them as the commit will place
+    /// them, not left in the frame until release and then snapping across.
+    pub fn placed(&self, mut draft: EditStack) -> EditStack {
+        if let Some(open) = self.open.as_ref() {
+            let now = open.history.current();
+            if draft.geometry != now.geometry
+                && draft.masks == now.masks
+                && draft.spots == now.spots
+            {
+                crate::develop::reframe::reframe(
+                    &mut draft,
+                    &now.geometry,
+                    open.session.width,
+                    open.session.height,
+                );
+            }
+        }
+        draft
+    }
+
+    /// `stack` for the crop tool: its crop released, its masks and spots
+    /// still on the content.
+    pub fn uncropped(&self, mut stack: EditStack) -> EditStack {
+        if let Some(open) = self.open.as_ref() {
+            crate::develop::reframe::release_crop(
+                &mut stack,
+                open.session.width,
+                open.session.height,
+            );
+        }
+        stack
+    }
+
+    /// `stack`, the current edit after it took `groups` from another, with
+    /// the masks and spots it kept still on the content if the crop changed.
+    pub fn keep_on_content(
+        &self,
+        mut stack: EditStack,
+        groups: &[crate::develop::stack::Group],
+    ) -> EditStack {
+        if let Some(open) = self.open.as_ref() {
+            crate::develop::reframe::reframe_kept(
+                &mut stack,
+                &open.history.current().geometry,
+                groups,
+                open.session.width,
+                open.session.height,
+            );
+        }
+        stack
     }
 
     /// The edit being dragged, if one is held.
@@ -967,7 +1022,7 @@ impl DevelopState {
     /// a small JPEG data URL. Structural fields (crop, masks) are preserved, so a
     /// preview looks like what applying it would actually produce.
     pub fn suggest_edits(
-        &self,
+        &mut self,
         preset_ids: &[&str],
     ) -> Result<Vec<crate::develop::suggest::Suggestion>> {
         let base = self.photo()?.history.current().clone();
@@ -990,24 +1045,35 @@ impl DevelopState {
     /// `data:image/jpeg;base64,…` URL. Shared by the suggestion chips and the
     /// Styles / Presets galleries, which all want the same thumbnail of a look
     /// on *this* photo before it is committed.
-    pub fn render_look_preview(&self, stack: &EditStack) -> Result<String> {
+    pub fn render_look_preview(&mut self, stack: &EditStack) -> Result<String> {
         self.render_preview(stack, 200)
     }
 
     /// [`Self::render_look_preview`] with its long edge at `edge` pixels: the
     /// editing server shows an AI model a frame big enough to judge.
-    pub fn render_preview(&self, stack: &EditStack, edge: u32) -> Result<String> {
-        let open = self.photo()?;
+    pub fn render_preview(&mut self, stack: &EditStack, edge: u32) -> Result<String> {
+        // The session holds the current edit's LUT; a preset, or an edit an AI
+        // app is trying, may name another.
+        let texels = self.resolve_lut(&stack.lut.name);
+        let open = self
+            .open
+            .as_mut()
+            .ok_or_else(|| anyhow!("no photo is open"))?;
+        let own = std::mem::replace(
+            &mut open.session.lut_texels,
+            texels.map(|arc| (*arc).clone()),
+        );
         let (w, h) = open.session.framed_proxy(stack, edge);
         let pixels = self
             .pipeline
-            .render_to_pixels(&self.gpu, &open.session, stack, w, h)?;
-        jpeg_data_url(&pixels, w, h)
+            .render_to_pixels(&self.gpu, &open.session, stack, w, h);
+        open.session.lut_texels = own;
+        jpeg_data_url(&pixels?, w, h)
     }
 
     /// Renders one suggestion's small preview and packages it.
     fn render_suggestion(
-        &self,
+        &mut self,
         kind: &str,
         id: &str,
         name: &str,
@@ -1025,7 +1091,7 @@ impl DevelopState {
     /// full amount over the current edit — each id paired with its preview.
     /// Asked for a group at a time, as the panel opens one: every preview is a
     /// render. Unknown ids are skipped.
-    pub fn preset_previews(&self, ids: &[String]) -> Result<Vec<(String, String)>> {
+    pub fn preset_previews(&mut self, ids: &[String]) -> Result<Vec<(String, String)>> {
         let base = self.photo()?.history.current().clone();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -1038,44 +1104,18 @@ impl DevelopState {
 
     /// Live thumbnails of every installed creative LUT applied to the open photo —
     /// each LUT's filename paired with its rendered preview, the LUTs gallery's
-    /// equivalent of [`Self::preset_previews`]. Each LUT's texels are swapped onto
-    /// the session in turn, the current edit is re-rendered with the LUT at full
-    /// strength, and the previously-bound LUT is restored at the end.
+    /// equivalent of [`Self::preset_previews`]: the current edit with each LUT at
+    /// full strength. One that failed to load previews as the plain edit rather
+    /// than aborting the gallery.
     pub fn lut_previews(&mut self, names: &[String]) -> Result<Vec<(String, String)>> {
-        // Resolve every LUT to texels first: `resolve_lut` mutates the resample
-        // cache, so it cannot run while a render borrows the session.
-        let mut resolved: Vec<(String, Option<std::sync::Arc<Vec<f32>>>)> =
-            Vec::with_capacity(names.len());
+        let mut stack = self.photo()?.history.current().clone();
+        let mut out = Vec::with_capacity(names.len());
         for name in names {
-            let texels = self.resolve_lut(name);
-            resolved.push((name.clone(), texels));
-        }
-
-        // Preview each LUT over the current edit, at full intensity, and remember
-        // the texels currently bound so the open photo is left exactly as it was.
-        let base = self.photo()?.history.current().clone();
-        let saved = self
-            .open
-            .as_ref()
-            .and_then(|o| o.session.lut_texels.clone());
-
-        let mut out = Vec::with_capacity(resolved.len());
-        for (name, texels) in resolved {
-            let mut stack = base.clone();
             stack.lut = crate::develop::lut::LutRef {
                 name: name.clone(),
                 intensity: 1.0,
             };
-            // Bind this LUT's texels (or none, for one that failed to load — it
-            // then previews as the plain edit rather than aborting the gallery).
-            if let Some(open) = self.open.as_mut() {
-                open.session.lut_texels = texels.as_ref().map(|t| (**t).clone());
-            }
-            out.push((name, self.render_look_preview(&stack)?));
-        }
-
-        if let Some(open) = self.open.as_mut() {
-            open.session.lut_texels = saved;
+            out.push((name.clone(), self.render_look_preview(&stack)?));
         }
         Ok(out)
     }
@@ -1371,6 +1411,14 @@ impl DevelopState {
     ) -> Result<Vec<u8>> {
         let open = self.photo()?;
         let stack = open.history.current();
+        // Refused, as a batch refuses it: the preview shows the object back,
+        // but a file handed over with it back should not pass for done.
+        anyhow::ensure!(
+            erase::fill_names(&stack.erases)
+                .iter()
+                .all(|name| self.fill_cache.contains_key(*name)),
+            erase::MISSING_FILL
+        );
         let (width, height) = open.session.framed_size(stack);
         let pixels = self.pipeline.render_for_export(
             &self.gpu,

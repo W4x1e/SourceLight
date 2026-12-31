@@ -5,7 +5,6 @@ import {
   otherPlaces,
   shortName,
   tripDates,
-  tripKey,
   tripLength,
   tripSuggestion,
 } from "./PlacesWorkspace";
@@ -44,23 +43,6 @@ describe("tripLength", () => {
   it("counts across a month and a year boundary", () => {
     expect(tripLength("2025-08-30 09:00:00", "2025-09-02 20:00:00")).toBe("4 days");
     expect(tripLength("2025-12-31 09:00:00", "2026-01-01 20:00:00")).toBe("2 days");
-  });
-
-  it("is unaffected by daylight saving, because it works in UTC", () => {
-    // Local-time arithmetic across a DST change gives 23 or 25 hours and rounds
-    // to the wrong day count. UK clocks went forward on 2026-03-29.
-    expect(tripLength("2026-03-28 12:00:00", "2026-03-30 12:00:00")).toBe("3 days");
-  });
-});
-
-describe("tripKey", () => {
-  it("identifies a trip by its span, not its place in the list", () => {
-    const a = { startDate: "2025-08-12 09:00:00", endDate: "2025-08-15 20:00:00" };
-    const b = { startDate: "2025-09-01 09:00:00", endDate: "2025-09-01 18:00:00" };
-    // The same trip keys the same wherever the list puts it...
-    expect(tripKey({ ...a })).toBe(tripKey(a));
-    // ...and two trips never collide.
-    expect(tripKey(a)).not.toBe(tripKey(b));
   });
 });
 

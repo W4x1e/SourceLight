@@ -11,8 +11,53 @@ use super::*;
 /// decision about. Linking one face of each person to
 /// one face of the first is enough: the clustering pulls whole groups together
 /// through a single link.
+///
+/// A face pulled out with "Not them" stays marked so when it is merged into
+/// someone: a regroup then places it by its link alone. Cleared, it voted
+/// again, went back to the person it was taken from, and its link pulled the
+/// two whole people together.
 pub fn merge_people(conn: &mut Connection, ids: &[i32]) -> Result<usize> {
     Ok(merge_people_undoably(conn, ids)?.0)
+}
+
+/// The face that stands for a person in a decision about who they are, and how
+/// much a regroup heeds it: 2 a face that votes, 1 a detected face that does
+/// not (too weak, turned away, or pulled out with "Not them"), 0 one added by
+/// hand. The best there is, and among equals the cover. `None` for a person
+/// with no faces.
+fn person_rep(conn: &Connection, person: i32) -> Result<Option<(i64, u8)>> {
+    let mut stmt = conn.prepare(
+        "SELECT f.id, f.manual, f.detached, f.score, f.w, f.h, f.pose
+           FROM faces f LEFT JOIN people pe ON pe.id = f.person_id
+          WHERE f.person_id = ?1
+          ORDER BY pe.cover_face_id IS f.id DESC, f.manual, f.id",
+    )?;
+    let rows = stmt.query_map(params![person], |r| {
+        let (hand, detached): (i64, i64) = (r.get(1)?, r.get(2)?);
+        let score: Option<f64> = r.get(3)?;
+        let (w, h): (f64, f64) = (r.get(4)?, r.get(5)?);
+        let pose: Option<f64> = r.get(6)?;
+        let votes = crate::people::votes(
+            score.map(|s| s as f32),
+            w as f32,
+            h as f32,
+            pose.map(|p| p as f32),
+        );
+        let rank = match (hand != 0, votes && detached == 0) {
+            (true, _) => 0,
+            (false, true) => 2,
+            (false, false) => 1,
+        };
+        Ok((r.get(0)?, rank))
+    })?;
+    let mut best: Option<(i64, u8)> = None;
+    for row in rows {
+        let (face, rank) = row?;
+        if best.is_none_or(|(_, b)| rank > b) {
+            best = Some((face, rank));
+        }
+    }
+    Ok(best)
 }
 
 /// What a merge changed, to put back with [`unmerge_people`]: a merge
@@ -21,8 +66,6 @@ pub fn merge_people(conn: &mut Connection, ids: &[i32]) -> Result<usize> {
 pub struct MergeUndo {
     /// The "same person" links it made.
     links: Vec<(i64, i64)>,
-    /// Faces it took the detached flag off.
-    undetached: Vec<i64>,
     /// The person the others were folded into, and its name and hiding before.
     survivor: Option<(i64, Option<String>, bool)>,
     /// The people folded away: their id, name, hiding and faces.
@@ -38,43 +81,10 @@ pub fn merge_people_undoably(
     if ids.len() < 2 {
         return Ok((person_count(conn)?, None));
     }
-    // A representative face per person: the one the cover uses if it is still
-    // there, else any of them.
-    // Each with how much it can anchor: 2 a face that votes, 1 a detected
-    // face that does not, 0 one added by hand.
+    // A representative face per person, with how much it can anchor.
     let mut reps: Vec<(i64, u8)> = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT COALESCE(
-                      (SELECT pe.cover_face_id FROM people pe WHERE pe.id = ?1),
-                      (SELECT f.id FROM faces f WHERE f.person_id = ?1
-                        ORDER BY f.manual, f.id LIMIT 1))",
-        )?;
-        let mut face = conn.prepare("SELECT manual, score, w, h, pose FROM faces WHERE id = ?1")?;
-        for &id in ids {
-            let rep: Option<i64> = stmt.query_row(params![id], |r| r.get(0))?;
-            if let Some(f) = rep {
-                let rank = face.query_row(params![f], |r| {
-                    let hand: i64 = r.get(0)?;
-                    let score: Option<f64> = r.get(1)?;
-                    let (w, h): (f64, f64) = (r.get(2)?, r.get(3)?);
-                    let pose: Option<f64> = r.get(4)?;
-                    Ok(if hand != 0 {
-                        0
-                    } else if crate::people::votes(
-                        score.map(|s| s as f32),
-                        w as f32,
-                        h as f32,
-                        pose.map(|p| p as f32),
-                    ) {
-                        2
-                    } else {
-                        1
-                    })
-                })?;
-                reps.push((f, rank));
-            }
-        }
+    for &id in ids {
+        reps.extend(person_rep(conn, id)?);
     }
     // Anchor on a face that votes when there is one: the clustering only
     // follows links between voting faces, and everything else is placed by
@@ -133,15 +143,6 @@ pub fn merge_people_undoably(
         for &id in ids {
             show.execute(params![id])?;
         }
-        // A face pulled back into a person is no longer detached, or the merge
-        // would be undone by the very next regroup.
-        let mut clear =
-            tx.prepare("UPDATE faces SET detached = 0 WHERE id = ?1 AND detached != 0")?;
-        for &face in &reps {
-            if clear.execute(params![face])? > 0 {
-                undo.undetached.push(face);
-            }
-        }
     }
     fold_people(&tx, ids)?;
     // Who survived: the one of them still there.
@@ -164,18 +165,13 @@ pub fn merge_people_undoably(
 
 /// Puts a merge back: the people folded away are people again, with
 /// their names, hiding and those of their faces still in the merged person;
-/// the merged person has its name back; and the links and flags the merge
-/// changed are as they were.
+/// the merged person has its name back; and the links the merge made are gone.
 pub fn unmerge_people(conn: &mut Connection, undo: &MergeUndo) -> Result<()> {
     let tx = conn.transaction()?;
     {
         let mut unlink = tx.prepare("DELETE FROM face_links WHERE a = ?1 AND b = ?2")?;
         for &(a, b) in &undo.links {
             unlink.execute(params![a, b])?;
-        }
-        let mut detach = tx.prepare("UPDATE faces SET detached = 1 WHERE id = ?1")?;
-        for &face in &undo.undetached {
-            detach.execute(params![face])?;
         }
     }
     let Some((survivor, name, hidden)) = &undo.survivor else {
@@ -286,20 +282,10 @@ pub fn people_suggestions(conn: &Connection, limit: usize) -> Result<Vec<(i64, i
 }
 
 /// Records the user's "these are not the same person" about two people, so
-/// they are never suggested again. Stored between a face of each, since a
-/// regroup can split or fold people.
+/// they are never suggested again and a regroup never joins them. Stored
+/// between a face of each, since a regroup can split or fold people.
 pub fn keep_people_apart(conn: &Connection, a: i32, b: i32) -> Result<()> {
-    let rep = |id: i32| -> Result<Option<i64>> {
-        Ok(conn.query_row(
-            "SELECT COALESCE(
-                      (SELECT pe.cover_face_id FROM people pe WHERE pe.id = ?1),
-                      (SELECT f.id FROM faces f WHERE f.person_id = ?1
-                        ORDER BY f.manual, f.id LIMIT 1))",
-            params![id],
-            |r| r.get(0),
-        )?)
-    };
-    if let (Some(x), Some(y)) = (rep(a)?, rep(b)?) {
+    if let (Some((x, _)), Some((y, _))) = (person_rep(conn, a)?, person_rep(conn, b)?) {
         conn.execute(
             "INSERT OR IGNORE INTO people_apart (a, b) VALUES (?1, ?2)",
             params![x.min(y), x.max(y)],
@@ -312,8 +298,8 @@ pub fn keep_people_apart(conn: &Connection, a: i32, b: i32) -> Result<()> {
 ///
 /// The face becomes its own person and stays that way: `detached` keeps it out
 /// of the next clustering run, which would otherwise put it straight back where
-/// the user just said it does not belong. Merging it into another person clears
-/// the flag again.
+/// the user just said it does not belong. Merged into another person later, it
+/// stays out of the clustering and follows its link to them.
 pub fn detach_face(conn: &mut Connection, face_id: i32) -> Result<usize> {
     // A face the user added by hand was only ever their say-so: taking it out
     // is deleting it, and nothing needs reclustering.
@@ -796,6 +782,69 @@ mod tests {
         assert_eq!(person_of_photo(&conn, 2).as_deref(), Some("Bo"));
     }
 
+    /// The same, where who it is named for is already someone: the two people
+    /// stay two. The face used to vote again once merged, go back to Ada, and
+    /// bring all of Bo with it through its link.
+    #[test]
+    fn a_face_taken_out_and_given_to_someone_leaves_its_old_person_alone() {
+        let mut conn = open_memory().unwrap();
+        let (_, bo) = ada_and_bo(&mut conn, 4);
+        set_person_name(&conn, bo, "Bo").unwrap();
+        let wrong = face_on(&conn, 2);
+        detach_face(&mut conn, wrong).unwrap();
+        name_face(&mut conn, wrong, "Bo").unwrap();
+        for _ in 0..2 {
+            assert_eq!(person_of_photo(&conn, 1).as_deref(), Some("Ada"));
+            assert_eq!(person_of_photo(&conn, 2).as_deref(), Some("Bo"));
+            assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Bo"));
+            regroup_people(&mut conn).unwrap();
+        }
+        // Merged into someone, it is one of their photos like any other.
+        let bo = person_id_of(&conn, 2).unwrap();
+        assert!(person_faces(&conn, bo)
+            .unwrap()
+            .iter()
+            .all(|f| !f.ungrouped));
+    }
+
+    /// Two people told apart stay two when more photos make them look alike
+    /// enough to group.
+    #[test]
+    fn people_told_apart_are_not_grouped_together() {
+        let mut conn = open_memory().unwrap();
+        add_photos(&conn, 6);
+        let store = |conn: &mut Connection, photo: i32, e: &[f32]| {
+            store_faces(
+                conn,
+                photo,
+                &[face_at(100.0, 100.0, false)],
+                &[unit(e)],
+                (1600, 1067),
+            )
+            .unwrap();
+        };
+        store(&mut conn, 1, &[1.0, 0.0, 0.0]);
+        store(&mut conn, 2, &[1.0, 0.0, 0.0]);
+        store(&mut conn, 3, &[0.36, 0.933, 0.0]);
+        store(&mut conn, 4, &[0.36, 0.933, 0.0]);
+        assert_eq!(regroup_people(&mut conn).unwrap(), 2);
+        let (a, b) = (
+            person_id_of(&conn, 1).unwrap(),
+            person_id_of(&conn, 3).unwrap(),
+        );
+        set_person_name(&conn, a, "Ada").unwrap();
+        set_person_name(&conn, b, "Bea").unwrap();
+        keep_people_apart(&conn, a, b).unwrap();
+        store(&mut conn, 5, &[0.6, 0.8, 0.0]);
+        store(&mut conn, 6, &[0.6, 0.8, 0.0]);
+        assert_eq!(regroup_people(&mut conn).unwrap(), 2);
+        assert_eq!(person_of_photo(&conn, 1).as_deref(), Some("Ada"));
+        assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Bea"));
+        // Said to be the same after all, by hand, they are.
+        merge_people(&mut conn, &[a, b]).unwrap();
+        assert_eq!(regroup_people(&mut conn).unwrap(), 1);
+    }
+
     /// Hiding a person keeps them hidden through a regroup, and out of the
     /// "same person?" questions; merging them shows them again.
     #[test]
@@ -837,20 +886,6 @@ mod tests {
         let a = ada(&conn);
         merge_people(&mut conn, &[a, hidden[0].0]).unwrap();
         assert!(list_people(&conn).unwrap().iter().all(|p| !p.hidden));
-    }
-
-    /// "Not them" makes a face its own person — unnamed, not a second copy of
-    /// the person it was taken out of.
-    #[test]
-    fn a_detached_face_does_not_take_the_name_with_it() {
-        let mut conn = open_memory().unwrap();
-        ada_and_bo(&mut conn, 3);
-        let face: i32 = conn
-            .query_row("SELECT id FROM faces WHERE photo_id = 2", [], |r| r.get(0))
-            .unwrap();
-        detach_face(&mut conn, face).unwrap();
-        assert_eq!(person_of_photo(&conn, 1).as_deref(), Some("Ada"));
-        assert_eq!(person_of_photo(&conn, 2), None);
     }
 
     /// A merge folds the people into one in place — no regroup of the

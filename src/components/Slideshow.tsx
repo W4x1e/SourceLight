@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatNumber, t } from "../i18n";
 import { useStore } from "../store";
 import { fileUrl, fullUrl } from "../lib/api";
+import { renderEdited } from "../lib/useEditedPath";
 import { Icon } from "../lib/icons";
 import { resolveAction } from "../lib/keymap";
 import { useFocusTrap } from "../lib/useFocusTrap";
@@ -23,7 +24,8 @@ type Loaded = { id: number; src: string };
  * fade starts, so a slow file holds the current one on screen rather than
  * fading into nothing; the next two are fetched ahead. On a screen larger
  * than the cached preview, each photo's full resolution is used, falling back
- * to the preview when a file has none bigger.
+ * to the preview when a file has none bigger. An edited photo is shown as
+ * edited.
  *
  * It owns the keyboard while it plays: Space pauses, ← → step, Esc ends, and
  * the rating, flag and colour-label keys work — a slideshow is often a last
@@ -63,8 +65,15 @@ export default function Slideshow() {
         img.src = src;
         return img.decode().then(() => src);
       };
+      const plain = () => (full ? decode(fullUrl(p.id)).catch(() => decode(preview)) : decode(preview));
+      // An edited photo as edited, as the Lightbox shows it: the preview and the
+      // full-size file are both the camera's.
+      const edited = async () => {
+        const path = fileUrl(p.editedPath ?? (await renderEdited(p)));
+        return path ? decode(path) : plain();
+      };
       // A 204 (nothing bigger than the preview) fails to decode: the preview it is.
-      const got = (full ? decode(fullUrl(p.id)).catch(() => decode(preview)) : decode(preview)).catch(() => preview);
+      const got = (p.edited ? edited() : plain()).catch(() => preview);
       ready.current.set(p.id, got);
       return got;
     },

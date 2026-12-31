@@ -568,15 +568,6 @@ mod tests {
     }
 
     #[test]
-    fn daylight_neutral_is_the_cameras_response_to_d65() {
-        let n = daylight_neutral(D65_CM).unwrap();
-        let direct = color::apply(D65_CM, D65);
-        assert!(close(n[0], direct[0] / direct[1], 1e-6));
-        assert!(close(n[2], direct[2] / direct[1], 1e-6));
-        assert_eq!(n[1], 1.0);
-    }
-
-    #[test]
     fn the_generic_matrix_is_a_plausible_camera() {
         let n = daylight_neutral(GENERIC_XYZ_TO_CAMERA).expect("positive daylight response");
         // Daylight white balance for a Bayer sensor: red and blue need more

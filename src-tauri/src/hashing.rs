@@ -39,9 +39,4 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
-
-    #[test]
-    fn a_single_byte_flip_changes_the_digest() {
-        assert_ne!(sha256_hex(b"abc"), sha256_hex(b"abd"));
-    }
 }

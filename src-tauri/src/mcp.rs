@@ -7,7 +7,7 @@
 //! AI, or drawn shapes) with their own adjustments, heal and clone, erase,
 //! denoise. Every change is a step in history, so Undo takes it back.
 //!
-//! Three limits keep it safe to leave on:
+//! Four limits keep it safe to leave on:
 //!
 //! - **Localhost only, no browsers, and a token.** It binds 127.0.0.1, rmcp
 //!   refuses any other `Host` (DNS rebinding), and any request carrying an
@@ -16,13 +16,17 @@
 //!   the machine share 127.0.0.1. Off until switched on in Settings → AI.
 //! - **Only the open photo, and not its framing.** The crop, straighten, turn
 //!   and flip stay the user's, and there is no file or library access.
+//! - **The photo it looked at.** A model thinks for seconds between looking
+//!   and changing, and people move on to the next photo meanwhile. Every tool
+//!   that shows or changes the edit works only on the photo `get_photo` last
+//!   showed ([`on_photo`]), and says so when another is open.
 //! - **A misspelt setting is an error, not a no-op.** `EditStack` reads with
 //!   serde defaults, so an unknown name would be dropped without a word and the
 //!   model would believe its change was made ([`merged`]).
 
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use axum::response::IntoResponse;
 use rmcp::handler::server::wrapper::Parameters;
@@ -40,10 +44,7 @@ use specta::Type;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::common::{err, persist_develop, with_develop};
-use crate::commands::develop::{
-    auto_all_develop, auto_tone_develop, auto_wb_develop, undo_develop,
-};
-use crate::commands::masks::{ai_select_points, ai_select_subject, develop_denoise, develop_erase};
+use crate::commands::masks::{ai_select_points, ai_select_subject, denoise_if, erase_if};
 use crate::commands::presets::{list_luts, list_preset_groups};
 use crate::develop::mask::{
     LocalAdjustments, Mask, MaskComponent, MaskMode, MaskShape, MAX_COMPONENTS, MAX_MASKS,
@@ -354,7 +355,12 @@ fn with_preset(
             .into_iter()
             .find(|p| p.id == n)
             .ok_or_else(|| format!("No preset called {id}."))?;
-        return Ok(preset.applied_to(stack));
+        // Its crop is left out: the framing is the user's, and the masks and
+        // spots are placed in it.
+        return Ok(EditStack {
+            geometry: stack.geometry,
+            ..preset.applied_to(stack)
+        });
     }
     presets::apply(id, amount.clamp(0.0, 2.0), stack)
         .ok_or_else(|| format!("No preset called {id}. Call list_looks for the ids."))
@@ -587,15 +593,31 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// `f` on the develop state, refusing when no photo is open.
+/// Whether the photo `open` in Develop is the one `get_photo` last showed
+/// (`shown`), and if not, what to tell the model.
+fn on_photo(shown: Option<i32>, open: Option<i32>) -> Result<(), String> {
+    match (shown, open) {
+        (_, None) => Err("No photo is open in Develop. Ask the user to open one.".into()),
+        (None, Some(_)) => Err("Call get_photo first, to see the photo.".into()),
+        (Some(shown), Some(open)) if shown != open => Err(
+            "The user has opened another photo since get_photo, so nothing was changed. \
+             Check with them that they want this on the photo open now, then call get_photo."
+                .into(),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// `f` on the develop state, refusing when the photo open isn't `photo`, the
+/// one `get_photo` last showed. Checked under the lock `f` runs under, so
+/// another photo can't be opened between the two.
 fn develop<T>(
     app: &AppHandle,
+    photo: Option<i32>,
     f: impl FnOnce(&mut crate::develop::DevelopState) -> Result<T, String>,
 ) -> Result<T, String> {
     with_develop(&app.state::<AppState>(), |dev| {
-        if dev.open_photo_id().is_none() {
-            return Err("No photo is open in Develop. Ask the user to open one.".into());
-        }
+        on_photo(photo, dev.open_photo_id())?;
         f(dev)
     })
 }
@@ -603,10 +625,11 @@ fn develop<T>(
 /// A preview of `stack`, and with `mask` the same frame with that mask tinted.
 fn previews(
     app: &AppHandle,
+    photo: Option<i32>,
     stack: &EditStack,
     mask: Option<usize>,
 ) -> Result<Vec<String>, String> {
-    develop(app, |dev| {
+    develop(app, photo, |dev| {
         let mut out = vec![dev.render_preview(stack, PREVIEW_EDGE).map_err(err)?];
         if let Some(i) = mask {
             let mut shown = stack.clone();
@@ -618,10 +641,22 @@ fn previews(
 }
 
 /// After a change that is already in the catalogue: tells Develop, and shows
-/// the model the result.
+/// the model the result. Without images if the user has moved on to another
+/// photo since: the change was made, so it isn't an error.
 fn changed(app: &AppHandle, info: DevelopInfo, mask: Option<usize>) -> Result<Reply, String> {
-    let images = previews(app, &info.stack, mask)?;
-    let text = serde_json::to_string(&view(&info.stack)).unwrap_or_default();
+    let shown = previews(app, Some(info.photo_id), &info.stack, mask);
+    let still_open = with_develop(&app.state::<AppState>(), |dev| {
+        Ok(dev.open_photo_id() == Some(info.photo_id))
+    })?;
+    let mut text = serde_json::to_string(&view(&info.stack)).unwrap_or_default();
+    if !still_open {
+        text.push_str("\n\nThis was applied, but the user has since opened another photo.");
+        return Ok(Reply {
+            text,
+            images: Vec::new(),
+        });
+    }
+    let images = shown?;
     let _ = app.emit("develop-updated", info);
     Ok(Reply { text, images })
 }
@@ -629,11 +664,12 @@ fn changed(app: &AppHandle, info: DevelopInfo, mask: Option<usize>) -> Result<Re
 /// Applies `stack` as one step in history, saves it, and shows the result.
 fn commit(
     app: &AppHandle,
+    photo: Option<i32>,
     label: &str,
     stack: EditStack,
     mask: Option<usize>,
 ) -> Result<Reply, String> {
-    let info = develop(app, |dev| {
+    let info = develop(app, photo, |dev| {
         let stack = dev.with_own_erases(stack.sanitised()).map_err(err)?;
         dev.apply(label, stack).map_err(err)
     })?;
@@ -660,8 +696,8 @@ fn one_edit() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// The edit `req` asks for, on the current one.
-fn requested(app: &AppHandle, req: &EditRequest) -> Result<EditStack, String> {
-    let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+fn requested(app: &AppHandle, photo: Option<i32>, req: &EditRequest) -> Result<EditStack, String> {
+    let mut stack = develop(app, photo, |dev| dev.current_stack().map_err(err))?;
     if let Some(id) = req.preset.as_deref().filter(|id| !id.is_empty()) {
         stack = with_preset(app, &stack, id, req.preset_amount.unwrap_or(1.0))?;
     }
@@ -671,6 +707,16 @@ fn requested(app: &AppHandle, req: &EditRequest) -> Result<EditStack, String> {
 #[derive(Clone)]
 struct Editor {
     app: AppHandle,
+    /// The photo `get_photo` last showed. Shared by every session: a client
+    /// may be given a new one for each request.
+    shown: Arc<Mutex<Option<i32>>>,
+}
+
+impl Editor {
+    /// The photo `get_photo` last showed, which is the only one to change.
+    fn photo(&self) -> Option<i32> {
+        *self.shown.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 #[tool_router]
@@ -679,13 +725,17 @@ impl Editor {
         description = "The photo open in Develop: its current edit (settings and masks), a guide to every setting, and a preview image. Call this first."
     )]
     async fn get_photo(&self) -> CallToolResult {
+        let shown = Arc::clone(&self.shown);
         answer(
-            blocking(&self.app, |app| {
-                let stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+            blocking(&self.app, move |app| {
+                let open = with_develop(&app.state::<AppState>(), |dev| Ok(dev.open_photo_id()))?;
+                let stack = develop(app, open, |dev| dev.current_stack().map_err(err))?;
+                let images = previews(app, open, &stack, None)?;
+                *shown.lock().unwrap_or_else(|p| p.into_inner()) = open;
                 let text = serde_json::to_string(&view(&stack)).unwrap_or_default();
                 Ok(Reply {
                     text: format!("{text}\n\n{GUIDE}"),
-                    images: previews(app, &stack, None)?,
+                    images,
                 })
             })
             .await,
@@ -727,12 +777,13 @@ impl Editor {
         description = "Try a preset and/or changes to the edit settings and see the result. Nothing is saved. Returns the edit it would make and a preview image."
     )]
     async fn preview_edit(&self, Parameters(req): Parameters<EditRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
-                let stack = requested(app, &req)?;
+                let stack = requested(app, photo, &req)?;
                 Ok(Reply {
                     text: serde_json::to_string(&view(&stack)).unwrap_or_default(),
-                    images: previews(app, &stack, None)?,
+                    images: previews(app, photo, &stack, None)?,
                 })
             })
             .await,
@@ -743,11 +794,12 @@ impl Editor {
         description = "Apply a preset and/or changes to the edit settings. They show in Develop at once and the user can undo them. Returns the new edit and a preview image."
     )]
     async fn apply_edit(&self, Parameters(req): Parameters<EditRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
                 let _one = one_edit();
-                let stack = requested(app, &req)?;
-                commit(app, &label(&req.label, "AI edit"), stack, None)
+                let stack = requested(app, photo, &req)?;
+                commit(app, photo, &label(&req.label, "AI edit"), stack, None)
             })
             .await,
         )
@@ -757,12 +809,13 @@ impl Editor {
         description = "Add a mask: adjustments that apply only to part of the photo. The main subject (found by AI), the rest of the photo (the subject inverted), one object you point at (points), or a gradient. Returns the new edit with how much of the photo the mask covers, a preview, and the preview with the mask tinted. Check both against what you meant before going on."
     )]
     async fn add_mask(&self, Parameters(req): Parameters<AddMaskRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
                 let components = components(app, req.parts)?;
                 let adjustments = adjusted(&LocalAdjustments::default(), &req.adjustments)?;
                 let _one = one_edit();
-                let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+                let mut stack = develop(app, photo, |dev| dev.current_stack().map_err(err))?;
                 let index = stack.masks.len();
                 let name = req.name.filter(|n| !n.trim().is_empty());
                 stack.masks.push(Mask {
@@ -772,7 +825,7 @@ impl Editor {
                 });
                 check_masks(&stack.masks)?;
                 let words = name.as_deref().unwrap_or("mask");
-                commit(app, &label(words, "AI mask"), stack, Some(index))
+                commit(app, photo, &label(words, "AI mask"), stack, Some(index))
             })
             .await,
         )
@@ -782,11 +835,12 @@ impl Editor {
         description = "Change a mask's adjustments, name or what it covers. Returns the new edit, a preview, and the preview with the mask tinted."
     )]
     async fn edit_mask(&self, Parameters(req): Parameters<EditMaskRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
                 let parts = req.parts.map(|p| components(app, p)).transpose()?;
                 let _one = one_edit();
-                let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+                let mut stack = develop(app, photo, |dev| dev.current_stack().map_err(err))?;
                 let mask = stack
                     .masks
                     .get_mut(req.index)
@@ -799,7 +853,7 @@ impl Editor {
                     mask.name = Some(name).filter(|n| !n.trim().is_empty());
                 }
                 check_masks(&stack.masks)?;
-                commit(app, "AI: change mask", stack, Some(req.index))
+                commit(app, photo, "AI: change mask", stack, Some(req.index))
             })
             .await,
         )
@@ -807,15 +861,16 @@ impl Editor {
 
     #[tool(description = "Remove a mask. The masks after it move down one index.")]
     async fn remove_mask(&self, Parameters(req): Parameters<IndexRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
                 let _one = one_edit();
-                let mut stack = develop(app, |dev| dev.current_stack().map_err(err))?;
+                let mut stack = develop(app, photo, |dev| dev.current_stack().map_err(err))?;
                 if req.index >= stack.masks.len() {
                     return Err(format!("There is no mask {}.", req.index));
                 }
                 stack.masks.remove(req.index);
-                commit(app, "AI: remove mask", stack, None)
+                commit(app, photo, "AI: remove mask", stack, None)
             })
             .await,
         )
@@ -828,6 +883,7 @@ impl Editor {
         &self,
         Parameters(req): Parameters<RemoveObjectRequest>,
     ) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
                 let selection = Mask {
@@ -835,11 +891,12 @@ impl Editor {
                     adjustments: LocalAdjustments::default(),
                     name: None,
                 };
-                let info = develop_erase(
-                    app.clone(),
-                    app.state(),
-                    selection,
-                    label(&req.label, "AI: remove object"),
+                let info = erase_if(
+                    app,
+                    &app.state::<AppState>(),
+                    &selection,
+                    &label(&req.label, "AI: remove object"),
+                    &|open| on_photo(photo, open),
                 )?;
                 changed(app, info, None)
             })
@@ -851,10 +908,13 @@ impl Editor {
         description = "AI noise reduction at the given amount. The first run on a photo takes a while."
     )]
     async fn denoise(&self, Parameters(req): Parameters<DenoiseRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
                 let amount = req.amount.clamp(0.0, 1.0);
-                let info = develop_denoise(app.clone(), app.state(), Some(amount), None)?;
+                let info = denoise_if(app, &app.state::<AppState>(), amount, &|open| {
+                    on_photo(photo, open)
+                })?;
                 changed(app, info, None)
             })
             .await,
@@ -865,13 +925,18 @@ impl Editor {
         description = "Let the app set exposure and tone, white balance, or both, as a starting point."
     )]
     async fn auto_adjust(&self, Parameters(req): Parameters<AutoRequest>) -> CallToolResult {
+        let photo = self.photo();
         answer(
             blocking(&self.app, move |app| {
-                let info = match req.what {
-                    Auto::Tone => auto_tone_develop(app.state()),
-                    Auto::WhiteBalance => auto_wb_develop(app.state()),
-                    Auto::All => auto_all_develop(app.state()),
-                }?;
+                let info = develop(app, photo, |dev| {
+                    match req.what {
+                        Auto::Tone => dev.auto_tone(),
+                        Auto::WhiteBalance => dev.auto_wb(),
+                        Auto::All => dev.auto_all(),
+                    }
+                    .map_err(err)
+                })?;
+                let info = persist_develop(&app.state::<AppState>(), info)?;
                 changed(app, info, None)
             })
             .await,
@@ -880,10 +945,11 @@ impl Editor {
 
     #[tool(description = "Undo the last change to the edit, whoever made it.")]
     async fn undo(&self) -> CallToolResult {
+        let photo = self.photo();
         answer(
-            blocking(&self.app, |app| {
-                develop(app, |_| Ok(()))?;
-                let info = undo_develop(app.state())?;
+            blocking(&self.app, move |app| {
+                let info = develop(app, photo, |dev| dev.undo().map_err(err))?;
+                let info = persist_develop(&app.state::<AppState>(), info)?;
                 changed(app, info, None)
             })
             .await,
@@ -893,7 +959,7 @@ impl Editor {
 
 #[tool_handler(
     name = "SourceLight",
-    instructions = "Edits the photo open in SourceLight's Develop view. Call get_photo first. Try global changes with preview_edit and apply the one that matches what the user asked for with apply_edit. Use add_mask to edit part of the photo on its own: the subject, the background (the subject inverted), or one object picked with points. Check each mask's coversPercent and tinted image before going on."
+    instructions = "Edits the photo open in SourceLight's Develop view. Call get_photo first, and again when the user moves to another photo. Try global changes with preview_edit and apply the one that matches what the user asked for with apply_edit. Use add_mask to edit part of the photo on its own: the subject, the background (the subject inverted), or one object picked with points. Check each mask's coversPercent and tinted image before going on."
 )]
 impl ServerHandler for Editor {
     async fn list_tools(
@@ -1222,6 +1288,16 @@ pub fn status(conn: &rusqlite::Connection) -> anyhow::Result<EditServerStatus> {
     })
 }
 
+/// The server's sessions, kept until their client ends them. By default one is
+/// dropped after five minutes without a message: someone who looked at a photo
+/// that long between two requests found the AI app cut off, and a client that
+/// starts the server as a command ([`bridge_stdio`]) had to be restarted.
+fn sessions() -> LocalSessionManager {
+    let mut sessions = LocalSessionManager::default();
+    sessions.session_config.keep_alive = None;
+    sessions
+}
+
 /// Starts or stops the server to match the setting. Called at launch and
 /// when the switch changes.
 pub async fn apply(app: &AppHandle) {
@@ -1269,13 +1345,15 @@ pub async fn apply(app: &AppHandle) {
     let config = StreamableHttpServerConfig::default().enforce_origin_validation();
     let token = config.cancellation_token.clone();
     let handle = app.clone();
+    let shown = Arc::default();
     let service = StreamableHttpService::new(
         move || {
             Ok(Editor {
                 app: handle.clone(),
+                shown: Arc::clone(&shown),
             })
         },
-        LocalSessionManager::default().into(),
+        sessions().into(),
         config,
     );
     let expected = server.token.clone();
@@ -1608,6 +1686,19 @@ mod tests {
         other[0] = if other[0] == b'0' { b'1' } else { b'0' };
         let other = String::from_utf8(other).unwrap();
         assert!(!authorised(&with(&format!("Bearer {other}")), &made));
+    }
+
+    /// The user moved to another photo while the model was thinking: its
+    /// change is for the photo it saw, and doesn't go on this one.
+    #[test]
+    fn a_change_is_only_for_the_photo_that_was_shown() {
+        assert!(on_photo(Some(7), Some(7)).is_ok());
+        let moved = on_photo(Some(7), Some(8)).unwrap_err();
+        assert!(moved.contains("another photo"), "{moved}");
+        assert!(moved.contains("get_photo"), "{moved}");
+        assert!(on_photo(None, Some(8)).unwrap_err().contains("get_photo"));
+        let closed = on_photo(Some(7), None).unwrap_err();
+        assert!(closed.contains("No photo is open"), "{closed}");
     }
 
     #[test]

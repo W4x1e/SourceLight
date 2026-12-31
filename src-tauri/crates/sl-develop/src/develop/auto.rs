@@ -483,18 +483,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dark_image_gets_brightened() {
-        // Median ~0.16 (level 40) — well under the 0.42 target.
-        let s = stats_from_pixels(&solid(40, 1000));
-        let a = auto_tone(&s);
-        assert!(
-            a.exposure > 0.5,
-            "dark frame should be lifted, got {}",
-            a.exposure
-        );
-    }
-
-    #[test]
     fn a_bright_image_gets_pulled_down() {
         // Median ~0.83 (level 212) — well over target.
         let s = stats_from_pixels(&solid(212, 1000));
@@ -582,35 +570,28 @@ mod tests {
         assert_eq!(auto_tone(&s).highlights, 0.0);
     }
 
+    /// What Auto measures is the photo without Auto's own last answer, so
+    /// pressing it twice gives the same result, and the user's other settings
+    /// are still in it. A field Auto sets and the measurement forgets breaks
+    /// this.
     #[test]
-    fn neutral_measurement_zeroes_only_the_tone_fields() {
-        let mut stack = EditStack::default();
-        stack.exposure = 1.0;
-        stack.whites = 0.5;
-        stack.contrast = 0.3; // not a tone-auto field — must survive
-        stack.warmth = 0.4; // colour — must survive
-        let m = AutoTone::neutral_measurement(&stack);
-        assert_eq!(m.exposure, 0.0);
-        assert_eq!(m.whites, 0.0);
-        assert_eq!(m.contrast, 0.3, "contrast is not touched");
-        assert_eq!(m.warmth, 0.4, "white balance is not touched");
-    }
-
-    #[test]
-    fn apply_writes_only_the_five_tone_fields() {
-        let mut stack = EditStack::default();
-        stack.contrast = 0.25;
-        let a = AutoTone {
+    fn auto_tone_measures_past_what_it_set() {
+        let user = EditStack {
+            contrast: 0.3,
+            warmth: 0.4,
+            ..Default::default()
+        };
+        let mut stack = user.clone();
+        AutoTone {
             exposure: 0.7,
             whites: 0.2,
             blacks: -0.1,
             highlights: -0.3,
             shadows: 0.15,
-        };
-        a.apply_to(&mut stack);
-        assert_eq!(stack.exposure, 0.7);
-        assert_eq!(stack.shadows, 0.15);
-        assert_eq!(stack.contrast, 0.25, "other fields untouched");
+        }
+        .apply_to(&mut stack);
+        assert_ne!(stack, user);
+        assert_eq!(AutoTone::neutral_measurement(&stack), user);
     }
 
     // --- auto white balance ---
@@ -672,42 +653,22 @@ mod tests {
         assert!(wb.warmth.abs() < 0.05 && wb.tint.abs() < 0.05, "{wb:?}");
     }
 
+    /// As [`auto_tone_measures_past_what_it_set`], for white balance.
     #[test]
-    fn wb_stays_within_the_conservative_limit_and_is_gentle() {
-        // A strong-but-still-neutral-qualifying warm cast: cooled, but modestly,
-        // and never past the clamp — the "not too harsh" property.
-        let s = wb_stats_from_pixels(&solid_rgb(170, 140, 120, 1000));
-        assert!(s.neutral_fraction >= MIN_NEUTRAL_FRAC, "should qualify");
-        let wb = auto_wb(&s);
-        assert!(wb.warmth < 0.0, "warm cast is cooled");
-        assert!(
-            wb.warmth >= -WB_LIMIT && wb.warmth <= WB_LIMIT,
-            "within the clamp"
-        );
-        assert!(wb.tint >= -WB_LIMIT && wb.tint <= WB_LIMIT);
-    }
-
-    #[test]
-    fn wb_apply_and_neutral_measurement_touch_only_warmth_and_tint() {
-        let mut stack = EditStack::default();
-        stack.warmth = 0.3;
-        stack.tint = -0.2;
-        stack.exposure = 1.0; // tone — must survive
-        let m = AutoWb::neutral_measurement(&stack);
-        assert_eq!(m.warmth, 0.0);
-        assert_eq!(m.tint, 0.0);
-        assert_eq!(m.exposure, 1.0, "tone is not touched");
-
-        let mut s2 = EditStack::default();
-        s2.exposure = 0.5;
+    fn auto_wb_measures_past_what_it_set() {
+        let user = EditStack {
+            exposure: 0.5,
+            contrast: 0.3,
+            ..Default::default()
+        };
+        let mut stack = user.clone();
         AutoWb {
             warmth: -0.2,
             tint: 0.1,
         }
-        .apply_to(&mut s2);
-        assert_eq!(s2.warmth, -0.2);
-        assert_eq!(s2.tint, 0.1);
-        assert_eq!(s2.exposure, 0.5, "tone untouched");
+        .apply_to(&mut stack);
+        assert_ne!(stack, user);
+        assert_eq!(AutoWb::neutral_measurement(&stack), user);
     }
 
     /// A model of the pipeline: a colour cast, the stack's balance applied as

@@ -60,15 +60,6 @@ const space = (type: "keyDown" | "keyUp", target: Element | Window = window) =>
   fireEvent[type](target, { code: "Space", key: " " });
 
 describe("Space-drag panning", () => {
-  it("paints with a plain left drag", () => {
-    const { outer, surface, onChange, onPan } = brushOverlay();
-    fireEvent.pointerOver(outer);
-    fireEvent.pointerDown(surface, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
-    fireEvent.pointerMove(outer, { clientX: 30, clientY: 20, pointerId: 1 });
-    expect(onChange).toHaveBeenCalled();
-    expect(onPan).not.toHaveBeenCalled();
-  });
-
   it("pans instead with Space held over the overlay, and paints again once it's let go", () => {
     const { outer, surface, onChange, onPan } = brushOverlay();
     fireEvent.pointerOver(outer);

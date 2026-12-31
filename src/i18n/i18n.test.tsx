@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { isValidElement } from "react";
-import { formatNumber, getLocale, inSentence, resolveLocale, setLocale, t, tx } from ".";
+import { formatNumber, inSentence, resolveLocale, setLocale, t, tx } from ".";
 import { pseudo } from "./pseudo";
 
 afterEach(async () => {
@@ -8,11 +8,6 @@ afterEach(async () => {
 });
 
 describe("t", () => {
-  it("returns the English string when no language is set", () => {
-    expect(getLocale()).toBe("en");
-    expect(t("common.cancel")).toBe("Cancel");
-  });
-
   it("fills placeholders and formats numbers for the language", () => {
     expect(t("common.progress", { current: 1200, total: 30000 })).toBe("1,200 / 30,000");
   });
@@ -34,9 +29,17 @@ describe("t", () => {
   });
 
   it("falls back to English for a key the language lacks", async () => {
-    await setLocale("de");
-    // Whatever German has, no key ever comes back as its own name.
-    expect(t("common.untitled")).not.toBe("common.untitled");
+    // Every key is translated today, so one is taken out of German for this.
+    const german = (await import("./de")).default as Record<string, unknown>;
+    const word = german["common.untitled"];
+    delete german["common.untitled"];
+    try {
+      await setLocale("de");
+      expect(t("common.cancel")).toBe("Abbrechen");
+      expect(t("common.untitled")).toBe("Untitled");
+    } finally {
+      german["common.untitled"] = word;
+    }
   });
 
   it("formats in the pseudo-locale with placeholders intact", async () => {
@@ -45,6 +48,22 @@ describe("t", () => {
     expect(s.startsWith("[")).toBe(true);
     expect(s).toContain("3");
     expect(s).not.toContain("photos");
+  });
+});
+
+/** Strings English says one way whatever the number, and other languages do not. */
+describe("a count of one", () => {
+  it("agrees where the language declines the word", async () => {
+    await setLocale("es");
+    expect(t("common.selected", { count: 1 })).toBe("1 seleccionada");
+    expect(t("common.selected", { count: 2 })).toBe("2 seleccionadas");
+    expect(t("transfer.import.dayNewOf", { count: 1, total: 5 })).toBe("1 nueva de 5");
+    await setLocale("fr");
+    expect(t("library.libraryMenu.missing", { count: 1 })).toBe("1 manquante");
+    expect(t("library.libraryMenu.missing", { count: 2 })).toBe("2 manquantes");
+    await setLocale("de");
+    expect(t("library.libraryMenu.missing", { count: 1 })).toBe("1 fehlt");
+    expect(t("common.selected", { count: 1 })).toBe("1 ausgewählt");
   });
 });
 

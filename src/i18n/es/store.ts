@@ -1,6 +1,7 @@
 import type { Catalogue } from "..";
 
 export default {
+  "store.backup.dailyFailed": "La copia de seguridad diaria del catálogo ha fallado: {error}",
   "store.resolve.done": { one: "Rechazada {count} foto {groups}.", other: "Rechazadas {count} fotos {groups}." },
   "store.resolve.groups": { one: "en {count} grupo", other: "en {count} grupos" },
   "store.resolve.skipped": { one: "Se dejó {count} ya valorado como estaba.", other: "Se dejaron {count} ya valorados como estaban." },
@@ -25,14 +26,14 @@ export default {
   "store.track.missing": { one: "El archivo de track de {count} ya no está, así que se quedó donde estaba.", other: "El archivo de track de {count} ya no está, así que se quedaron donde estaban." },
   "store.captureTime.reverted": { one: "{count} foto vuelve a la hora de su archivo.", other: "{count} fotos vuelven a la hora de su archivo." },
   "store.captureTime.nothingToRevert": "No hay nada que revertir: estas aún tienen las horas de sus archivos.",
-  "store.captureTime.fromSidecars": { one: "Se tomó la hora de captura del sidecar para {count} foto.", other: "Se tomó la hora de captura del sidecar para {count} fotos." },
+  "store.captureTime.fromSidecars": { one: "Se tomó la hora de captura del archivo auxiliar para {count} foto.", other: "Se tomó la hora de captura del archivo auxiliar para {count} fotos." },
   "store.captureTime.changed": { one: "Se cambió la hora de captura de {count} foto.", other: "Se cambió la hora de captura de {count} fotos." },
   "store.captureTime.undated": { one: "{count} no tenía hora que mover y se dejó como estaba.", other: "{count} no tenían hora que mover y se dejaron como estaban." },
-  "store.sidecarTimes.titleOne": "¿Usar la hora de captura del sidecar de {name}?",
-  "store.sidecarTimes.titleMany": { one: "¿Usar la hora de captura de {count} sidecar?", other: "¿Usar las horas de captura de {count} sidecars?" },
-  "store.sidecarTimes.oneDiffers": "Su sidecar dice {sidecar}; aquí es {here}.",
+  "store.sidecarTimes.titleOne": "¿Usar la hora de captura del archivo auxiliar de {name}?",
+  "store.sidecarTimes.titleMany": { one: "¿Usar la hora de captura de {count} archivo auxiliar?", other: "¿Usar las horas de captura de {count} archivos auxiliares?" },
+  "store.sidecarTimes.oneDiffers": "Su archivo auxiliar dice {sidecar}; aquí es {here}.",
   "store.sidecarTimes.undated": "sin fecha",
-  "store.sidecarTimes.manyDiffer": "Sus sidecars dan horas distintas de las de aquí.",
+  "store.sidecarTimes.manyDiffer": "Sus archivos auxiliares dan horas distintas de las de aquí.",
   "store.sidecarTimes.why": "Se pusieron en otra aplicación, quizá para corregir el reloj de una cámara. Los archivos no cambian, y «{revert}» en {dialog} lo deshace.",
   "store.sidecarTimes.useIts": "Usar su hora",
   "store.sidecarTimes.useTheirs": "Usar sus horas",
@@ -62,6 +63,7 @@ export default {
   "store.types.faces6": "Seis o más",
   "store.develop.openFailed": "No se pudo abrir {name}: {error}",
   "store.develop.thisPhoto": "esta foto",
+  "store.develop.notMade": "El cambio no se ha aplicado: {name} no estaba en Revelar.",
   "store.selection.narrowed": { one: "{count} foto seleccionada ya no se muestra y se ha deseleccionado.", other: "{count} fotos seleccionadas ya no se muestran y se han deseleccionado." },
   // Shared by more than one dialog
   "store.dialog.notNow": "Ahora no",
@@ -96,6 +98,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "¿Reemplazar la vista guardada «{name}»?",
+  "store.view.replaceMessage": "Ya existe una vista guardada con este nombre. Sus filtros se reemplazan por los actuales.",
+  "store.view.replaceConfirm": "Reemplazar",
   "store.highlights.nothing": "No hay nada donde elegir. Todas las fotos de aquí están rechazadas, desenfocadas o tienen los ojos cerrados.",
   "store.highlights.notIndexed": "Ninguna de estas fotos está indexada aún para la búsqueda. Indéxalas primero (Actividad).",
   "store.highlights.collectionName": "Destacadas · {label}",
@@ -112,11 +117,11 @@ export default {
     one: "Se movió {count} rechazada a {trash}: {freed} liberados.",
     other: "Se movieron {count} rechazadas a {trash}: {freed} liberados.",
   },
-  "store.bin.kept": "{count} conservadas, porque una copia no está rechazada.",
-  "store.bin.skipped": "{count} omitidas: falta el archivo.",
+  "store.bin.kept": { one: "{count} conservada, porque una copia no está rechazada.", other: "{count} conservadas, porque una copia no está rechazada." },
+  "store.bin.skipped": { one: "{count} omitida: falta el archivo.", other: "{count} omitidas: falta el archivo." },
   "store.bin.nothing": "No se movió nada.",
   "store.delete.title": { one: "¿Eliminar esta foto?", other: "¿Eliminar {count} fotos?" },
-  "store.delete.message": "Los archivos van a la {trash}, junto con los sidecars XMP y los JPEG emparejados, y puedes restaurarlos desde allí. También se quitan del catálogo con sus copias. Antes se hace una copia de seguridad del catálogo.",
+  "store.delete.message": "Los archivos van a la {trash}, junto con los archivos auxiliares XMP y los JPEG emparejados, y puedes restaurarlos desde allí. También se quitan del catálogo con sus copias. Antes se hace una copia de seguridad del catálogo.",
   "store.delete.copiesTitle": { one: "¿Eliminar esta copia?", other: "¿Eliminar {count} copias?" },
   "store.delete.copiesMessage": "Solo se eliminan la copia y sus ediciones. El original y su archivo se quedan. Antes se hace una copia de seguridad del catálogo.",
   "store.delete.confirm": "Eliminar",
@@ -137,6 +142,7 @@ export default {
 
   // Find similar
   "store.similar.label": "Similares a {label}",
+  "store.colours.label": "Colores como {label}",
   "store.similar.none": "Ninguna foto es visualmente lo bastante parecida a esa.",
 
   // Duplicates, bursts and compare

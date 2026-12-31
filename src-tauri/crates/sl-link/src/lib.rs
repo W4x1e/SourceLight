@@ -28,9 +28,10 @@ mod phone;
 #[cfg(test)]
 mod tests;
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
 
-use iroh::endpoint::presets;
+use iroh::endpoint::{presets, BindOpts, PortmapperConfig};
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, TransportAddr};
 
 pub use desktop::{
@@ -38,7 +39,7 @@ pub use desktop::{
     OFFER_TTL,
 };
 pub use frame::{FrameError, MAX_BODY, MAX_HEADER};
-pub use phone::{PairedDesktop, Phone, Session};
+pub use phone::{Greeting, PairedDesktop, Phone, Session};
 pub use sl_protocol as protocol;
 
 /// Which relays an endpoint uses.
@@ -111,12 +112,54 @@ pub(crate) struct TestOptions {
     pub insecure_relay: bool,
 }
 
+/// Whether to ask the router to open a port (UPnP, NAT-PMP, PCP), so the
+/// other side can connect directly from another network. Never without a
+/// relay: that is the choice to be reached at home only, and iroh asks
+/// unless told not to.
+fn port_mapping(relay: &Relay) -> PortmapperConfig {
+    match relay {
+        Relay::Off => PortmapperConfig::Disabled,
+        Relay::Public | Relay::Custom(_) => PortmapperConfig::default(),
+    }
+}
+
+/// How long a desktop waits for its own port. An endpoint that was shut down
+/// lets its socket go a moment later, once its last task has ended, so one
+/// started straight after it (the relay choice changed in Settings) found the
+/// port taken. On another, a phone with no relay can't find the desktop.
+const PORT_WAIT: Duration = Duration::from_secs(1);
+
 /// Binds an iroh endpoint with this key and relay choice. `accept` lists the
-/// ALPNs it answers; a phone accepts none.
+/// ALPNs it answers; a phone accepts none. On `port` if it is free within
+/// [`PORT_WAIT`], else on any.
 pub(crate) async fn bind(
     secret: &[u8; 32],
     relay: &Relay,
     accept: Vec<Vec<u8>>,
+    port: Option<u16>,
+    test: &TestOptions,
+) -> Result<Endpoint, LinkError> {
+    if port.is_some() {
+        let give_up = tokio::time::Instant::now() + PORT_WAIT;
+        loop {
+            let bound = Box::pin(bind_on(secret, relay, accept.clone(), port, test)).await;
+            match bound {
+                Err(LinkError::Network(_)) if tokio::time::Instant::now() < give_up => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(LinkError::Network(_)) => break,
+                done => return done,
+            }
+        }
+    }
+    bind_on(secret, relay, accept, None, test).await
+}
+
+async fn bind_on(
+    secret: &[u8; 32],
+    relay: &Relay,
+    accept: Vec<Vec<u8>>,
+    port: Option<u16>,
     test: &TestOptions,
 ) -> Result<Endpoint, LinkError> {
     let relay_mode = match relay {
@@ -135,7 +178,18 @@ pub(crate) async fn bind(
     let builder = Endpoint::builder(presets::Minimal)
         .secret_key(SecretKey::from_bytes(secret))
         .alpns(accept)
-        .relay_mode(relay_mode);
+        .relay_mode(relay_mode)
+        .portmapper_config(port_mapping(relay));
+    let builder = match port {
+        Some(port) => builder
+            .bind_addr((Ipv4Addr::UNSPECIFIED, port))
+            .and_then(|b| {
+                let optional = BindOpts::default().set_is_required(false);
+                b.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), optional)
+            })
+            .map_err(|e| LinkError::Network(e.to_string()))?,
+        None => builder,
+    };
     // A phone sends its packets one at a time. Sent in batches (UDP
     // segmentation offload), a request of more than one packet reached the
     // desktop from the Android emulator as its first packet only, the rest

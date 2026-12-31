@@ -158,7 +158,7 @@ export const createSearchSlice: Slice<SearchSlice> = (set, get) => ({
   },
 
   findSimilarColours: async (photoId, label) => {
-    set({ searchBusy: true, searchLabel: `Colours like ${label}` });
+    set({ searchBusy: true, searchLabel: t("store.colours.label", { label }) });
     try {
       const results = await api.similarColours(photoId, 300);
       set({ searchResults: results, lightboxIndex: null });

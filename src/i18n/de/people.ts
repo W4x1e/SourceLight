@@ -157,7 +157,7 @@ export default {
     other: "Mit {name} zusammenführen · {count} Fotos",
   },
   "people.workspace.title": "Personen",
-  "people.workspace.subtitleSelected": "{count} ausgewählt. Führen Sie sie zusammen, wenn es dieselbe Person ist, oder blenden Sie sie aus",
+  "people.workspace.subtitleSelected": { other: "{count} ausgewählt. Führen Sie sie zusammen, wenn es dieselbe Person ist, oder blenden Sie sie aus" },
   "people.workspace.subtitle": "Gesichter, nach Person gruppiert. Benennen Sie jemanden, um alle Fotos der Person zu finden.",
   "people.workspace.merge": "{count} zusammenführen",
   "people.workspace.hideCount": "{count} ausblenden",

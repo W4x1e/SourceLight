@@ -41,6 +41,7 @@ of `sourcelight-updater.key.pub` as `pubkey`:
   "updater": {
     "pubkey": "<contents of sourcelight-updater.key.pub>",
     "endpoints": ["https://<your public host>/latest.json"],
+    "requireSignedVersion": true,
     "windows": { "installMode": "passive" }
   }
 }
@@ -52,16 +53,14 @@ fetched on every check, so it must always serve the *newest* `latest.json`.
 **3. `"requireSignedVersion": true` — required, from the first signed
 release.** It stops anyone who can change `latest.json` on the host
 from advertising "9.9.9" pointing at an old, genuinely signed installer and
-rolling every copy back. It only works if the signer records the version
-inside the signature, and releases signed before that are rejected. After
-your first signed build, check:
+rolling every copy back. It needs the version inside the signature:
+`release.sh` signs with `--app-version` and stops if the signature does not
+name the release's version. An installer signed by hand needs the same option,
+or every installed copy refuses it. To look for yourself:
 
 ```bash
 base64 -d < release/v<X.Y.Z>/*-ai-setup.exe.sig | grep -a 'trusted comment'
 ```
-
-If that line includes the version, turn it on. If it does not, leave it off —
-it would refuse every update.
 
 ## Releasing with updates
 

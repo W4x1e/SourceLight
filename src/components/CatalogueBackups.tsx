@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { formatDate, t } from "../i18n";
+import { t } from "../i18n";
 import { api } from "../lib/api";
 import type { BackupInfo } from "../bindings";
 import { confirm, toast } from "../lib/dialogs";
 import { humanBytes } from "../lib/format";
+import { describeMoment } from "../lib/captureTime";
 import { Icon } from "../lib/icons";
 
 /**
@@ -33,7 +34,7 @@ function whenOf(b: BackupInfo): string {
   // "1 Sep 2025, 11:00" rather than "9/1/2025, 11:00:00 AM": the seconds are
   // noise, and a numeric date reads differently either side of the Atlantic.
   return secs > 0
-    ? formatDate(secs * 1000, { dateStyle: "medium", timeStyle: "short" })
+    ? describeMoment(new Date(secs * 1000))
     : t("settings.backups.dateUnknown");
 }
 

@@ -272,6 +272,7 @@ export default function KeywordTree() {
             if (!swallowClick.current) clickKeyword(row.name, e.altKey);
           }}
           className={`facet-row min-w-0 flex-1 pl-1 group-hover/kw:bg-hover group-hover/kw:text-ink ${on || out ? "facet-row-active" : ""}`}
+          aria-pressed={out ? "mixed" : on}
           title={`${pathOf(parents, row.name).map(tagName).join(" › ")} — ${
             out ? t("filters.facet.excludedTitle") : t("filters.facet.excludeTitle")
           }`}

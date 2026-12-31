@@ -258,7 +258,7 @@ export default {
   "settings.aiReady.notReady": "L’IA locale n’est pas encore prête.",
   // Translated 2026-10-01 (machine; native review owed).
   "settings.activity.step.palette": "Lecture des couleurs",
-  "settings.activity.readSidecars.title": { one: "Lire le sidecar de {count} photo ?", other: "Lire les sidecars de {count} photos ?" },
+  "settings.activity.readSidecars.title": { one: "Lire le fichier annexe de {count} photo ?", other: "Lire les fichiers annexes de {count} photos ?" },
   "settings.activity.readSidecars.message": "Les notes, étiquettes, drapeaux, titres et droits des fichiers annexes remplacent ceux d’ici, y compris ceux que vous avez modifiés depuis. Les mots-clés, noms et légendes sont ajoutés. Le catalogue est d’abord sauvegardé, et Annuler rétablit les notes, étiquettes et drapeaux.",
   "settings.activity.readSidecars.confirm": "Lire et remplacer",
   "settings.ai.apps.title": "Apps d'IA",

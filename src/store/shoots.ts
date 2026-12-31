@@ -1,4 +1,6 @@
 import { api } from "../lib/api";
+import { errorText } from "../lib/aiReady";
+import { toast } from "../lib/dialogs";
 import { nextStep } from "../lib/shoots";
 import type { Shoot } from "../bindings";
 import { EMPTY_FILTER } from "../types";
@@ -70,15 +72,19 @@ export const createShootsSlice: Slice<ShootsSlice> = (set, get) => ({
     if (step === "cull") {
       // Cull opens on what's left to judge.
       st.setCullSession({ photoId: -1, index: 0, strip: "unrated", view: "loupe" });
-      st.setFilter(base);
+      st.replaceFilter(base);
       st.setMode("cull");
       return;
     }
     if (step === "develop" || step === "export") {
       const picksOnly = { ...base, flags: [1] };
-      st.setFilter(picksOnly);
+      st.replaceFilter(picksOnly);
       st.setMode("browse");
-      const picks = await api.getPhotos(viewFilterFor(get(), picksOnly), PAGE, 0);
+      const picks = await api.getPhotos(viewFilterFor(get(), picksOnly), PAGE, 0).catch((e) => {
+        toast(errorText(e), "error");
+        return null;
+      });
+      if (!picks) return;
       if (step === "develop") {
         const first = picks.find((p) => !p.edited) ?? picks[0];
         if (first) await st.openDevelop(first.id);
@@ -89,7 +95,12 @@ export const createShootsSlice: Slice<ShootsSlice> = (set, get) => ({
     }
   },
   forgetShoot: async (id) => {
-    await api.deleteShoot(id);
+    try {
+      await api.deleteShoot(id);
+    } catch (e) {
+      toast(errorText(e), "error");
+      return;
+    }
     if (get().filter.shootId === id) get().setFilter({ ...get().filter, shootId: null });
     await get().loadShoots();
   },

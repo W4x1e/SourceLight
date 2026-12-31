@@ -5,7 +5,7 @@
  */
 
 import type { Photo } from "../types";
-import type { Key } from "../i18n";
+import { dateFormat, formatDate, getLocale, type Key } from "../i18n";
 
 export type SlideCaption = "none" | "name" | "date" | "place";
 
@@ -58,8 +58,6 @@ export function stepFrom(i: number, n: number, dir: 1 | -1, loop: boolean): numb
   return loop ? (j + n) % n : null;
 }
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
 /** What the caption says under a photo, or null for none. */
 export function captionFor(photo: Pick<Photo, "filename" | "captureDate" | "place">, mode: SlideCaption): string | null {
   switch (mode) {
@@ -69,7 +67,10 @@ export function captionFor(photo: Pick<Photo, "filename" | "captureDate" | "plac
       const d = photo.captureDate;
       if (!d) return null;
       const [y, m, day] = d.slice(0, 10).split("-").map(Number) as [number, number, number];
-      return `${day} ${MONTHS[m - 1]} ${y}`;
+      const at = new Date(y, m - 1, day);
+      const opts = { day: "numeric", month: "long", year: "numeric" } as const;
+      // Day first in English, as the library's dates are.
+      return getLocale().startsWith("en") ? dateFormat(opts, "en-GB").format(at) : formatDate(at, opts);
     }
     case "place":
       return photo.place ?? null;

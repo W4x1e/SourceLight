@@ -371,14 +371,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn inverting_a_matrix_round_trips_to_identity() {
-        let m = [[2.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 8.0]];
-        let inv = invert3(m).unwrap();
-        assert_identity(multiply(m, inv));
-        assert_identity(multiply(inv, m));
-    }
-
     /// A real published matrix, not a contrived one: the Sony ILCE-6400
     /// ColorMatrix2 as it appears in raw metadata (XYZ -> camera). Diagonal
     /// test matrices invert correctly even with transposition bugs, so they

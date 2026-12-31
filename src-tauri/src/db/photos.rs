@@ -213,11 +213,15 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
          ON CONFLICT(path, variant) DO UPDATE SET
             file_size = excluded.file_size,
             file_mtime = excluded.file_mtime,
-            -- A position a GPX track gave stays when the file has none
-            -- of its own; the camera's own replaces it.
-            lat = CASE WHEN excluded.lat IS NULL AND photos.gps_track IS NOT NULL
+            -- A position a GPX track or a paste gave stays when the file
+            -- has none of its own; the camera's own replaces it. Pastes by
+            -- older builds are unmarked: the same content, read again and still
+            -- without one, says the position never came from the file.
+            lat = CASE WHEN excluded.lat IS NULL AND (photos.gps_track IS NOT NULL
+                            OR photos.file_hash IS excluded.file_hash)
                        THEN photos.lat ELSE excluded.lat END,
-            lon = CASE WHEN excluded.lat IS NULL AND photos.gps_track IS NOT NULL
+            lon = CASE WHEN excluded.lat IS NULL AND (photos.gps_track IS NOT NULL
+                            OR photos.file_hash IS excluded.file_hash)
                        THEN photos.lon ELSE excluded.lon END,
             gps_track = CASE WHEN excluded.lat IS NULL THEN photos.gps_track END,
             gps_offset = CASE WHEN excluded.lat IS NULL THEN photos.gps_offset END,
@@ -277,11 +281,32 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
         |r| r.get(0),
     )?;
     if let Some(old) = before {
+        copies_follow_file(conn, id)?;
         if old.hash.as_deref() != Some(p.file_hash.as_str()) {
             forget_old_content(conn, id, &old)?;
         }
     }
     Ok(id)
+}
+
+/// Gives a photo's virtual copies what its file says now, as
+/// [`create_variant`] gave them what it said then. A file saved over changed
+/// only the original: its copies kept the old thumbnail, preview and size, so
+/// the grid showed a picture that Develop then opened as another.
+fn copies_follow_file(conn: &Connection, id: i32) -> Result<()> {
+    conn.execute(
+        "UPDATE photos SET
+            (file_hash, capture_date, capture_edited, original_capture_date, camera, lens, iso,
+             aperture, shutter, focal_length, width, height, orientation, thumb_path,
+             preview_path)
+          = (SELECT m.file_hash, m.capture_date, m.capture_edited, m.original_capture_date,
+                    m.camera, m.lens, m.iso, m.aperture, m.shutter, m.focal_length, m.width,
+                    m.height, m.orientation, m.thumb_path, m.preview_path
+               FROM photos m WHERE m.id = ?1)
+          WHERE variant_of = ?1",
+        params![id],
+    )?;
+    Ok(())
 }
 
 /// A photo's file hash, `None` if there is no such photo: what the
@@ -324,7 +349,8 @@ fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()
     // A virtual copy is the same file, so its own analysis goes too.
     conn.execute(
         "UPDATE photos SET faces_at = NULL, face_count = NULL, face_sharpness = NULL,
-                           eyes_open = NULL, caption = NULL, tagged_at = NULL
+                           eyes_open = NULL, caption = NULL, tagged_at = NULL,
+                           edited_path = NULL
           WHERE id = ?1 OR variant_of = ?1",
         params![id],
     )?;
@@ -402,8 +428,8 @@ pub fn all_photo_ids(conn: &Connection) -> Result<Vec<i32>> {
 /// Makes a virtual copy of `photo_id`: a second row on the same raw file,
 /// carrying the edits it has now and nothing else.
 ///
-/// Everything the file itself determines — path, hash, EXIF, thumbnails — is
-/// copied, because it is the same photo. Everything the *user* determined about
+/// Everything the file itself determines — path, library folder, hash, EXIF,
+/// thumbnails — is copied, because it is the same photo. Everything the *user* determined about
 /// the original is not: a copy starts unrated, unflagged, unlabelled and
 /// untagged, because the whole reason to make one is to take the photo
 /// somewhere the original is not going.
@@ -448,11 +474,12 @@ fn create_variant_in(tx: &Connection, photo_id: i32, name: Option<&str>) -> Resu
              path, filename, file_hash, capture_date, camera, lens, iso, aperture,
              shutter, focal_length, width, height, orientation, thumb_path, preview_path,
              develop_settings, indexed_at, variant, variant_of, variant_name,
-             capture_edited, original_capture_date
+             capture_edited, original_capture_date, folder_id
          )
          SELECT path, filename, file_hash, capture_date, camera, lens, iso, aperture,
                 shutter, focal_length, width, height, orientation, thumb_path, preview_path,
-                develop_settings, ?2, ?3, ?4, ?5, capture_edited, original_capture_date
+                develop_settings, ?2, ?3, ?4, ?5, capture_edited, original_capture_date,
+                folder_id
          FROM photos WHERE id = ?1",
         params![
             photo_id,
@@ -941,6 +968,49 @@ mod tests {
         assert_eq!(count("SELECT COUNT(*) FROM photo_palette"), 0);
         assert_eq!(count("SELECT COUNT(*) FROM photo_places"), 0);
         assert_eq!(count("SELECT place_auto FROM photos"), 0);
+    }
+
+    /// A copy is of the same file, so it shows the new content too, and its
+    /// render as edited, of the old one, goes. What the user gave it stays.
+    #[test]
+    fn a_file_saved_over_reaches_its_copies() {
+        let mut conn = open_memory().unwrap();
+        photo_at(&conn, 1, "a.jpg");
+        let copy = create_variant(&mut conn, 1, None).unwrap();
+        conn.execute(
+            "UPDATE photos SET edited_path = 'old.jpg', thumb_path = 'old-t.jpg',
+                               width = 6000, height = 4000, rating = 4",
+            [],
+        )
+        .unwrap();
+        let saved_over = crate::scan::IngestedPhoto {
+            path: "a.jpg".into(),
+            filename: "a.jpg".into(),
+            file_hash: "cropped".into(),
+            capture_date: None,
+            camera: None,
+            lens: None,
+            iso: None,
+            aperture: None,
+            shutter: None,
+            focal_length: None,
+            width: 800,
+            height: 1000,
+            orientation: 1,
+            thumb_path: Some("new-t.jpg".into()),
+            preview_path: None,
+            sharpness: None,
+            brightness: None,
+            gps: None,
+            stamp: None,
+        };
+        upsert_photo(&conn, &saved_over).unwrap();
+        let photo = get_photo(&conn, copy).unwrap().unwrap();
+        assert_eq!(photo.edited_path, None);
+        assert_eq!(photo.thumb_path.as_deref(), Some("new-t.jpg"));
+        assert_eq!((photo.width, photo.height), (800, 1000));
+        assert_eq!((photo.variant, photo.rating), (1, 4));
+        assert_eq!(photo_hash(&conn, copy).unwrap().unwrap(), "cropped");
     }
 
     /// A row for the same file under another path is found by the file's

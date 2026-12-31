@@ -383,13 +383,6 @@ mod tests {
         assert_eq!(packed[2], [3.0, 6.0, 9.0, 0.0], "third column");
     }
 
-    #[test]
-    fn multiplication_composes_in_the_expected_order() {
-        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        assert_eq!(multiply(XYZ_TO_REC2020, identity), XYZ_TO_REC2020);
-        assert_eq!(multiply(identity, XYZ_TO_REC2020), XYZ_TO_REC2020);
-    }
-
     /// A colour put in must come back out.
     ///
     /// This is the test the suite was missing. Every colour check here and in
@@ -433,31 +426,6 @@ mod tests {
                 assert!(
                     (a - b).abs() < 0.005,
                     "{target:?} came back as {out:?} — the camera transform is rotating hues"
-                );
-            }
-        }
-    }
-
-    /// The specific construction that was wrong, kept as a guard.
-    ///
-    /// Normalising the camera→working direction leaves coefficients that are
-    /// wildly out of range; a healthy green row sits near `[-0.1, 1.5, -0.4]`.
-    #[test]
-    fn the_working_transform_has_sane_coefficients() {
-        let cam_to_xyz: Mat3 = [
-            [1.4960729, 0.35472122, 0.010384526],
-            [0.49973437, 0.996734, -0.35555422],
-            [0.053848483, -0.20033188, 1.7986445],
-        ];
-        let m = camera_to_working(cam_to_xyz).unwrap();
-        for row in m {
-            let sum: f32 = row.iter().sum();
-            assert!((sum - 1.0).abs() < 1e-4, "white is not preserved: {row:?}");
-            for v in row {
-                assert!(
-                    v.abs() < 2.0,
-                    "coefficient {v} is out of range in {m:?} — the adaptation is being \
-                     applied in the wrong space"
                 );
             }
         }

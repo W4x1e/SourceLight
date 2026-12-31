@@ -139,15 +139,11 @@ fn preview_stack(
         }));
     }
     if uncropped {
-        let mut framed = match draft {
+        let framed = match draft {
             Some(draft) => draft,
             None => dev.current_stack().map_err(err)?,
         };
-        framed.geometry = develop::geometry::Geometry {
-            crop: Default::default(),
-            ..framed.geometry
-        };
-        return Ok(Some(framed));
+        return Ok(Some(dev.uncropped(framed)));
     }
     Ok(draft)
 }
@@ -237,15 +233,13 @@ pub(crate) fn render_direct(app: AppHandle, frame: DirectFrame) -> Result<(), St
         // The before view is the unedited photo, whatever is being dragged.
         let stack = match frame.draft {
             Some(draft) if !frame.before => {
-                let mut draft = draft;
-                if frame.uncropped {
+                let draft = dev.placed(draft);
+                Some(if frame.uncropped {
                     // The crop released, the turn and straighten kept.
-                    draft.geometry = develop::geometry::Geometry {
-                        crop: Default::default(),
-                        ..draft.geometry
-                    };
-                }
-                Some(draft)
+                    dev.uncropped(draft)
+                } else {
+                    draft
+                })
             }
             _ => preview_stack(dev, frame.before, frame.uncropped, false)?,
         };
@@ -442,6 +436,124 @@ fn serve_develop_inner(state: &AppState, uri: &tauri::http::Uri) -> tauri::http:
             None => reply(204, "rendered directly to a surface"),
         },
         Err(e) => reply(500, &e),
+    }
+}
+
+#[cfg(test)]
+mod crop_tool_tests {
+    use super::*;
+    use crate::raster::{Pixels, RenderedImage, Source};
+
+    /// Develop with a small grey photo open under `stack`, on any adapter,
+    /// software included; `None` where there is none.
+    fn open(stack: develop::EditStack) -> Option<develop::DevelopState> {
+        let presenter = Box::new(present::readback::ReadbackPresenter::new());
+        let Ok(mut dev) = develop::DevelopState::new(presenter) else {
+            crate::test_support::skip(crate::test_support::Needs::Gpu, "no adapter at all");
+            return None;
+        };
+        let grey = image::RgbImage::from_pixel(60, 40, image::Rgb([128; 3]));
+        let source = Source::Rendered(RenderedImage::new(Pixels::Eight(grey), 1, None));
+        dev.open_source(1, &source, Some(stack)).unwrap();
+        Some(dev)
+    }
+
+    /// Opening Crop on a cropped photo shows the whole frame with a healed
+    /// spot where it is on the photo, not at its old place in the crop.
+    #[test]
+    fn the_crop_tool_keeps_spots_on_the_content() {
+        let mut stack = develop::EditStack::default();
+        stack.geometry.crop = develop::geometry::CropRect {
+            x: 0.2,
+            y: 0.2,
+            width: 0.5,
+            height: 0.5,
+        };
+        stack.spots = vec![develop::spot::Spot {
+            target_x: 0.2,
+            target_y: 0.2,
+            source_x: 0.4,
+            source_y: 0.2,
+            radius: 0.02,
+            feather: 0.5,
+            heal: true,
+        }];
+        let Some(dev) = open(stack) else {
+            return;
+        };
+        let shown = preview_stack(&dev, false, true, false).unwrap().unwrap();
+        assert!(shown.geometry.crop.is_full_frame());
+        let s = &shown.spots[0];
+        assert!(
+            (s.target_x - 0.3).abs() < 1e-4 && (s.target_y - 0.3).abs() < 1e-4,
+            "{s:?}"
+        );
+        assert!((s.radius - 0.01).abs() < 1e-4, "{s:?}");
+    }
+
+    /// A LUT belongs to the edit that names it: "Before" is without it, and a
+    /// preset's preview has the preset's, not the one on the photo.
+    #[test]
+    fn a_lut_shows_only_on_the_edit_that_names_it() {
+        let dir = crate::test_support::Scratch::new("develop-luts");
+        for (name, rgb) in [("red.cube", "1 0 0"), ("blue.cube", "0 0 1")] {
+            let rows = format!("{rgb}\n").repeat(8);
+            std::fs::write(dir.join(name), format!("LUT_3D_SIZE 2\n{rows}")).unwrap();
+        }
+        let with = |name: &str| {
+            let mut stack = develop::EditStack::default();
+            stack.lut.name = name.into();
+            stack
+        };
+        let Some(mut dev) = open(develop::EditStack::default()) else {
+            return;
+        };
+        dev.set_luts_dir(dir.to_path_buf());
+        dev.apply("LUT", with("red.cube")).unwrap();
+
+        let centre = |jpeg: &[u8]| {
+            let img = image::load_from_memory(jpeg).unwrap().to_rgb8();
+            img.get_pixel(img.width() / 2, img.height() / 2).0
+        };
+        let before = preview_stack(&dev, true, false, false).unwrap().unwrap();
+        let shown = dev.render_before(None, &before, None, false).unwrap();
+        let [r, g, b] = centre(shown.bytes().unwrap());
+        assert!(r.abs_diff(g) < 4 && g.abs_diff(b) < 4, "{r} {g} {b}");
+
+        use base64::Engine;
+        let url = dev.render_preview(&with("blue.cube"), 60).unwrap();
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(url.split_once(',').unwrap().1)
+            .unwrap();
+        let [r, _, b] = centre(&jpeg);
+        assert!(b > 200 && r < 50, "{r} {b}");
+    }
+
+    /// An export from Develop is refused, as a batch's is, when an erase's
+    /// fill is not there: the file would have the object back.
+    #[test]
+    fn an_export_without_an_erases_fill_is_refused() {
+        let options = crate::export::ExportOptions::default();
+        let Some(whole) = open(develop::EditStack::default()) else {
+            return;
+        };
+        whole.export(&options, None).unwrap();
+
+        let erased = develop::EditStack {
+            erases: vec![develop::erase::Erase {
+                label: "Post".into(),
+                pieces: vec![develop::erase::Piece {
+                    fill: "a".repeat(64),
+                    x: 0,
+                    y: 0,
+                    size: 512,
+                }],
+            }],
+            ..Default::default()
+        };
+        let dev = open(erased).unwrap();
+        let refused = dev.export(&options, None).unwrap_err();
+        assert_eq!(refused.to_string(), develop::erase::MISSING_FILL);
     }
 }
 

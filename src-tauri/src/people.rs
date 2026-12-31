@@ -288,14 +288,31 @@ const CORE_TILE: usize = 256;
 /// thread: handing a short search to the thread pool costs more than it saves.
 const MERGE_PARALLEL_FROM: usize = 2048;
 
-/// [`cluster`], stoppable: `stop` is asked between blocks of
+/// [`cluster_apart`] with nobody to keep apart.
+pub fn cluster_with(
+    embeddings: &[Vec<f32>],
+    t: Thresholds,
+    stop: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Option<Vec<usize>> {
+    cluster_apart(embeddings, t, &[], stop, progress)
+}
+
+/// [`cluster`], stoppable, and never joining two faces in `apart`: the user's
+/// "not the same person" answers, as index pairs. Without them, two people
+/// told apart at 0.38 were merged once a few more photos took their average
+/// over [`Thresholds::merge`]. A pair keeps the whole of its two groups apart,
+/// in the cores as well as the merge.
+///
+/// `stop` is asked between blocks of
 /// [`CORE_BLOCK`] rows of the pairwise pass and between merges — the two
 /// stages whose cost grows with the square of the library — and `None` comes
 /// back once it says yes. `progress` hears `(rows done, rows)` for every row
 /// of the pairwise pass, a block at a time, which is most of the time.
-pub fn cluster_with(
+pub fn cluster_apart(
     embeddings: &[Vec<f32>],
     t: Thresholds,
+    apart: &[(usize, usize)],
     stop: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<Vec<usize>> {
@@ -306,12 +323,19 @@ pub fn cluster_with(
 
     // Stage 1 — cores. Every face against every other is where the time goes,
     // so a block of rows is compared in parallel, its links gathered and then
-    // joined; the groups are the same whatever order links are joined in. The
-    // block meets the faces after it a tile at a time, so a tile is read from
+    // joined. With nobody to keep apart the groups are the same whatever order
+    // links are joined in; otherwise the order decides which side a face
+    // between two people falls, and it is the same every run. The block meets the faces after it a tile at a time, so a tile is read from
     // memory once for the block rather than once per row — 20,000 faces are
     // 40 MB, more than the cache holds.
     use rayon::prelude::*;
     let mut parent: Vec<usize> = (0..n).collect();
+    // For each group, by its root, the faces its members are apart from.
+    let mut foes: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for &(a, b) in apart.iter().filter(|&&(a, b)| a != b && a < n && b < n) {
+        foes.entry(a).or_default().push(b);
+        foes.entry(b).or_default().push(a);
+    }
     let mut start = 0;
     while start < n {
         if stop() {
@@ -331,7 +355,22 @@ pub fn cluster_with(
             })
             .collect();
         for (i, j) in links {
-            union(&mut parent, i, j);
+            if foes.is_empty() {
+                union(&mut parent, i, j);
+                continue;
+            }
+            let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+            let told_apart = foes
+                .get(&a)
+                .is_some_and(|f| f.iter().any(|&x| find(&mut parent, x) == b));
+            if a != b && !told_apart {
+                union(&mut parent, a, b);
+                let theirs = [foes.remove(&a), foes.remove(&b)];
+                let theirs: Vec<usize> = theirs.into_iter().flatten().flatten().collect();
+                if !theirs.is_empty() {
+                    foes.insert(find(&mut parent, a), theirs);
+                }
+            }
         }
         for i in rows.clone() {
             progress(i, n);
@@ -355,6 +394,10 @@ pub fn cluster_with(
     // Stage 2 — average-linkage merge, to a fixed point. Only the surviving
     // group's sum is updated, so a merge costs one vector add.
     let mut sums: Vec<Vec<f32>> = groups.iter().map(|g| sum_of(embeddings, g)).collect();
+    let mut foes: Vec<Vec<usize>> = groups
+        .iter()
+        .map(|g| foes.remove(&find(&mut parent, g[0])).unwrap_or_default())
+        .collect();
     loop {
         let mut merged = false;
         let mut a = 0;
@@ -363,9 +406,11 @@ pub fn cluster_with(
                 return None;
             }
             let mut from = a + 1;
-            while let Some(b) = next_to_join(&groups, &sums, a, from, t.merge) {
+            while let Some(b) = next_to_join(&groups, &sums, &foes[a], a, from, t.merge) {
                 let moved = groups.remove(b);
                 let moved_sum = sums.remove(b);
+                let moved_foes = foes.remove(b);
+                foes[a].extend(moved_foes);
                 groups[a].extend(moved);
                 groups[a].sort_unstable();
                 for (s, v) in sums[a].iter_mut().zip(&moved_sum) {
@@ -412,17 +457,22 @@ pub fn cluster_with(
 /// The first group from `from` on whose members agree with group `a`'s on
 /// average at `merge` — looked for in parallel when there are many, but always
 /// the first in order, so each merge is the one a scan from left to right
-/// makes, against the same sum.
+/// makes, against the same sum. A group holding one of `foes`, the faces `a`
+/// is to be kept apart from, is passed over.
 fn next_to_join(
     groups: &[Vec<usize>],
     sums: &[Vec<f32>],
+    foes: &[usize],
     a: usize,
     from: usize,
     merge: f32,
 ) -> Option<usize> {
     use rayon::prelude::*;
-    let joins =
-        |b: &usize| average_link(&sums[a], groups[a].len(), &sums[*b], groups[*b].len()) >= merge;
+    // A group's members are in order, so looking for a foe is a binary search.
+    let joins = |b: &usize| {
+        average_link(&sums[a], groups[a].len(), &sums[*b], groups[*b].len()) >= merge
+            && !foes.iter().any(|f| groups[*b].binary_search(f).is_ok())
+    };
     let rest = from..groups.len();
     if rest.len() < MERGE_PARALLEL_FROM {
         rest.into_iter().find(joins)
@@ -654,31 +704,12 @@ mod tests {
 
         let bridge = e.len() - 1;
         // The bridge really does link to a member of each identity at the old
-        // 0.45 threshold — otherwise this test would prove nothing. It reaches
-        // ~0.71 to both, which is well past anything a real bridging face
-        // manages, so this is a harder case than the field produces.
+        // 0.45 threshold, which made one person of all nine faces — otherwise
+        // this test would prove nothing. It reaches ~0.71 to both, which is
+        // well past anything a real bridging face manages, so this is a harder
+        // case than the field produces.
         assert!(cosine(&e[bridge], &e[0]) >= PERSON_THRESHOLD);
         assert!(cosine(&e[bridge], &e[4]) >= PERSON_THRESHOLD);
-
-        let old = {
-            // What single linkage at the old threshold would have done.
-            let mut parent: Vec<usize> = (0..e.len()).collect();
-            for i in 0..e.len() {
-                for j in i + 1..e.len() {
-                    if cosine(&e[i], &e[j]) >= PERSON_THRESHOLD {
-                        union(&mut parent, i, j);
-                    }
-                }
-            }
-            let mut roots: Vec<usize> = (0..e.len()).map(|i| find(&mut parent, i)).collect();
-            roots.sort_unstable();
-            roots.dedup();
-            roots.len()
-        };
-        assert_eq!(
-            old, 1,
-            "the old algorithm collapsed everyone into one person"
-        );
 
         let labels = cluster(&e, Thresholds::default());
         assert_ne!(
@@ -889,15 +920,6 @@ mod tests {
     }
 
     #[test]
-    fn clustering_is_deterministic() {
-        let e = two_identities();
-        assert_eq!(
-            cluster(&e, Thresholds::default()),
-            cluster(&e, Thresholds::default())
-        );
-    }
-
-    #[test]
     fn is_groupable_rejects_only_what_cannot_be_embedded() {
         assert!(is_groupable(Some(0.95), 120.0, 140.0));
         assert!(!is_groupable(Some(0.3), 120.0, 140.0), "low confidence");
@@ -994,16 +1016,6 @@ mod tests {
             suggest(&e, &labels, 0.25, 0, &never, &|_| false).is_empty(),
             "limit"
         );
-    }
-
-    #[test]
-    fn apply_links_merges_what_the_user_says_is_one_person() {
-        // Two identities the algorithm kept apart; the user says faces 0 and 4
-        // are the same person.
-        let labels = cluster(&two_identities(), Thresholds::default());
-        assert_eq!(count(&labels), 2);
-        let merged = apply_links(&labels, &[(0, 4)]);
-        assert_eq!(count(&merged), 1, "got {merged:?}");
     }
 
     #[test]

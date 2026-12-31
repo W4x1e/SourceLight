@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, State};
 
 use super::common::{ai_models_dir, count, err, wait_while_developing};
+use super::tagging::{known_good_image, MAX_CONSECUTIVE_FAILURES};
 use crate::models::{Facets, Photo, PhotoFilter, ScanProgress, SearchVocabulary, GENRES};
 use crate::sync::lock_recover;
-use crate::{db, gpu_gate, hardware, models, search, tagger, AppState, SearchCache};
+use crate::{ai_models, db, gpu_gate, hardware, models, search, tagger, AppState, SearchCache};
 
 /// Photos to consider for a natural-language search before facets and paging trim
 /// it — the fusion is bounded so the candidate universe (and the facet counts
@@ -124,7 +125,14 @@ fn resolve_search_ids(
             let scores = db::embedding_scores(&conn, &qvec).map_err(err)?;
             relevant_within(scores, scope)
         }
-        Err(_) => Vec::new(),
+        Err(e) => {
+            let installed = ai_models_dir(app).is_ok_and(|dir| {
+                ai_models::statuses(&dir)
+                    .iter()
+                    .any(|m| m.id == "tagger" && m.installed)
+            });
+            without_the_model(e, installed, caption.is_empty())?
+        }
     };
 
     let fused = search::fuse(&[&semantic, &caption], search::RRF_K);
@@ -135,18 +143,37 @@ fn resolve_search_ids(
         .collect())
 }
 
-/// The photos that match a content query by how they look, best first:
-/// ranked within `scope` when there is one, so the relevance cut is relative
-/// to the photos that could be shown, not the whole library. Only what
-/// matches, not the nearest 1,000 whatever they are.
+/// What a search does when the query could not be read by the model: carry on
+/// with what the captions found. But when they found nothing and the model is
+/// there, it is broken, and an empty grid would read as "no such photos".
+fn without_the_model(
+    error: String,
+    installed: bool,
+    no_captions: bool,
+) -> Result<Vec<i64>, String> {
+    if installed && no_captions {
+        return Err(error);
+    }
+    eprintln!("search: descriptions only: {error}");
+    Ok(Vec::new())
+}
+
+/// The photos that match a content query by how they look, best first. Only
+/// what matches, not the nearest 1,000 whatever they are.
+///
+/// Within `scope`, a photo matches if it stands out from the photos that could
+/// be shown or from the whole library. By the first alone, a folder that is
+/// all beaches had none that stood out, and "beach" showed one in six of them.
 fn relevant_within(
     mut scores: Vec<(i64, f32)>,
     scope: Option<&std::collections::HashSet<i32>>,
 ) -> Vec<i64> {
+    let mut cut = search::relevance_cut(&scores);
     if let Some(s) = scope {
         scores.retain(|&(id, _)| s.contains(&(id as i32)));
+        cut = cut.min(search::relevance_cut(&scores));
     }
-    search::relevant(scores, SEMANTIC_CANDIDATES)
+    search::best(scores, SEMANTIC_CANDIDATES, cut)
         .into_iter()
         .map(|(id, _)| id)
         .collect()
@@ -172,10 +199,10 @@ fn claim_view(newest: &AtomicU64, request: models::ViewRequest) -> u64 {
 /// the answers it no longer wanted, but the catalogue still worked each of
 /// them out, beside the one that counted.
 fn view_conn(state: &AppState, request: Option<models::ViewRequest>) -> Result<Connection, String> {
-    let conn = state.conn()?;
+    let mut conn = state.conn()?;
     if let Some(request) = request {
         let mine = claim_view(&NEWEST_VIEW, request);
-        stop_when_superseded(&conn, &NEWEST_VIEW, mine).map_err(err)?;
+        stop_when_superseded(&mut conn, &NEWEST_VIEW, mine).map_err(err)?;
     }
     Ok(conn)
 }
@@ -183,7 +210,7 @@ fn view_conn(state: &AppState, request: Option<models::ViewRequest>) -> Result<C
 /// Stops `conn`'s statements, with an "interrupted" error, once `newest` is
 /// no longer `mine`. SQLite asks every few thousand steps.
 fn stop_when_superseded(
-    conn: &Connection,
+    conn: &mut Connection,
     newest: &'static AtomicU64,
     mine: u64,
 ) -> rusqlite::Result<()> {
@@ -387,12 +414,19 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
     // run picks them up — so stopping is an outcome, not a failure.
     let cancel = state.jobs.start("index");
     let mut done = 0usize;
+    let mut indexed = 0u32;
 
-    // Load the model up front, so a missing one fails the run rather than
-    // every photo in it.
-    with_embedder(&app, &state, |_| Ok(()))?;
+    // Load the model up front, so a missing or broken one fails the run rather
+    // than every photo in it. A broken one is dropped, since it remembers that
+    // it failed: the next run tries the files again.
+    if let Err(e) = with_embedder(&app, &state, |m| m.load_vision().map_err(err)) {
+        *lock_recover(&state.search_embedder) = None;
+        search::forget_model();
+        return Err(e);
+    }
     let conn = db::connect(&db_path).map_err(err)?;
     let mut model_gone = None;
+    let mut consecutive_failures = 0;
     // This thread decodes each preview and takes part in each model run, so
     // it gives way to the window like the model's own threads do
     // (`develop::ai::cpu_threads`).
@@ -406,26 +440,48 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
         // search typed while the library indexes needs it too, and waited
         // for every photo left — with the window frozen, while searches ran
         // on the main thread.
-        match std::fs::read(&image_path)
+        let embed = |bytes: &[u8]| {
+            // Before the model's lock, so a search typed meanwhile does
+            // not wait on the vision model too.
+            let _gpu = gpu_gate::GATE.local("search index");
+            with_embedder(&app, &state, |embedder| {
+                embedder
+                    .image_blob(bytes)
+                    .map_err(|e| format!("embedding {photo_id}: {e:#}"))
+            })
+        };
+        let embedded = std::fs::read(&image_path)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
-                // Before the model's lock, so a search typed meanwhile does
-                // not wait on the vision model too.
-                let _gpu = gpu_gate::GATE.local("search index");
-                with_embedder(&app, &state, |embedder| {
-                    embedder
-                        .image_blob(&bytes)
-                        .map_err(|e| format!("embedding {photo_id}: {e:#}"))
-                })
-            }) {
-            Ok(blob) => {
-                if let Err(e) = db::set_embedding(&conn, photo_id, &blob) {
-                    eprintln!("index: cannot store embedding for {photo_id}: {e}");
-                }
-            }
+                let embedded = embed(&bytes);
+                consecutive_failures = match embedded {
+                    Ok(_) => 0,
+                    Err(_) => consecutive_failures + 1,
+                };
+                embedded
+            });
+        match embedded {
+            Ok(blob) => match db::set_embedding(&conn, photo_id, &blob) {
+                Ok(()) => indexed += 1,
+                Err(e) => eprintln!("index: cannot store embedding for {photo_id}: {e}"),
+            },
             // The model went mid-run — deleted in Settings, now that the run
             // no longer holds it: every photo left would fail the same way.
             Err(e) if lock_recover(&state.search_embedder).is_none() => {
+                model_gone = Some(e);
+                break;
+            }
+            // Photo after photo failed, and so does a picture known to be
+            // fine: the model is broken (a graphics driver that reset), and
+            // would fail on every photo left. Dropped, so the next run loads it.
+            Err(e)
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES && {
+                    consecutive_failures = 0;
+                    embed(&known_good_image()).is_err()
+                } =>
+            {
+                *lock_recover(&state.search_embedder) = None;
+                search::forget_model();
                 model_gone = Some(e);
                 break;
             }
@@ -459,7 +515,7 @@ pub(crate) fn index_for_search(app: AppHandle, state: State<'_, AppState>) -> Re
     );
     match model_gone {
         Some(e) => Err(e),
-        None => Ok(done as u32),
+        None => Ok(indexed),
     }
 }
 
@@ -608,11 +664,11 @@ mod tests {
     #[test]
     fn a_superseded_load_stops_its_query() {
         static NEWEST: AtomicU64 = AtomicU64::new(1);
-        let conn = Connection::open_in_memory().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
         // Long enough for SQLite to ask many times.
         let long = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
                     WHERE i < 2000000) SELECT count(*) FROM n";
-        stop_when_superseded(&conn, &NEWEST, 1).unwrap();
+        stop_when_superseded(&mut conn, &NEWEST, 1).unwrap();
         let counted: i64 = conn.query_row(long, [], |r| r.get(0)).unwrap();
         assert_eq!(counted, 2_000_000);
         NEWEST.store(2, Ordering::SeqCst);
@@ -620,6 +676,17 @@ mod tests {
             .query_row(long, [], |r| r.get::<_, i64>(0))
             .unwrap_err();
         assert!(err.to_string().contains("interrupted"), "{err}");
+    }
+
+    /// A search with no model to read it falls back on descriptions; one
+    /// whose model is there and will not load says why, unless descriptions
+    /// had an answer.
+    #[test]
+    fn a_broken_search_model_is_not_an_empty_result() {
+        let broken = || "loading text_model.onnx".to_string();
+        assert_eq!(without_the_model(broken(), false, true), Ok(vec![]));
+        assert_eq!(without_the_model(broken(), true, false), Ok(vec![]));
+        assert_eq!(without_the_model(broken(), true, true), Err(broken()));
     }
 
     /// A content query ranks within the facets: a beach that is only
@@ -637,5 +704,15 @@ mod tests {
         let annas: std::collections::HashSet<i32> = [2001, 2002, 2003, 2004].into();
         let within = relevant_within(scores, Some(&annas));
         assert_eq!(within, vec![2001]);
+    }
+
+    /// A folder that is all beaches shows all of them for "beach".
+    #[test]
+    fn a_filter_of_nothing_but_matches_shows_them_all() {
+        let mut scores: Vec<(i64, f32)> =
+            (1..=60).map(|id| (id, 0.12 + id as f32 * 0.001)).collect();
+        scores.extend((61..=1000).map(|id| (id, 0.02)));
+        let beaches: std::collections::HashSet<i32> = (1..=60).collect();
+        assert_eq!(relevant_within(scores, Some(&beaches)).len(), 60);
     }
 }

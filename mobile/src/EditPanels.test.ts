@@ -15,10 +15,6 @@ describe("same", () => {
 });
 
 describe("the editor's tools", () => {
-  it("are all at rest on an unedited photo", () => {
-    for (const { id } of TOOLS) expect(isMoved(id, base())).toBe(false);
-  });
-
   it("stay at rest when the computer sends the same edit in another order", () => {
     const s = base();
     // Rust's field order, not the page's.

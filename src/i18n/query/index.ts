@@ -35,6 +35,21 @@ export interface QueryLexicon {
 export const LAST_YEAR = "@lastyear";
 export const THIS_YEAR = "@thisyear";
 
+/** For a language that turns away what it has just named: Japanese Anna以外 is
+ *  "except Anna". */
+export const NOT_BEFORE = "@notbefore";
+
+/** And for one that says which side of a date it means after it: Japanese
+ *  2020年以降 is "since 2020". */
+export const OPEN_BEFORE: Readonly<Record<string, "since" | "after" | "before" | "until">> = {
+  "@since": "since",
+  "@after": "after",
+  "@before": "before",
+  "@until": "until",
+  // 2020年から: "from" on its own there, "from … to" with a まで after it.
+  "@from": "since",
+};
+
 /**
  * Lower-case, Latin accents removed: the form lexicon keys and query words
  * are compared in. Only the combining accents Latin letters take are dropped —

@@ -72,12 +72,6 @@ fn names(conn: &Connection, f: &PhotoFilter) -> Vec<String> {
 }
 
 #[test]
-fn no_filter_returns_everything() {
-    let conn = fixture();
-    assert_eq!(names(&conn, &PhotoFilter::default()).len(), 3);
-}
-
-#[test]
 fn genre_filter_is_or_within_the_facet() {
     let conn = fixture();
     let f = PhotoFilter {

@@ -2,13 +2,34 @@ import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
 import { orderGroupsBySharpness } from "../lib/survey";
+import { sameFrames } from "../lib/useStable";
 import { EXTRA_SECTIONS } from "./library";
 import { DUPLICATE_THRESHOLD, duplicateScope } from "./compare";
-import type { Slice } from "./types";
+import type { Photo } from "../types";
+import type { Slice, State } from "./types";
 
 /**
  * Browse's view state: the grid, the filter rail, the timeline and burst stacks.
  */
+
+/** The photos the stacks were last worked out for. */
+let stackedFor: readonly Photo[] | null = null;
+/** Orders `findStacks` responses: only the latest view's lands. */
+let stackSeq = 0;
+
+/** The bursts among the photos shown, sharpest first, so a collapsed stack's
+ *  cover is its best frame. Null when a newer request took over. */
+async function findStacks(get: () => State): Promise<number[][] | null> {
+  const mine = ++stackSeq;
+  const shown = get().searchResults ?? get().photos;
+  const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, duplicateScope(get()));
+  if (mine !== stackSeq) return null;
+  stackedFor = shown;
+  return orderGroupsBySharpness(groups, shown as Photo[]);
+}
+
+/** Whether the stacks held are those of the photos shown now. */
+const stacksAreCurrent = (s: State) => stackedFor !== null && sameFrames(stackedFor, s.searchResults ?? s.photos);
 
 export interface BrowseSlice {
   cellSize: number;
@@ -67,6 +88,9 @@ export interface BrowseSlice {
 
   /** Turn burst stacking on (fetching the grouping if needed) or off. */
   toggleStacking: () => Promise<void>;
+  /** Works the stacks out again when the grid shows other photos than they were
+   *  found among: a filter changed, new photos arrived. */
+  restack: () => Promise<void>;
   /** Expand or collapse one stack, by its representative id. */
   toggleStack: (id: number) => void;
 }
@@ -110,27 +134,37 @@ export const createBrowseSlice: Slice<BrowseSlice> = (set, get) => ({
       set({ stacking: false });
       return;
     }
-    // Reuse the grouping if we already have it; otherwise fetch it once. It
-    // is the same near-duplicate grouping the duplicate review uses.
-    if (get().stackGroups) {
+    // Reuse the grouping while it is still this view's. It is the same
+    // near-duplicate grouping the duplicate review uses.
+    if (get().stackGroups?.length && stacksAreCurrent(get())) {
       set({ stacking: true });
       return;
     }
     set({ stackingBusy: true, error: null });
     try {
-      const groups = await api.duplicateGroups(DUPLICATE_THRESHOLD, duplicateScope(get()));
+      const groups = await findStacks(get);
+      if (!groups) return;
       if (groups.length === 0) {
         toast(t("store.stacking.none"), "info");
         return;
       }
-      // Sharpest first, so a collapsed stack's cover is its best frame.
-      const ordered = orderGroupsBySharpness(groups, get().searchResults ?? get().photos);
-      set({ stacking: true, stackGroups: ordered, expandedStacks: new Set() });
+      set({ stacking: true, stackGroups: groups, expandedStacks: new Set() });
     } catch (e) {
       console.error("stacking failed", e);
       set({ error: String(e) });
     } finally {
       set({ stackingBusy: false });
+    }
+  },
+
+  restack: async () => {
+    if (!get().stacking || stacksAreCurrent(get())) return;
+    try {
+      const groups = await findStacks(get);
+      if (groups) set({ stackGroups: groups });
+    } catch (e) {
+      // The stacks there were stay; turning stacking off and on asks again.
+      console.error("restacking failed", e);
     }
   },
 

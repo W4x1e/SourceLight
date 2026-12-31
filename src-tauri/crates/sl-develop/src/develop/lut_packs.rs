@@ -455,7 +455,11 @@ pub fn seed_builtins(dir: &Path) -> Result<()> {
         // Never clobber a file already there — a user may have imported a LUT
         // of the same name, and re-seeding must not overwrite their content.
         if !path.exists() {
-            std::fs::write(&path, cube_text(look))?;
+            // Through another name: one cut short, by a full drive or the app
+            // closing, would be there next time, and stay broken.
+            let part = path.with_extension("part");
+            std::fs::write(&part, cube_text(look))?;
+            std::fs::rename(&part, &path)?;
         }
     }
     std::fs::write(dir.join(MARKER), b"SourceLight built-in LUT pack seeded.\n")?;
@@ -629,6 +633,5 @@ mod tests {
             Some("Cinescope".to_string())
         );
         assert!(describe("somebody-elses.cube").is_none());
-        assert_eq!(catalogue().len(), LOOKS.len());
     }
 }

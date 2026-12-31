@@ -6,11 +6,12 @@ import { confirm, prompt, toast } from "../lib/dialogs";
 import { exportPlan, singleSummary } from "../lib/export";
 import { FILE_MANAGER } from "../lib/platform";
 import { runBatch, sendToPhone } from "../lib/batchExport";
-import { SIZES, exportOptions, isPreset, renamePattern, type ExportSettings } from "../lib/exportSettings";
+import { SIZES, exportOptions, isPreset, renamePattern, watermarkLacks, type ExportSettings } from "../lib/exportSettings";
+import { errorText } from "../lib/aiReady";
 import { roomToExport } from "../lib/exportSpace";
 import { Icon } from "../lib/icons";
 import { useModal } from "../lib/useEscape";
-import { useStore } from "../store";
+import { editsSettled, useStore } from "../store";
 import type { ColorSpace, ExportFormat } from "../types";
 import NumberSlider from "./NumberSlider";
 import { getLocale, t, type Key } from "../i18n";
@@ -118,16 +119,46 @@ export default function ExportDialog({
   const setExportChoices = useStore((s) => s.setExportMetadata);
   // A long edge other than the buttons', as typed: kept apart from the
   // setting so typing 1500 doesn't pass through a 1 px export on the way.
-  const [edgeDraft, setEdgeDraft] = useState(() =>
-    settings.size && !(SIZES as readonly number[]).includes(settings.size) ? String(settings.size) : "",
-  );
+  const typedEdge = () => {
+    const size = useStore.getState().exportSettings.size;
+    return size && !(SIZES as readonly number[]).includes(size) ? String(size) : "";
+  };
+  const [edgeDraft, setEdgeDraft] = useState(typedEdge);
+  const edgeOf = (typed: string) => {
+    const px = Math.round(Number(typed));
+    return px >= 16 && px <= 65535 ? px : null;
+  };
+  // Why these settings can't be exported yet, said over the buttons: a size
+  // out of range was ignored, and a watermark with no font or logo left off.
+  const lacks = watermarkLacks(settings);
+  const blocked =
+    edgeDraft.trim() && edgeOf(edgeDraft) === null
+      ? t("transfer.export.sizeOutOfRange")
+      : lacks
+        ? t(
+            lacks === "logo"
+              ? "transfer.export.needsLogo"
+              : lacks === "font"
+                ? "transfer.export.needsFont"
+                : "transfer.export.needsText",
+          )
+        : null;
+  // Each opening starts from the settings as they are: the other dialog may
+  // have changed them, and what went wrong last time was another export.
+  const openNow = useRef(open);
+  openNow.current = open;
+  useEffect(() => {
+    if (!open) return;
+    setEdgeDraft(typedEdge());
+    if (!exporting) setExported(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   // The presets, and which one these settings are, if any.
   const presets = useStore((s) => s.exportPresets);
   const current = presets.find((p) => isPreset(p, settings, exportChoices))?.name ?? "";
   const applyPreset = (name: string) => {
     useStore.getState().applyExportPreset(name);
-    const size = useStore.getState().exportSettings.size;
-    setEdgeDraft(size && !(SIZES as readonly number[]).includes(size) ? String(size) : "");
+    setEdgeDraft(typedEdge());
   };
   const savePreset = async () => {
     const name = await prompt({
@@ -168,6 +199,9 @@ export default function ExportDialog({
   };
 
   const runExport = async () => {
+    // The one on screen now, which the file is named for.
+    const photoId = useStore.getState().develop?.photoId;
+    if (photoId === undefined) return;
     const stem = filename.replace(/\.[^.]+$/, "");
     const ext = exportFormat === "jpeg" ? "jpg" : exportFormat === "tiff" ? "tif" : exportFormat;
     // A JPEG or TIFF exported as its own format would propose its own name,
@@ -184,7 +218,8 @@ export default function ExportDialog({
     setExporting(true);
     setExported(null);
     try {
-      const bytes = await api.exportDevelop(path, exportOptions(settings, exportChoices));
+      await editsSettled();
+      const bytes = await api.exportDevelop(photoId, path, exportOptions(settings, exportChoices));
       // Close on success and say so in a toast. The result used to live only
       // in this dialog's own state, so closing the dialog — the obvious next
       // move — destroyed the only evidence the export had happened.
@@ -199,7 +234,10 @@ export default function ExportDialog({
         run: () => void api.showFolder(path).catch((e) => toast(String(e), "error")),
       });
     } catch (e) {
-      setExported(t("transfer.export.failed", { error: String(e) }));
+      const said = t("transfer.export.failed", { error: errorText(e) });
+      // The dialog can be closed while a file is written.
+      if (openNow.current) setExported(said);
+      else toast(said, "error");
     } finally {
       setExporting(false);
     }
@@ -383,14 +421,16 @@ export default function ExportDialog({
               // Narrow padding: at the input's own 10px a side, German's
               // "Andere" was cut to "Ander".
               className={`input w-[72px] shrink-0 px-1 text-center ${edgeDraft ? "border-accent" : ""}`}
+              aria-invalid={(edgeDraft.trim() !== "" && edgeOf(edgeDraft) === null) || undefined}
               placeholder={t("transfer.export.sizeOther")}
               aria-label={t("transfer.export.sizeOtherLabel")}
               title={t("transfer.export.sizeOtherLabel")}
               value={edgeDraft}
               onChange={(e) => {
                 setEdgeDraft(e.target.value);
-                const px = Math.round(Number(e.target.value));
-                if (px >= 16 && px <= 65535) setExportSize(px);
+                const px = edgeOf(e.target.value);
+                // Emptied is full size again, not whatever was typed on the way.
+                if (px !== null || !e.target.value.trim()) setExportSize(px);
               }}
             />
           </div>
@@ -762,14 +802,17 @@ export default function ExportDialog({
         </div>
         {/* What will be written, said before it is: the dialog's settings
             never added up to "a 2048 × 1365 JPEG" anywhere. */}
-        <p className="shrink-0 truncate border-t border-line px-4 pt-2.5 text-label tabular-nums text-faint" aria-live="polite">
-          {exportPlan(settings, batch ? null : framed, batch ? selectedCount : 1)}
+        <p
+          className={`shrink-0 border-t border-line px-4 pt-2.5 text-label tabular-nums ${blocked ? "text-danger-ink" : "truncate text-faint"}`}
+          aria-live="polite"
+        >
+          {blocked ?? exportPlan(settings, batch ? null : framed, batch ? selectedCount : 1)}
         </p>
         <div className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-2">
           {!batch && selectedCount > 1 && (
             <button
               onClick={() => void runBatchExport()}
-              disabled={exporting}
+              disabled={exporting || blocked !== null}
               className="btn-solid text-caption"
             >
               {exporting ? t("transfer.export.exporting") : t("transfer.export.exportSelected", { count: selectedCount })}
@@ -778,7 +821,7 @@ export default function ExportDialog({
           {phonePaired && selectedCount > 0 && (batch || selectedCount > 1) && (
             <button
               onClick={() => void runSendToPhone()}
-              disabled={exporting}
+              disabled={exporting || blocked !== null}
               className="btn-solid text-caption"
               title={t("transfer.phone.sendTitle")}
             >
@@ -792,7 +835,7 @@ export default function ExportDialog({
           {batch ? (
             <button
               onClick={() => void runBatchExport()}
-              disabled={exporting || selectedCount === 0}
+              disabled={exporting || blocked !== null || selectedCount === 0}
               className="btn-accent text-caption"
             >
               {exporting ? t("transfer.export.exporting") : t("transfer.export.exportPhotos", { count: selectedCount })}
@@ -800,7 +843,7 @@ export default function ExportDialog({
           ) : (
             <button
               onClick={() => void runExport()}
-              disabled={exporting}
+              disabled={exporting || blocked !== null}
               className="btn-accent text-caption"
             >
               {exporting ? t("transfer.export.exporting") : t("transfer.export.exportPhoto")}

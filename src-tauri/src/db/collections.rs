@@ -23,6 +23,19 @@ pub fn list_collections(conn: &Connection) -> Result<Vec<Collection>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// A name already taken, said as `taken`: SQLite's own words for it are
+/// "UNIQUE constraint failed: collections.name".
+fn name_taken(e: rusqlite::Error, taken: String) -> anyhow::Error {
+    match e {
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            anyhow::anyhow!(taken)
+        }
+        e => e.into(),
+    }
+}
+
 /// Creates a collection and returns its id. Names are unique.
 pub fn create_collection(conn: &Connection, name: &str) -> Result<i32> {
     let name = name.trim();
@@ -32,7 +45,8 @@ pub fn create_collection(conn: &Connection, name: &str) -> Result<i32> {
     conn.execute(
         "INSERT INTO collections (name, created_at) VALUES (?1, ?2)",
         params![name, chrono::Utc::now().to_rfc3339()],
-    )?;
+    )
+    .map_err(|e| name_taken(e, format!("there's already a collection called “{name}”")))?;
     Ok(conn.last_insert_rowid() as i32)
 }
 
@@ -44,7 +58,8 @@ pub fn rename_collection(conn: &Connection, id: i32, name: &str) -> Result<()> {
     conn.execute(
         "UPDATE collections SET name = ?2 WHERE id = ?1",
         params![id, name],
-    )?;
+    )
+    .map_err(|e| name_taken(e, format!("there's already a collection called “{name}”")))?;
     Ok(())
 }
 
@@ -116,14 +131,7 @@ pub fn create_collection_group(conn: &Connection, name: &str) -> Result<i32> {
         "INSERT INTO collection_groups (name, created_at) VALUES (?1, ?2)",
         params![name, chrono::Utc::now().to_rfc3339()],
     )
-    .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(f, _)
-            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
-        {
-            anyhow::anyhow!("there's already a group called “{name}”")
-        }
-        e => e.into(),
-    })?;
+    .map_err(|e| name_taken(e, format!("there's already a group called “{name}”")))?;
     Ok(conn.last_insert_rowid() as i32)
 }
 
@@ -135,7 +143,8 @@ pub fn rename_collection_group(conn: &Connection, id: i32, name: &str) -> Result
     conn.execute(
         "UPDATE collection_groups SET name = ?2 WHERE id = ?1",
         params![id, name],
-    )?;
+    )
+    .map_err(|e| name_taken(e, format!("there's already a group called “{name}”")))?;
     Ok(())
 }
 
@@ -448,6 +457,33 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(query_photos(&conn, &f, 10, 0).unwrap().len(), 5);
+    }
+
+    /// Said in words, not as SQLite's "UNIQUE constraint failed".
+    #[test]
+    fn a_name_in_use_is_refused_by_name() {
+        let conn = open_memory().unwrap();
+        create_collection(&conn, "Best").unwrap();
+        let other = create_collection(&conn, "Rest").unwrap();
+        create_collection_group(&conn, "Books").unwrap();
+        let g = create_collection_group(&conn, "Trips").unwrap();
+        let taken = "there's already a collection called “Best”";
+        assert_eq!(
+            create_collection(&conn, "Best").unwrap_err().to_string(),
+            taken
+        );
+        assert_eq!(
+            rename_collection(&conn, other, "Best")
+                .unwrap_err()
+                .to_string(),
+            taken
+        );
+        assert_eq!(
+            rename_collection_group(&conn, g, "Books")
+                .unwrap_err()
+                .to_string(),
+            "there's already a group called “Books”"
+        );
     }
 
     #[test]

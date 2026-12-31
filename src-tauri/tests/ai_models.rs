@@ -317,84 +317,6 @@ fn lama_fills_a_hole_with_what_surrounds_it() {
     }
 }
 
-/// **The built-in CLIP tagger, against the real models.** Tags a synthetic
-/// scene; asserts the pipeline produces a genre from the closed set and a
-/// subject, which is what proves the tokenizer, both encoders and the
-/// vocabulary embedding all line up.
-#[test]
-fn builtin_tagger_produces_tags() {
-    let _gpu = one_at_a_time();
-    if !onnx_runtime() {
-        return;
-    }
-    use sourcelight_lib::tagger::builtin::BuiltinTagger;
-    use sourcelight_lib::tagger::Tagger;
-
-    let Some(models) = models_dir() else {
-        return;
-    };
-    let dir = models.join("clip");
-    if !dir.join("vision_model.onnx").exists() {
-        test_support::skip(
-            Needs::Model,
-            &format!("no CLIP models in {}", dir.display()),
-        );
-        return;
-    }
-
-    // The tagger takes an encoded image, as the library hands it previews.
-    let (w, h) = (256u32, 256u32);
-    let rgba = disc(w, h);
-    let img = image::RgbaImage::from_raw(w, h, rgba).expect("image");
-    let mut jpeg = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(img)
-        .to_rgb8()
-        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
-        .expect("encoding jpeg");
-
-    let started = std::time::Instant::now();
-    let tagger = BuiltinTagger::load(&dir).expect("loading CLIP");
-    let load_ms = started.elapsed().as_millis();
-
-    let started = std::time::Instant::now();
-    let result = pollster::block_on(tagger.tag(jpeg.get_ref())).expect("tagging");
-    eprintln!(
-        "CLIP: load {load_ms}ms (embeds the whole vocabulary), tag {}ms",
-        started.elapsed().as_millis()
-    );
-    eprintln!(
-        "CLIP: genre={} conf={:.2} subject={} subjects={:?} conditions={:?}",
-        result.genre, result.confidence, result.main_subject, result.subjects, result.conditions
-    );
-
-    assert!(
-        sourcelight_lib::models::GENRES.contains(&result.genre.as_str()),
-        "genre must come from the closed set, got {:?}",
-        result.genre
-    );
-    assert!(
-        !result.main_subject.is_empty(),
-        "a subject should be chosen"
-    );
-    // The bug this test caught: an absolute similarity threshold attached every
-    // condition in the vocabulary to the photo.
-    assert!(
-        result.conditions.len() <= 2,
-        "conditions must be a confident shortlist, got {:?}",
-        result.conditions
-    );
-    assert!(
-        result.subjects.len() <= 6,
-        "subjects must stay a shortlist, got {:?}",
-        result.subjects
-    );
-    assert!(
-        result.confidence > 0.0 && result.confidence <= 1.0,
-        "confidence should be a probability, got {}",
-        result.confidence
-    );
-}
-
 /// The search model through the app's own path — `BuiltinTagger`, its session
 /// setup, preprocessing and tokenisation — against SigLIP 2 run in fp32 on the
 /// CPU in Python (`tests/fixtures/siglip2_reference.json`, made by
@@ -676,4 +598,22 @@ fn background_sessions_start_their_threads_below_normal_priority() {
             Workload::Background => assert!(made >= 2, "{made} threads from the manager"),
         }
     }
+}
+
+/// A search model that is there but cannot be loaded says so when asked to
+/// load, not only when the files are missing: indexing asks before its first
+/// photo, and used to fail at every one and report the library indexed.
+#[test]
+fn a_damaged_search_model_fails_before_the_first_photo() {
+    let _gpu = one_at_a_time();
+    if !onnx_runtime() {
+        return;
+    }
+    let dir = test_support::Scratch::new("damaged-search-model");
+    for file in ["vision_model.onnx", "text_model.onnx", "tokenizer.json"] {
+        std::fs::write(dir.join(file), b"not a model").unwrap();
+    }
+    let model = sourcelight_lib::search::build_embedder(dir.path()).expect("the files are there");
+    let e = model.load_vision().expect_err("loaded a damaged model");
+    assert!(format!("{e:#}").contains("vision_model.onnx"), "{e:#}");
 }

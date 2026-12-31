@@ -166,8 +166,7 @@ fn develop_limits(available: &wgpu::Limits) -> wgpu::Limits {
 }
 
 /// A device as `Gpu::new` makes one (src-tauri/crates/sl-develop/src/gpu/mod.rs), with these
-/// limits: the features it asks for when offered, and errors nothing waited
-/// for logged rather than a panic.
+/// limits, and the features it asks for when offered.
 fn device(instance: &wgpu::Instance, adapter: &wgpu::Adapter, limits: wgpu::Limits) -> Result<Gpu> {
     let deep = wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
         | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
@@ -189,16 +188,12 @@ fn device(instance: &wgpu::Instance, adapter: &wgpu::Adapter, limits: wgpu::Limi
         trace: wgpu::Trace::Off,
     }))
     .context("failed to create GPU device")?;
-    device.on_uncaptured_error(std::sync::Arc::new(|e| {
-        eprintln!("GPU error nothing was waiting for: {e}");
-    }));
-    Ok(Gpu {
+    Ok(Gpu::with_device(
+        instance.clone(),
+        adapter.clone(),
         device,
         queue,
-        info: adapter.get_info(),
-        instance: instance.clone(),
-        adapter: adapter.clone(),
-    })
+    ))
 }
 
 fn photo(

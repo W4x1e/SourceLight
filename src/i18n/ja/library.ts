@@ -290,7 +290,7 @@ export default {
 
   // LibraryMenu
   "library.libraryMenu.notFound": "見つかりません。ドライブが接続されていないか、フォルダーが移動された可能性があります",
-  "library.libraryMenu.missing": "{count}件が見つかりません",
+  "library.libraryMenu.missing": { other: "{count}件が見つかりません" },
   "library.libraryMenu.rescan": "再スキャン",
   "library.libraryMenu.locate": "場所を指定…",
   "library.libraryMenu.removeFolder": "削除…",
@@ -318,8 +318,8 @@ export default {
   "library.shoots.exportPicks": "採用した写真を書き出し",
   "library.shoots.judged": "{percent}% 判定済み",
   "library.shoots.picks": { other: "採用{count}枚" },
-  "library.shoots.edited": "編集済み{count}枚",
-  "library.shoots.exported": "書き出し済み{count}枚",
+  "library.shoots.edited": { other: "編集済み{count}枚" },
+  "library.shoots.exported": { other: "書き出し済み{count}枚" },
 
   // format
   "library.bytes.b": "{value} B",

@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { sentenceCase } from "../lib/format";
 import { tagName } from "../i18n/tags";
 import { periodLabel } from "../lib/timeline";
 import { api } from "../lib/api";
 import { useStore, viewFilter } from "../store";
 import { Icon } from "../lib/icons";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import { focalRangeOf, keeperShare, most, patchFor, type InsightKind } from "../lib/insights";
 import { APERTURE_RANGES, FOCAL_RANGES, ISO_RANGES } from "../types";
 import { formatDate, formatNumber, t, type Key } from "../i18n";
@@ -136,7 +136,8 @@ export default function InsightsView() {
   const [data, setData] = useState<Insights | null>(null);
   const [kw, setKw] = useState<LensKeywords[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEscape(show, () => setShow(false));
+  const card = useRef<HTMLDivElement>(null);
+  useModal(show, card, useCallback(() => setShow(false), [setShow]));
 
   useEffect(() => {
     if (!show) return;
@@ -176,7 +177,9 @@ export default function InsightsView() {
       onClick={(e) => e.target === e.currentTarget && setShow(false)}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-label={t("viewer.insights.title")}
         className="anim-card flex h-[min(900px,calc(100vh-3rem))] max-h-[calc(100vh-3rem)] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >

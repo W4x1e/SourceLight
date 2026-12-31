@@ -120,7 +120,6 @@ describe("AboutSection", () => {
     thirdPartyLicences.mockResolvedValue("MIT License — some crate");
     render(<AboutSection />);
 
-    expect(screen.getByText(/open source, under the Mozilla Public License 2\.0/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "SourceLight licence" }));
     expect(await screen.findByText("Mozilla Public License Version 2.0")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));

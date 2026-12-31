@@ -113,8 +113,9 @@ async fn main() {
                 }
             };
             match session.hello(env!("CARGO_PKG_VERSION"), "phone_sim").await {
-                Ok(name) => println!(
-                    "hello from {name} after {} ms",
+                Ok(now) => println!(
+                    "hello from {} after {} ms",
+                    now.name,
                     started.elapsed().as_millis()
                 ),
                 Err(e) => {

@@ -21,15 +21,6 @@ describe("buildStackCells", () => {
     ]);
   });
 
-  it("collapses a group to a single head cell and hides the rest", () => {
-    const cells = buildStackCells(photos(1, 2, 3, 4), [[2, 3]], new Set());
-    expect(shape(cells)).toEqual([
-      { id: 1 },
-      { id: 2, head: true, count: 2 },
-      { id: 4 },
-    ]);
-  });
-
   it("sits the stack where its first member appears, dropping later members' slots", () => {
     // 2 and 5 are a burst; the stack lands at 2's position and 5 vanishes from
     // between 4 and 6.

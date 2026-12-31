@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_EXPORT, exportOptions, isPreset, renamePattern, withDefaults } from "./exportSettings";
+import { DEFAULT_EXPORT, exportOptions, isPreset, renamePattern, watermarkLacks, withDefaults } from "./exportSettings";
 import { useStore } from "../store";
 
 const metadata = { location: true, names: false, aiCaption: false, aiKeywords: false };
@@ -25,6 +25,15 @@ describe("export settings", () => {
     expect(exportOptions({ ...DEFAULT_EXPORT, wmMode: "image", wmImage: logo }, metadata).watermark).toEqual(logo);
     // A chosen logo is kept, but not drawn, while the watermark is off.
     expect(exportOptions({ ...DEFAULT_EXPORT, wmImage: logo }, metadata).watermark).toBeNull();
+  });
+
+  it("says what a watermark that is on still lacks", () => {
+    const text = { ...DEFAULT_EXPORT.wmText, text: "© Ann" };
+    expect(watermarkLacks(DEFAULT_EXPORT)).toBeNull();
+    expect(watermarkLacks({ ...DEFAULT_EXPORT, wmMode: "image" })).toBe("logo");
+    expect(watermarkLacks({ ...DEFAULT_EXPORT, wmMode: "text", wmText: text })).toBe("font");
+    expect(watermarkLacks({ ...DEFAULT_EXPORT, wmMode: "text", wmText: { ...text, text: " ", fontPath: "a.ttf" } })).toBe("text");
+    expect(watermarkLacks({ ...DEFAULT_EXPORT, wmMode: "text", wmText: { ...text, fontPath: "a.ttf" } })).toBeNull();
   });
 
   it("numbers names in front of the pattern", () => {

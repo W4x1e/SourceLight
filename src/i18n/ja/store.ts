@@ -1,6 +1,7 @@
 import type { Catalogue } from "..";
 
 export default {
+  "store.backup.dailyFailed": "本日のカタログのバックアップに失敗しました：{error}",
   "store.resolve.done": { other: "{groups}で{count}枚を除外しました。" },
   "store.resolve.groups": { other: "{count}グループ" },
   "store.resolve.skipped": { other: "判定済みの{count}件はそのままにしました。" },
@@ -59,6 +60,7 @@ export default {
   "store.types.faces6": "6人以上",
   "store.develop.openFailed": "{name} を開けませんでした：{error}",
   "store.develop.thisPhoto": "この写真",
+  "store.develop.notMade": "変更は反映されませんでした：{name} は現像で開かれていませんでした。",
   "store.selection.narrowed": { other: "選択していた {count} 枚が表示されなくなったため、選択を解除しました。" },
   // Shared by more than one dialog
   "store.dialog.notNow": "今はしない",
@@ -85,6 +87,9 @@ export default {
   },
 
   // Highlights
+  "store.view.replaceTitle": "保存したビュー「{name}」を置き換えますか？",
+  "store.view.replaceMessage": "同じ名前の保存済みビューがあります。そのフィルターは現在のフィルターに置き換えられます。",
+  "store.view.replaceConfirm": "置き換え",
   "store.highlights.nothing": "選べる写真がありません。ここにある写真はすべて除外、ピンボケ、または目つぶりです。",
   "store.highlights.notIndexed": "これらの写真はまだ検索用のインデックスが作成されていません。先にインデックスを作成してください（アクティビティ）。",
   "store.highlights.collectionName": "ベスト選出 · {label}",
@@ -99,8 +104,8 @@ export default {
   "store.bin.moved": {
     other: "除外した{count}枚を{trash}に移動しました — {freed}を解放しました。",
   },
-  "store.bin.kept": "{count}枚は、除外されていないコピーがあるため残しました。",
-  "store.bin.skipped": "{count}枚はファイルが見つからないためスキップしました。",
+  "store.bin.kept": { other: "{count}枚は、除外されていないコピーがあるため残しました。" },
+  "store.bin.skipped": { other: "{count}枚はファイルが見つからないためスキップしました。" },
   "store.bin.nothing": "移動したものはありません。",
   "store.delete.title": { other: "{count}枚の写真を削除しますか？" },
   "store.delete.message": "ファイルはXMPサイドカーや対になるJPEGと一緒に{trash}に移動し、そこから元に戻せます。コピーも含めてカタログからも削除されます。先にカタログをバックアップします。",
@@ -118,6 +123,7 @@ export default {
 
   // Find similar
   "store.similar.label": "{label}に類似",
+  "store.colours.label": "{label}に近い色",
   "store.similar.none": "その写真に十分似ている写真はありません。",
 
   // Duplicates, bursts and compare

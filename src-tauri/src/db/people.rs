@@ -106,18 +106,23 @@ pub fn named_people_by_photo(
 /// its faces — so naming survives a regroup after new photos are analysed.
 /// Returns the number of people found.
 ///
-/// Three things the clustering itself does not know about are applied here:
+/// Pairs of people the user said are not the same are kept apart by the
+/// clustering itself. Three things it does not know about are applied here:
 /// faces too small or too weakly detected to trust are kept out of the vote
 /// entirely; faces the user has detached stay their own person; and the user's
 /// own "same person" links are forced on afterwards, so a merge done by hand
 /// survives every future regroup whatever the embeddings say.
+///
+/// A face with a person but no embedding — its photo analysed again while the
+/// recogniser was missing or failing — stays with that person until it has
+/// one. Left out, it took the person and their name with it.
 pub fn regroup_people(conn: &mut Connection) -> Result<usize> {
     Ok(regroup_people_with(conn, &|| false, &mut |_, _| {})?.expect("never asked to stop"))
 }
 
 /// [`regroup_people`], stoppable while it clusters; `None` if stopped.
 /// Nothing is written until clustering is done, so a stopped regroup leaves
-/// the people exactly as they were. `progress` is [`crate::people::cluster_with`]'s.
+/// the people exactly as they were. `progress` is [`crate::people::cluster_apart`]'s.
 pub fn regroup_people_with(
     conn: &mut Connection,
     stop: &dyn Fn() -> bool,
@@ -247,20 +252,40 @@ pub fn regroup_people_with(
             .collect()
     };
 
-    // The user's own merges, as index pairs into `rows`. Links naming a face
-    // that no longer exists (its photo was removed) are simply dropped.
-    let links: Vec<(usize, usize)> = {
-        let index: std::collections::HashMap<i64, usize> =
-            rows.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
-        all_links
-            .iter()
+    // Faces waiting for an embedding, with the person each was in: the
+    // person's cover first, so it stays the cover if they are all there is.
+    let waiting: Vec<(i64, i64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.person_id FROM faces f JOIN people pe ON pe.id = f.person_id
+              WHERE f.manual = 0
+                AND NOT EXISTS (SELECT 1 FROM face_embeddings e WHERE e.face_id = f.id)
+              ORDER BY f.person_id, pe.cover_face_id IS f.id DESC, f.id",
+        )?;
+        let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+
+    // The user's own decisions, as index pairs into `rows`: merges, and "not
+    // the same" answers. Ones naming a face that no longer exists (its photo
+    // was removed) are simply dropped.
+    let index: std::collections::HashMap<i64, usize> =
+        rows.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+    let pairs = |of: &[(i64, i64)]| -> Vec<(usize, usize)> {
+        of.iter()
             .filter_map(|(a, b)| Some((*index.get(a)?, *index.get(b)?)))
             .collect()
+    };
+    let links = pairs(&all_links);
+    let apart = {
+        let mut stmt = conn.prepare("SELECT a, b FROM people_apart")?;
+        let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        pairs(&mapped.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?)
     };
 
     let thresholds = crate::people::Thresholds::default();
     let embs: Vec<Vec<f32>> = rows.iter().map(|r| r.emb.clone()).collect();
-    let Some(labels) = crate::people::cluster_with(&embs, thresholds, stop, progress) else {
+    let Some(labels) = crate::people::cluster_apart(&embs, thresholds, &apart, stop, progress)
+    else {
         return Ok(None);
     };
     let labels = crate::people::apply_links(&labels, &links);
@@ -320,6 +345,33 @@ pub fn regroup_people_with(
             (faces, cover)
         })
         .collect();
+
+    // Faces waiting for an embedding go where most of their person's other
+    // faces went, or keep that person going on their own.
+    {
+        let mut went: std::collections::HashMap<i64, std::collections::HashMap<usize, usize>> =
+            std::collections::HashMap::new();
+        for (g, (faces, _)) in groups.iter().enumerate() {
+            for old in faces.iter().filter_map(|&(_, old)| old) {
+                *went.entry(old).or_default().entry(g).or_default() += 1;
+            }
+        }
+        let mut home: std::collections::HashMap<i64, usize> = went
+            .into_iter()
+            .filter_map(|(person, to)| {
+                to.into_iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+                    .map(|(g, _)| (person, g))
+            })
+            .collect();
+        for (id, person) in waiting {
+            let g = *home.entry(person).or_insert_with(|| {
+                groups.push((Vec::new(), Some(id)));
+                groups.len() - 1
+            });
+            groups[g].0.push((id, Some(person)));
+        }
+    }
 
     // Hand-added and merged weak faces join the group their links reach;
     // those whose links reach no voting face make people of their own.
@@ -1132,6 +1184,65 @@ mod tests {
             )
             .unwrap();
         assert_eq!(apart_points_at_live_faces, 1);
+    }
+
+    /// Analysed again with no recogniser to embed the faces, people keep
+    /// their faces and names through a regroup until there is one.
+    #[test]
+    fn a_regroup_keeps_people_whose_faces_wait_for_the_recogniser() {
+        let mut conn = open_memory().unwrap();
+        let (ada, bo) = ada_and_bo(&mut conn, 4);
+        set_person_name(&conn, bo, "Bo").unwrap();
+        add_photos_to_person(&mut conn, &[4], bo).unwrap();
+        // Bo's one photo, and one of Ada's two.
+        for photo in [2, 3] {
+            let faces = [face_at(100.0, 100.0, false)];
+            store_faces(&mut conn, photo, &faces, &[], (1600, 1067)).unwrap();
+        }
+        regroup_people(&mut conn).unwrap();
+        for (photo, name, id) in [
+            (1, "Ada", ada),
+            (2, "Ada", ada),
+            (3, "Bo", bo),
+            (4, "Bo", bo),
+        ] {
+            assert_eq!(person_of_photo(&conn, photo).as_deref(), Some(name));
+            if photo < 4 {
+                assert_eq!(person_id_of(&conn, photo), Some(id));
+            }
+        }
+        assert_eq!((person_size(&conn, ada), person_size(&conn, bo)), (2, 2));
+    }
+
+    /// Detecting a photo again keeps what was said of the face there: that it
+    /// is the person's cover, or no face at all.
+    #[test]
+    fn re_analysis_keeps_a_chosen_cover_and_not_a_face() {
+        let mut conn = open_memory().unwrap();
+        let (ada, _) = ada_and_bo(&mut conn, 4);
+        // The one a regroup would not choose: they are alike, so either may be.
+        for photo in [1, 2] {
+            let face = face_on(&conn, photo);
+            set_cover_face(&mut conn, face).unwrap();
+            let faces = [face_at(104.0, 100.0, false)];
+            let e = [unit(&[1.0, 0.0, 0.0])];
+            store_faces(&mut conn, photo, &faces, &e, (1600, 1067)).unwrap();
+            regroup_people(&mut conn).unwrap();
+            let cover: i32 = conn
+                .query_row(
+                    "SELECT cover_face_id FROM people WHERE id = ?1",
+                    params![ada],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(cover, face_on(&conn, photo));
+        }
+
+        let rock = loose_face(&mut conn, 4);
+        dismiss_face(&conn, rock).unwrap();
+        assert_eq!(unplaced_face_count(&conn).unwrap(), 0);
+        loose_face(&mut conn, 4);
+        assert_eq!(unplaced_face_count(&conn).unwrap(), 0);
     }
 
     /// A cover the user chose stays the cover through a regroup, which

@@ -21,7 +21,20 @@ record="$here/src-tauri/vendor/onnxruntime/VERSION"
 dest="${1:-$here/src-tauri/vendor/onnxruntime}"
 
 [ -f "$record" ] || { echo "no record at $record" >&2; exit 1; }
-command -v unzip >/dev/null 2>&1 || { echo "needs unzip (Git for Windows has it)" >&2; exit 1; }
+
+# Extracts the named files of a zip into a folder. Not every Git for Windows
+# comes with unzip (GitHub's runners don't); Windows' own tar reads a zip,
+# which Git's does not.
+windows_tar="$(cygpath -u "${SYSTEMROOT:-}" 2>/dev/null || true)/System32/tar.exe"
+extract() {
+  local zip="$1" out="$2"
+  shift 2
+  mkdir -p "$out"
+  if command -v unzip >/dev/null 2>&1; then unzip -q "$zip" "$@" -d "$out"
+  else "$windows_tar" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$out")" "$@"
+  fi
+}
+command -v unzip >/dev/null 2>&1 || [ -x "$windows_tar" ] || { echo "needs unzip, or Windows 10's tar" >&2; exit 1; }
 
 # A value from VERSION. The tr drops the carriage return a CRLF checkout adds.
 value() {
@@ -75,7 +88,7 @@ fetch() {
   local out="$tmp/$lower"
   local inside=()
   for pair in "$@"; do inside+=("${pair%%=*}"); done
-  unzip -q "$pkg" "${dll_pair%%=*}" "${inside[@]}" -d "$out"
+  extract "$pkg" "$out" "${dll_pair%%=*}" "${inside[@]}"
   rm -f "$pkg"
 
   actual=$(digest "$out/${dll_pair%%=*}")

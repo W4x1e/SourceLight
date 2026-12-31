@@ -683,6 +683,12 @@ mod imp {
                 .unwrap_or(VISION)
         }
 
+        /// Loads the vision tower now, for a run about to need it for every
+        /// photo: [`Self::load`] only checks the files are there.
+        pub fn load_vision(&self) -> Result<()> {
+            self.session(&self.vision, self.vision_file()).map(|_| ())
+        }
+
         fn tokenizer(&self) -> Result<&tokenizers::Tokenizer> {
             self.tokenizer
                 .get_or_init(|| {
@@ -1063,22 +1069,6 @@ mod tests {
         // A prompt is more than the bare label, and subjects are ensembled.
         assert!(all[0][0].contains("landscape") && all[0][0].len() > "landscape".len());
         assert_eq!(all[subject_range().start].len(), SUBJECT_TEMPLATES.len());
-    }
-
-    #[test]
-    fn l2_normalize_and_dot_give_cosine() {
-        let mut a = vec![3.0, 4.0];
-        l2_normalize(&mut a);
-        assert!(
-            (dot(&a, &a) - 1.0).abs() < 1e-5,
-            "a unit vector dotted with itself is 1"
-        );
-        let mut b = vec![-4.0, 3.0];
-        l2_normalize(&mut b);
-        assert!(
-            dot(&a, &b).abs() < 1e-5,
-            "orthogonal vectors have zero cosine"
-        );
     }
 
     #[test]

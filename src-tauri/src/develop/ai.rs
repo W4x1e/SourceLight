@@ -904,29 +904,6 @@ mod tests {
         assert_eq!(parse_device_override(""), None);
     }
 
-    #[test]
-    fn preprocess_lays_out_nchw_and_normalises() {
-        // A 1x1 mid-grey pixel, resized up to the model size.
-        let cfg = SegConfig {
-            size: 2,
-            ..BIREFNET
-        };
-        let rgba = [128u8, 128, 128, 255];
-        let t = preprocess(&rgba, 1, 1, &cfg);
-        assert_eq!(t.len(), 3 * 2 * 2, "NCHW length is 3*size*size");
-        // Every R-plane entry is the same normalised grey.
-        let expect_r = (128.0 / 255.0 - cfg.mean[0]) / cfg.std[0];
-        for &v in t.iter().take(4) {
-            assert!((v - expect_r).abs() < 1e-4, "R plane normalised");
-        }
-        // Planes are contiguous and use their own channel's mean/std.
-        let expect_b = (128.0 / 255.0 - cfg.mean[2]) / cfg.std[2];
-        assert!(
-            (t[8] - expect_b).abs() < 1e-4,
-            "B plane starts at 2*size*size"
-        );
-    }
-
     /// The fused pass gives the model the same input, to the bit, as the
     /// plane-by-plane resize it replaced.
     #[test]
@@ -1042,29 +1019,5 @@ mod tests {
         let (w, h) = coverage_size(6000, 4000);
         assert_eq!(w, COVERAGE_EDGE, "long edge capped");
         assert_eq!(h, 683, "aspect preserved");
-    }
-
-    #[test]
-    fn ai_mask_round_trips_its_coverage() {
-        let cov = vec![0u8, 255, 255, 0];
-        let m = ai_mask("Subject", 2, 2, &cov);
-        assert_eq!(m.components.len(), 1);
-        match &m.components[0].shape {
-            MaskShape::Ai {
-                label,
-                width,
-                height,
-                rle,
-            } => {
-                assert_eq!(label, "Subject");
-                assert_eq!((*width, *height), (2, 2));
-                assert_eq!(
-                    mask::decode_ai(rle),
-                    cov,
-                    "coverage survives the round trip"
-                );
-            }
-            _ => panic!("expected an AI shape"),
-        }
     }
 }

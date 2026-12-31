@@ -5,6 +5,8 @@ import type { ExtraFacets, FacetGroups, LibraryFolder, LibraryFolders } from "..
 import { confirm, toast } from "../lib/dialogs";
 import { t } from "../i18n";
 import { learnTagNames } from "../lib/tagNames";
+import { sameIds } from "../lib/gridRows";
+import { readingHolds } from "../lib/queryReading";
 import { translateCoreError } from "../lib/coreText";
 import { EMPTY_FILTER, type Facets, type Photo, type PhotoFilter, type Progress, isFilterEmpty, sortIsByDate } from "../types";
 import type { Slice, State } from "./types";
@@ -139,6 +141,30 @@ let reloadSeq = 0;
  *  the catalogue can tell a reloaded page's first load from an old one. */
 const VIEW_PAGE = Math.floor(Math.random() * 2 ** 32);
 
+/** Verdicts given since each load of rows now under way began. */
+const givenSince = new Set<((p: Photo) => Photo)[]>();
+
+/** Tells the loads under way of a verdict just written. Their rows may have
+ *  been read before it: landing as they were, they took a reject back off the
+ *  screen in the middle of a cull, and suggestions then judged it again. */
+export function noteVerdict(apply: (p: Photo) => Photo): void {
+  for (const given of givenSince) given.push(apply);
+}
+
+/** Runs `load`, which reads rows and puts them in the store through `land`:
+ *  that adds the verdicts given since it began. */
+export async function keepingVerdicts<T>(load: (land: (rows: Photo[]) => Photo[]) => Promise<T>): Promise<T> {
+  const given: ((p: Photo) => Photo)[] = [];
+  givenSince.add(given);
+  try {
+    return await load((rows) =>
+      given.length === 0 ? rows : rows.map((p) => given.reduce((q, apply) => apply(q), p)),
+    );
+  } finally {
+    givenSince.delete(given);
+  }
+}
+
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** `viewFilter` against a given state, for the slices: they make up the
@@ -148,10 +174,12 @@ export function viewFilterFor(s: Pick<State, "showAiKeywords">, f: PhotoFilter):
 }
 
 /** After a filter change: keeps the selected photos still shown, and says how
- *  many it let go. */
-function keepShownSelection(store: StoreApi<State>, before: Set<number>) {
-  if (before.size === 0) return;
+ *  many it let go. The selection as it is now: photos chosen while the grid
+ *  loaded, or let go with Escape, were put back to what they had been. */
+function keepShownSelection(store: StoreApi<State>) {
   const st = store.getState();
+  const before = st.selected;
+  if (before.size === 0) return;
   const shown = new Set((st.searchResults ?? st.photos).map((p) => p.id));
   const kept = [...before].filter((id) => shown.has(id));
   const dropped = before.size - kept.length;
@@ -184,6 +212,9 @@ export interface LibrarySlice {
   scanning: Progress | null;
 
   setFilter: (f: PhotoFilter) => void;
+  /** Shows what `f` describes in place of the filter there was — a saved view,
+   *  a person — so what the last search was read as goes with it. */
+  replaceFilter: (f: PhotoFilter) => void;
   clearFilter: () => void;
 
   setScanning: (p: Progress | null) => void;
@@ -240,7 +271,8 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
   scanning: null,
 
   setFilter: (f) => {
-    set({ filter: f });
+    const read = get().queryReading;
+    set({ filter: f, ...(read && !readingHolds(f, read) ? { queryReading: null } : {}) });
     // Commit — and therefore query — only once typing settles. Reloading
     // from here rather than from a component effect keeps the debounce in
     // one place instead of split across the store and the tree.
@@ -251,20 +283,28 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       // saying so. It was cleared on every filter change, so
       // narrowing 60 picked frames by a rating, or clicking a keyword,
       // threw the work away.
-      const kept = get().selected;
+      const was = get().photos;
       // Changing a filter leaves content-search mode — the two describe
       // different sets and showing one under the other's controls confuses.
       get().clearSearch();
       void get()
         .reload()
-        .then(() => keepShownSelection(store, kept));
+        .then(() => {
+          // Not when this load gave way to a newer one, or failed: what is
+          // shown is then not what the filter asked for.
+          if (get().photos !== was) keepShownSelection(store);
+        });
     }, FILTER_DEBOUNCE_MS);
+  },
+
+  replaceFilter: (f) => {
+    set({ queryReading: null });
+    get().setFilter(f);
   },
 
   // The order is a view preference, not a filter: clearing keeps it.
   clearFilter: () => {
-    set({ queryReading: null });
-    get().setFilter({ ...EMPTY_FILTER, sort: get().filter.sort ?? "newest" });
+    get().replaceFilter({ ...EMPTY_FILTER, sort: get().filter.sort ?? "newest" });
   },
 
   setScanning: (p) => set({ scanning: p }),
@@ -300,7 +340,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       .then(() => get().analyseNewPhotos());
     // A catalogue backup a day, taken in the background. The catalogue is
     // the only copy of everything decided in it.
-    if (get().autoBackup) void api.backupCatalogueIfDue().catch(() => undefined);
+    void get().takeDailyBackup();
   },
 
   reload: async () => {
@@ -310,15 +350,25 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       const filter = viewFilterFor(get(), get().committedFilter);
       // A newer reload stops this one's queries where they are.
       const request = { page: VIEW_PAGE, seq: mine };
-      const [photos, facets] = await Promise.all([
-        api.getPhotos(filter, PAGE, 0, request),
-        api.getFacets(filter, request),
-      ]);
-      if (mine !== reloadSeq) return;
-      set({ photos, facets });
+      // A "Similar" view is rows of its own, which no filter fetches again.
+      const similar = get().searchResults;
+      const landed = await keepingVerdicts(async (land) => {
+        const [photos, facets, alike] = await Promise.all([
+          api.getPhotos(filter, PAGE, 0, request),
+          api.getFacets(filter, request),
+          similar && api.getPhotosByIds(similar.map((p) => p.id)).catch(() => null),
+        ]);
+        if (mine !== reloadSeq) return null;
+        set({ photos: land(photos), facets });
+        const shown = get().searchResults;
+        // Photos deleted since are not among them, and leave the view.
+        if (alike && similar && shown && sameIds(shown, similar)) set({ searchResults: land(alike) });
+        return facets;
+      });
+      if (!landed) return;
       void get().refreshExtraFacets();
       // Once per language: names for tags a vision model wrote freely.
-      void learnTagNames(facets);
+      void learnTagNames(landed);
     } catch (e) {
       if (mine !== reloadSeq) return;
       console.error("load failed", e);
@@ -334,7 +384,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     const onPage = new Set(st.photos.map((p) => p.id));
     if (
       !isFilterEmpty(st.committedFilter) ||
-      !sortIsByDate(st.committedFilter.sort) ||
+      !sortIsByDate(st.committedFilter) ||
       st.searchResults !== null ||
       ids.some((id) => !onPage.has(id))
     ) {
@@ -342,20 +392,22 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     }
     const mine = reloadSeq;
     try {
-      const [rows, facets] = await Promise.all([
-        api.getPhotosByIds(ids),
-        api.getFacets(viewFilterFor(get(), st.committedFilter)),
-      ]);
-      // A full reload since then has the newer answer.
-      if (mine !== reloadSeq) return;
-      const byId = new Map(rows.map((p) => [p.id, p]));
-      const apply = (p: Photo): Photo => byId.get(p.id) ?? p;
-      set({
-        photos: get().photos.map(apply),
-        lightboxSet: get().lightboxSet?.map(apply) ?? null,
-        facets,
+      await keepingVerdicts(async (land) => {
+        const [rows, facets] = await Promise.all([
+          api.getPhotosByIds(ids),
+          api.getFacets(viewFilterFor(get(), st.committedFilter)),
+        ]);
+        // A full reload since then has the newer answer.
+        if (mine !== reloadSeq) return;
+        const byId = new Map(land(rows).map((p) => [p.id, p]));
+        const apply = (p: Photo): Photo => byId.get(p.id) ?? p;
+        set({
+          photos: get().photos.map(apply),
+          lightboxSet: get().lightboxSet?.map(apply) ?? null,
+          facets,
+        });
+        void get().refreshExtraFacets();
       });
-      void get().refreshExtraFacets();
     } catch (e) {
       console.error("refresh failed", e);
       await get().reload();

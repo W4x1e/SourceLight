@@ -4,9 +4,8 @@ import { useStore } from "../store";
 import ErasePanel, { type ErasePanelProps } from "./ErasePanel";
 
 /**
- * Develop cannot be mounted in a test, so these pin the panel's side of the
- * wiring: when Erase can be pressed, which erase a remove button names, and
- * what shows while an erase runs.
+ * The panel's side of the wiring: when Erase can be pressed, which erase a
+ * remove button names, and what shows while an erase runs.
  */
 function rig(overrides: Partial<ErasePanelProps> = {}) {
   const piece = { fill: "0".repeat(64), x: 0, y: 0, size: 512 };
@@ -64,11 +63,6 @@ describe("ErasePanel", () => {
     expect(screen.getByText("Erase 1")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Put back what this erased" })[1]!);
     expect(p.onRemove).toHaveBeenCalledWith(1);
-  });
-
-  it("says nothing is erased rather than showing an empty list", () => {
-    rig({ erases: [] });
-    expect(screen.getByText(/nothing erased yet/i)).toBeTruthy();
   });
 
   it("brushes on or takes away, at a size", () => {

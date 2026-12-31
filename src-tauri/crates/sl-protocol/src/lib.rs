@@ -232,6 +232,12 @@ pub struct PhotoRow {
     /// Where it can be edited.
     #[serde(default)]
     pub edit_on: EditOn,
+    /// Names the photo's thumbnail and preview, and changes when they are
+    /// made again (the file was replaced) or the id is another photo's now:
+    /// a phone lets go of the images it kept under the old one. None from a
+    /// computer that doesn't say.
+    #[serde(default)]
+    pub image_tag: Option<String>,
 }
 
 /// Where a library photo can be edited.
@@ -273,6 +279,13 @@ pub enum Response {
     Welcome {
         protocol: u16,
         desktop_name: String,
+        /// The desktop's addresses and relay as they are now, as in a
+        /// [`PairingOffer`], for the phone to dial next time. Empty from a
+        /// desktop that doesn't say.
+        #[serde(default)]
+        addrs: Vec<String>,
+        #[serde(default)]
+        relay: Option<String>,
     },
     /// Pairing was approved on the desktop. From now on this phone's key is
     /// accepted.
@@ -293,6 +306,10 @@ pub enum Response {
         rows: Vec<PhotoRow>,
         /// Photos to drop: deleted, gone missing, or no longer shown.
         removed: Vec<i64>,
+        /// Those of `removed` that are deleted for good, not on a drive that
+        /// may come back. Empty from a desktop that doesn't say.
+        #[serde(default)]
+        deleted: Vec<i64>,
         /// Ask from here next time.
         next: i64,
         /// More are waiting: ask again straight away.
@@ -465,8 +482,10 @@ mod tests {
                 flag: -1,
                 edit_tag: Some("9f86d081884c7d65".into()),
                 edit_on: EditOn::Raw,
+                image_tag: Some("60303ae22b998861".into()),
             }],
             removed: vec![9],
+            deleted: vec![9],
             next: 42,
             more: false,
         };
@@ -504,6 +523,18 @@ mod tests {
         let row: PhotoRow = serde_json::from_str(old).unwrap();
         assert_eq!(row.edit_tag, None);
         assert_eq!(row.edit_on, EditOn::Unknown);
+        assert_eq!(row.image_tag, None);
+        // So does a desktop's welcome from before it gave its addresses.
+        let welcome = r#"{"type":"welcome","protocol":1,"desktopName":"PC"}"#;
+        assert_eq!(
+            serde_json::from_str::<Response>(welcome).unwrap(),
+            Response::Welcome {
+                protocol: 1,
+                desktop_name: "PC".into(),
+                addrs: Vec::new(),
+                relay: None,
+            }
+        );
 
         let newer = r#"{"id":1,"filename":"a.jpg","captured":null,"width":4,"height":3,"rating":0,"flag":0,"editOn":"tablet"}"#;
         let row: PhotoRow = serde_json::from_str(newer).unwrap();

@@ -132,18 +132,19 @@ pub fn rank_relevant(
 
 /// [`rank_relevant`] over every photo's score, already worked out.
 pub fn relevant(scored: Vec<(i64, f32)>, limit: usize) -> Vec<(i64, f32)> {
-    let all = best(scored, usize::MAX, f32::MIN);
-    if all.is_empty() {
-        return all;
+    let cut = relevance_cut(&scored);
+    best(scored, limit, cut)
+}
+
+/// The least a photo among `scored` must score to match: see [`rank_relevant`].
+pub fn relevance_cut(scored: &[(i64, f32)]) -> f32 {
+    if scored.is_empty() {
+        return RELEVANCE_FLOOR;
     }
-    let n = all.len() as f32;
-    let mean = all.iter().map(|s| s.1).sum::<f32>() / n;
-    let spread = (all.iter().map(|s| (s.1 - mean).powi(2)).sum::<f32>() / n).sqrt();
-    let cut = RELEVANCE_FLOOR.max(mean + RELEVANCE_SPREAD * spread);
-    all.into_iter()
-        .take_while(|s| s.1 >= cut)
-        .take(limit)
-        .collect()
+    let n = scored.len() as f32;
+    let mean = scored.iter().map(|s| s.1).sum::<f32>() / n;
+    let spread = (scored.iter().map(|s| (s.1 - mean).powi(2)).sum::<f32>() / n).sqrt();
+    RELEVANCE_FLOOR.max(mean + RELEVANCE_SPREAD * spread)
 }
 
 /// A photo as the near-duplicate grouper consumes it: id, the stored
@@ -357,6 +358,11 @@ mod engine {
     }
 
     impl Embedder {
+        /// Loads what [`Self::image_blob`] needs, so that a model that cannot
+        /// be loaded says so before a run rather than at every photo in it.
+        pub fn load_vision(&self) -> Result<()> {
+            self.0.load_vision()
+        }
         /// A photo's image embedding, ready to store in `photos.embedding`.
         pub fn image_blob(&self, image: &[u8]) -> Result<Vec<u8>> {
             Ok(encode_embedding(&self.0.embed_image(image)?))
@@ -382,6 +388,9 @@ mod engine {
     pub fn forget_model() {}
 
     impl Embedder {
+        pub fn load_vision(&self) -> Result<()> {
+            unreachable!("no Embedder is ever built without the ai feature")
+        }
         pub fn image_blob(&self, _image: &[u8]) -> Result<Vec<u8>> {
             unreachable!("no Embedder is ever built without the ai feature")
         }

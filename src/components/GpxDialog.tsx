@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { describeISODay } from "../lib/captureTime";
 import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
-import { useEscape } from "../lib/useEscape";
+import { useModal } from "../lib/useEscape";
 import type { GpxPreview } from "../bindings";
 import { formatNumber, t, tx, type Key } from "../i18n";
 
@@ -48,7 +49,8 @@ export default function GpxDialog({
   const close = useCallback(() => {
     if (!running) onClose();
   }, [running, onClose]);
-  useEscape(true, close);
+  const card = useRef<HTMLDivElement>(null);
+  useModal(true, card, close);
 
   // First load guesses the offset; changing it asks again with that offset.
   useEffect(() => {
@@ -101,7 +103,9 @@ export default function GpxDialog({
       onClick={(e) => e.target === e.currentTarget && close()}
     >
       <div
+        ref={card}
         role="dialog"
+        aria-modal="true"
         aria-label={t("places.gpx.dialogLabel")}
         className="anim-card flex max-h-[min(640px,calc(100vh-4rem))] w-full max-w-md flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >
@@ -200,7 +204,7 @@ export default function GpxDialog({
                 <div className={`mt-2 space-y-1 ${loading ? "opacity-50" : ""}`}>
                   {preview?.days.map((d) => (
                     <div key={d.date} className="flex items-center gap-2 text-caption">
-                      <span className="w-24 shrink-0 font-mono tabular-nums text-muted">{d.date}</span>
+                      <span className="w-28 shrink-0 whitespace-nowrap font-mono tabular-nums text-muted">{describeISODay(d.date)}</span>
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-base">
                         <div
                           className="h-full rounded-full bg-accent"

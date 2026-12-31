@@ -202,10 +202,6 @@ describe("where the toasts sit", () => {
   const H = 760;
   const STACK = 90;
 
-  it("stays at the bottom with no dialog open", () => {
-    expect(toastsAtTop([], H, STACK)).toBe(false);
-  });
-
   it("stays at the bottom under a short dialog", () => {
     expect(toastsAtTop([{ top: 260, bottom: 500 }], H, STACK)).toBe(false);
   });

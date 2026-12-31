@@ -116,6 +116,8 @@ export default function CurveEditor({ points, onChange, onCommit, color, grab = 
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // A right-click put a point on the curve.
+    if (e.button !== 0) return;
     const at = fromEvent(e);
     const svgAt = toSvg(at);
 
@@ -155,8 +157,15 @@ export default function CurveEditor({ points, onChange, onCommit, color, grab = 
     }
 
     const next = [...pts, at].sort((a, b) => a.x - b.x);
+    const i = next.indexOf(at);
+    // Clear of its neighbours, as a dragged point is kept: at the very edge it
+    // shared the end's x, and the drawn curve broke.
+    const lo = i > 0 ? next[i - 1]!.x + 0.01 : 0;
+    const hi = i < next.length - 1 ? next[i + 1]!.x - 0.01 : 1;
+    if (lo > hi) return;
+    at.x = Math.min(hi, Math.max(lo, at.x));
     emit(next);
-    beginDrag(next.indexOf(at));
+    beginDrag(i);
   };
 
   const onPointerMove = (e: React.PointerEvent) => {

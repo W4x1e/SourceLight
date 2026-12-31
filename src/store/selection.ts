@@ -2,6 +2,8 @@ import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
 import type { Photo } from "../types";
+import { errorText } from "../lib/aiReady";
+import { noteVerdict } from "./library";
 import type { Slice } from "./types";
 
 /**
@@ -80,7 +82,8 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
     try {
       undone = await api.undoVerdict();
     } catch (e) {
-      set({ error: String(e) });
+      // A toast: Compare and the Lightbox cover the error banner.
+      toast(errorText(e), "error");
       return;
     }
     if (!undone) {
@@ -108,6 +111,7 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
       const v = byId.get(p.id);
       return v ? { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel } : p;
     };
+    noteVerdict(apply);
     const compare = get().compare;
     set({
       photos: get().photos.map(apply),

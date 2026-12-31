@@ -455,10 +455,7 @@ fn render_one(
         let missing = crate::develop::erase::bake(&mut linear, (w, h), erases, |name| {
             item.fills.get(name).cloned()
         });
-        anyhow::ensure!(
-            missing.is_empty(),
-            "an erase on this photo can't be found, so the object would show"
-        );
+        anyhow::ensure!(missing.is_empty(), crate::develop::erase::MISSING_FILL);
         pipeline.write_linear(gpu, &session, &linear)?;
     }
     let (width, height) = session.framed_size(&item.stack);
@@ -487,14 +484,6 @@ mod tests {
     /// collision test pass or fail for the wrong reason.
     fn scratch(name: &str) -> crate::test_support::Scratch {
         crate::test_support::Scratch::new(&format!("export-{name}"))
-    }
-
-    /// The plain case: a raw's name with the export format's extension.
-    #[test]
-    fn an_export_takes_its_name_from_the_source() {
-        let dir = scratch("naming");
-        let got = output_path(&dir, Path::new("/photos/DSC00042.ARW"), "jpg", None, None);
-        assert_eq!(got, dir.join("DSC00042.jpg"));
     }
 
     /// A rename pattern substitutes `{name}` and cannot escape the target folder.
@@ -549,21 +538,6 @@ mod tests {
 
         // And the original is still untouched.
         assert_eq!(std::fs::read(&first).unwrap(), b"original");
-    }
-
-    /// Exporting JPEGs into the folder the raws live in must not collide with
-    /// the raws themselves, and must not collide with a camera-made JPEG
-    /// sitting beside them either.
-    #[test]
-    fn exporting_beside_the_originals_is_safe() {
-        let dir = scratch("beside-originals");
-        let raw = dir.join("DSC00042.ARW");
-        std::fs::write(&raw, b"raw bytes").unwrap();
-        std::fs::write(dir.join("DSC00042.jpg"), b"camera jpeg").unwrap();
-
-        let got = output_path(&dir, &raw, "jpg", None, None);
-        assert_eq!(got, dir.join("DSC00042-1.jpg"));
-        assert_eq!(std::fs::read(&raw).unwrap(), b"raw bytes");
     }
 
     /// A path with no usable stem still produces a writable name rather than

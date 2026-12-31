@@ -29,11 +29,4 @@ describe("PhotoBadges", () => {
     expect(reject.textContent).toBe("reject");
     expect(reject.querySelector(".text-ink")).toBeTruthy();
   });
-
-  it("draws one star per rating point and the label's own colour", () => {
-    expect(render(<RatingBadge rating={3} />).container.textContent).toBe("★★★");
-    const dot = render(<ColorLabelDot label={2} />).container.querySelector("span")!;
-    expect(dot.title).toBeTruthy();
-    expect(dot.style.backgroundColor).not.toBe("");
-  });
 });

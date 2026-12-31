@@ -484,73 +484,76 @@ export default function CompareView() {
                   )}
                 </div>
 
-                <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/85 to-transparent px-2 pb-1.5 pt-5 text-caption text-white/90">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate" title={p.filename}>
-                      {p.filename}
-                    </div>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-2 pb-1.5 pt-5 text-caption text-white/90">
+                  {/* The name and the folder have the tile's width to
+                      themselves: beside the stars, four frames in a small
+                      window all read "DSC010…". */}
+                  <div className="truncate" title={p.filename}>
+                    {p.filename}
+                  </div>
+                  {/* Where the file is: for two copies of one photo, the only
+                      difference there is. */}
+                  <div className="flex items-center gap-1 truncate text-label text-white/55" title={p.path}>
+                    <Icon name="folder" size={11} className="shrink-0" />
+                    <span className="truncate">{folderOf(p.path)}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <div
-                      className="truncate text-label tabular-nums text-white/55"
+                      className="min-w-0 flex-1 truncate text-label tabular-nums text-white/55"
                       title={exposureLine(p) || `${p.width} × ${p.height}`}
                     >
                       {exposureLine(p) || `${p.width} × ${p.height}`}
                     </div>
-                    {/* Where the file is: for two copies of one photo, the only
-                        difference there is. */}
-                    <div className="flex items-center gap-1 truncate text-label text-white/55" title={p.path}>
-                      <Icon name="folder" size={11} className="shrink-0" />
-                      <span className="truncate">{folderOf(p.path)}</span>
-                    </div>
-                  </div>
 
-                  <div className="flex shrink-0 items-center">
-                    {[1, 2, 3, 4, 5].map((n) => (
+                    <div className="flex shrink-0 items-center">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void compareApply([p.id], { rating: p.rating === n ? 0 : n });
+                          }}
+                          aria-label={t("cull.compare.rate", { rating: n })}
+                          aria-pressed={p.rating === n}
+                          // A 24px-tall target, not the 12px glyph (WCAG 2.5.8).
+                          className={`grid h-6 w-5 place-items-center text-caption leading-none ${
+                            p.rating >= n ? "text-white" : "text-white/50 hover:text-white/80"
+                          }`}
+                          title={t("cull.compare.rate", { rating: n })}
+                        >
+                          ★
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex shrink-0 items-center">
                       <button
-                        key={n}
                         onClick={(e) => {
                           e.stopPropagation();
-                          void compareApply([p.id], { rating: p.rating === n ? 0 : n });
+                          void compareApply([p.id], { flag: p.flag === 1 ? 0 : 1 });
                         }}
-                        aria-label={t("cull.compare.rate", { rating: n })}
-                        aria-pressed={p.rating === n}
-                        // A 24px-tall target, not the 12px glyph (WCAG 2.5.8).
-                        className={`grid h-6 w-5 place-items-center text-caption leading-none ${
-                          p.rating >= n ? "text-white" : "text-white/30 hover:text-white/70"
+                        aria-pressed={p.flag === 1}
+                        className={`grid h-6 w-6 place-items-center ${
+                          p.flag === 1 ? "text-positive" : "text-white/50 hover:text-white"
                         }`}
-                        title={t("cull.compare.rate", { rating: n })}
+                        title={t("cull.compare.pickTip", { key: key("flag-pick") })}
                       >
-                        ★
+                        <Icon name="flag" size={14} />
                       </button>
-                    ))}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void compareApply([p.id], { flag: p.flag === 1 ? 0 : 1 });
-                      }}
-                      aria-pressed={p.flag === 1}
-                      className={`leading-none ${
-                        p.flag === 1 ? "text-positive" : "text-white/40 hover:text-white"
-                      }`}
-                      title={t("cull.compare.pickTip", { key: key("flag-pick") })}
-                    >
-                      <Icon name="flag" size={14} />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void compareApply([p.id], { flag: p.flag === -1 ? 0 : -1 });
-                      }}
-                      aria-pressed={p.flag === -1}
-                      className={`leading-none ${
-                        p.flag === -1 ? "text-danger" : "text-white/40 hover:text-white"
-                      }`}
-                      title={t("cull.compare.rejectTip", { key: key("flag-reject") })}
-                    >
-                      <Icon name="flag-off" size={14} />
-                    </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void compareApply([p.id], { flag: p.flag === -1 ? 0 : -1 });
+                        }}
+                        aria-pressed={p.flag === -1}
+                        className={`grid h-6 w-6 place-items-center ${
+                          p.flag === -1 ? "text-danger" : "text-white/50 hover:text-white"
+                        }`}
+                        title={t("cull.compare.rejectTip", { key: key("flag-reject") })}
+                      >
+                        <Icon name="flag-off" size={14} />
+                      </button>
+                    </div>
                   </div>
 
                   {photos.length > 1 && (
@@ -559,7 +562,9 @@ export default function CompareView() {
                         e.stopPropagation();
                         void compareKeep(p.id);
                       }}
-                      className="shrink-0 rounded-sm bg-chip px-2 py-0.5 text-label text-white/80 opacity-0 backdrop-blur transition-opacity hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
+                      // Above the caption, not in it: unseen until hover, it
+                      // still took room there.
+                      className="absolute bottom-full right-2 rounded-sm bg-chip px-2 py-0.5 text-label text-white/80 opacity-0 backdrop-blur transition-opacity hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
                       title={t("cull.compare.keepTip")}
                     >
                       {t("cull.compare.keep")}

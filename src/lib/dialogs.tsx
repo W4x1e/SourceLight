@@ -323,6 +323,11 @@ export function DialogHost() {
       const cards = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-closing]):not([data-closing] *)')].map((el) =>
         el.getBoundingClientRect(),
       );
+      // The export queue, in a window narrow enough for the two to meet: the
+      // toast that ends a batch sat on its Retry and Show in folder.
+      const queue = document.querySelector("[data-export-queue]")?.getBoundingClientRect();
+      const stack = stackRef.current?.getBoundingClientRect();
+      if (queue && stack && stack.right > queue.left) cards.push(queue);
       setAtTop(toastsAtTop(cards, window.innerHeight, stackRef.current?.offsetHeight ?? 0));
     };
     measure();

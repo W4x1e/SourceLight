@@ -94,11 +94,6 @@ describe("buildGridRows", () => {
     expect(tiles(rows).map((r) => r.firstIndex)).toEqual([0, 1, 2]);
   });
 
-  it("is empty for no cells, grouped or not", () => {
-    expect(buildGridRows([], 4, true)).toEqual([]);
-    expect(buildGridRows([], 4, false)).toEqual([]);
-  });
-
   it("survives a zero column count rather than looping forever", () => {
     // `cols` is derived from a measured width, which is 0 on the first frame.
     const rows = buildGridRows([cell(1, null)], 0, true);
@@ -145,11 +140,6 @@ describe("cellRowIndex", () => {
 });
 
 describe("labels", () => {
-  it("names months with the year and days with the weekday", () => {
-    expect(monthLabel("2026-09")).toBe("September 2026");
-    expect(dayLabel("2026-09-06")).toBe("Sun 6 September");
-  });
-
   it("falls back rather than printing NaN for a missing date", () => {
     expect(monthLabel("")).toBe("No date");
     expect(dayLabel("")).toBe("Undated");

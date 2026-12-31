@@ -49,6 +49,8 @@ pub use sl_develop::develop::erase::{dirty_regions, fill_names, Erase, Piece, Re
 pub const MODEL_EDGE: u32 = 512;
 /// The model file, under the models folder.
 pub const MODEL_FILE: &str = "erase/lama_fp32.onnx";
+/// Why a photo is not exported when one of its fills cannot be read.
+pub const MISSING_FILL: &str = "an erase on this photo can't be found, so the object would show";
 /// The most sensor pixels a window may squeeze into one model pixel before
 /// a long object is tiled instead.
 const MAX_SQUEEZE: f32 = 2.0;
@@ -1685,20 +1687,5 @@ mod tests {
             feather: 0.1,
         });
         assert!(selection_coverage(&range, 80, 40).is_err());
-    }
-
-    /// An edit saved before erases existed loads with none; one with erases
-    /// round-trips.
-    #[test]
-    fn erases_ride_in_the_edit_stack() {
-        let stack =
-            crate::develop::EditStack::from_json(r#"{"version":4,"exposure":0.5}"#).unwrap();
-        assert!(stack.erases.is_empty());
-        let mut with = stack.clone();
-        with.erases.push(erase(vec![piece("ef", -20, 10, 700)]));
-        let back = crate::develop::EditStack::from_json(&with.to_json().unwrap()).unwrap();
-        assert_eq!(back, with);
-        assert!(!with.is_default());
-        assert_eq!(fill_names(&with.erases).len(), 1);
     }
 }

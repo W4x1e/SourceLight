@@ -30,6 +30,48 @@ pub(crate) mod tagging;
 mod tests {
     use std::path::Path;
 
+    /// Every change to photos' keywords, places and times that Undo can't take
+    /// back leaves a marker for it to stop at. One that leaves none lets Undo
+    /// reach past it, and take back an older rating nobody asked about. A new
+    /// command fails here until it leaves one or is named below.
+    #[test]
+    fn changes_undo_cannot_take_back_stop_it() {
+        const NO_MARKER: &[&str] = &[
+            // These only read.
+            "photo_iptc",
+            "iptc_selection",
+            "list_iptc_templates",
+            "ai_keywords",
+            "keyword_tree",
+            "locations_status",
+            "gpx_preview",
+            "count_track_placed",
+            "list_places",
+            "place_thumbs",
+            "get_trip_clusters",
+            // Templates themselves, not what a photo has.
+            "save_iptc_template",
+            "delete_iptc_template",
+            // Automatic analysis runs it too, in the background: a marker
+            // then would stop Undo from taking back the rating just given.
+            // It fills in what is missing and changes nothing anyone set.
+            "read_locations",
+        ];
+        let src = [include_str!("metadata.rs"), include_str!("places.rs")].join("\n");
+        let mut unmarked = Vec::new();
+        for command in src.split("\n#[tauri::command").skip(1) {
+            let name = command
+                .split_once("fn ")
+                .and_then(|(_, rest)| rest.split('(').next())
+                .expect("a command has a name");
+            let body = command.split("\n}\n").next().unwrap_or("");
+            if !body.contains("beyond_undo") && !NO_MARKER.contains(&name) {
+                unmarked.push(name);
+            }
+        }
+        assert!(unmarked.is_empty(), "no marker for Undo: {unmarked:?}");
+    }
+
     /// A plain `#[tauri::command]` on a sync fn runs on the main thread, and
     /// the window waits for it. This lists every such command that
     /// takes the develop lock, decodes a file or backs the catalogue up, and
@@ -43,12 +85,12 @@ mod tests {
             "set_develop_stack",
             "reset_develop",
             "develop_remove_erase",
-            "undo_develop",
+            "develop_undo",
             "redo_develop",
             "develop_go_to",
-            "auto_tone_develop",
-            "auto_wb_develop",
-            "auto_all_develop",
+            "develop_auto_tone",
+            "develop_auto_wb",
+            "develop_auto_all",
             "pick_wb_develop",
             "apply_preset",
             "paste_settings",
@@ -80,6 +122,7 @@ mod tests {
             let body = after.split("\n}\n").next().unwrap_or("");
             // A backup copies the whole catalogue.
             if (body.contains("with_develop(")
+                || body.contains("edit_open(")
                 || body.contains("LibRawDecoder")
                 || body.contains("raster::load")
                 || body.contains("backup::create"))

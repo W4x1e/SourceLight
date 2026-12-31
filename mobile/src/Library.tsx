@@ -17,8 +17,9 @@ import { catalogueDate, monthKey, monthLabel, takenText } from "./dates";
 import { backPast, gonePast, pushStep } from "./back";
 import Editor from "./Editor";
 import Grid from "./Grid";
-import { SyncButton, syncedText, useLink, type Conn } from "./link";
+import { refusalText, SyncButton, syncedText, useLink, type Conn } from "./link";
 import Loupe, { type Verdict } from "./Loupe";
+import { useKeepOpen } from "./useKeepOpen";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, StatusDot, useScreen } from "./ui";
 
 /** The scroll test's size, when no computer is paired (thumbs.rs). */
@@ -247,6 +248,8 @@ export default function Library({
     if (!newestFirst && !found?.ranked) list = [...list].reverse();
     return list;
   }, [tiles, found, view, newestFirst, kept]);
+  const shownIds = useMemo(() => shown?.map((tile) => tile[0]) ?? null, [shown]);
+  useKeepOpen({ open: real ? open : null, ids: shownIds, moveTo: setOpen, letGo, paused: editing !== null });
   // How many photos each view has, for its menu.
   const viewCounts = useMemo(() => {
     const counts = Object.fromEntries(VIEWS.map((v) => [v, 0])) as Record<View, number>;
@@ -298,6 +301,7 @@ export default function Library({
 
   const count = real ? (shown?.length ?? 0) : scrollTest ? STANDINS : 0;
   const idAt = (i: number) => (real ? shown![i]![0] : i);
+  const imageAt = (i: number) => shown![i]![7];
   const verdictAt = (i: number): Verdict | null =>
     real ? verdictOf(shown![i]![1]) : (standinVerdicts.get(i) ?? null);
 
@@ -312,13 +316,13 @@ export default function Library({
       return;
     }
     const id = shown![i]![0];
-    setTiles((all) => all!.map((tile): Tile => (tile[0] === id ? [tile[0], flagOf(v), ...(tile.slice(2) as [number, boolean, number, string | null, string | null])] : tile)));
+    setTiles((all) => all!.map((tile): Tile => (tile[0] === id ? [tile[0], flagOf(v), ...(tile.slice(2) as [number, boolean, number, string | null, string | null, string | null])] : tile)));
     void api.setFlag(id, flagOf(v));
   };
 
   const setRating = (i: number, rating: number) => {
     const id = shown![i]![0];
-    setTiles((all) => all!.map((tile): Tile => (tile[0] === id ? [tile[0], tile[1], rating, ...(tile.slice(3) as [boolean, number, string | null, string | null])] : tile)));
+    setTiles((all) => all!.map((tile): Tile => (tile[0] === id ? [tile[0], tile[1], rating, ...(tile.slice(3) as [boolean, number, string | null, string | null, string | null])] : tile)));
     void api.setRating(id, rating);
   };
 
@@ -376,11 +380,11 @@ export default function Library({
       <Loupe
         index={open}
         count={count}
-        thumb={real ? thumbUrl(idAt(open)) : standinUrl(open)}
+        thumb={real ? thumbUrl(idAt(open), imageAt(open)) : standinUrl(open)}
         // An edited photo shows as edited, raws as developed on the computer;
         // the plain preview if that can't be had.
-        preview={real ? (shown![open]![5] ? editedUrl(idAt(open), shown![open]![5]!) : previewUrl(idAt(open))) : null}
-        fallback={real ? previewUrl(idAt(open)) : undefined}
+        preview={real ? (shown![open]![5] ? editedUrl(idAt(open), shown![open]![5]!, imageAt(open)) : previewUrl(idAt(open), imageAt(open))) : null}
+        fallback={real ? previewUrl(idAt(open), imageAt(open)) : undefined}
         verdict={verdictAt(open)}
         onIndex={setOpen}
         onVerdict={(v) => setVerdict(open, v)}
@@ -438,7 +442,7 @@ export default function Library({
       {real && conn.state === "down" && (
         <div className="flex min-h-12 items-center gap-2 border-b border-line bg-panel pr-1 pl-4">
           <p className="min-w-0 flex-1 truncate text-caption text-muted">
-            {t("mobile.link.offline", { name: desktop })}
+            {refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}
             {lastSynced !== null && <span className="text-faint"> · {syncedText(lastSynced)}</span>}
           </p>
           <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={conn.error} onClick={() => void syncNow()}>
@@ -522,7 +526,7 @@ export default function Library({
           <Grid
             width={twoPane ? Math.round(width * 0.42) : width}
             count={count}
-            url={(i) => (real ? thumbUrl(idAt(i)) : standinUrl(i))}
+            url={(i) => (real ? thumbUrl(idAt(i), imageAt(i)) : standinUrl(i))}
             verdictAt={verdictAt}
             selected={open}
             onOpen={openLoupe}
@@ -549,7 +553,7 @@ export default function Library({
         <div className="fixed inset-0 z-50">
           <Editor
             source={{ kind: "library", id: editing }}
-            preview={previewUrl(editing)}
+            preview={previewUrl(editing, tiles?.find((tile) => tile[0] === editing)?.[7] ?? null)}
             onClose={() => {
               setEditing(null);
               void loadTiles();

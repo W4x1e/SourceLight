@@ -23,10 +23,15 @@ import { localPlaceName } from "../lib/countries";
 import { Icon } from "../lib/icons";
 import ProgressBar from "./ProgressBar";
 import { ColorLabelDot, FlagBadge, RatingBadge } from "./PhotoBadges";
-import { isFilterEmpty, sortIsByDate, type Photo } from "../types";
+import { isFilterEmpty, sortIsByDate, type Photo, type PhotoFilter } from "../types";
 import { useEditedPath } from "../lib/useEditedPath";
 
 const GAP = 6;
+
+/** The photo in focus when the grid was last left, with its scroll position. */
+let leftOn: number | null = null;
+/** And the filter it was left under: the position means nothing under another. */
+let leftUnder: PhotoFilter | null = null;
 
 export default function PhotoGrid() {
   // Content-search results take over the grid while a search is active.
@@ -102,7 +107,7 @@ export default function PhotoGrid() {
   // name has nothing to do with time either: headings over them would
   // split the grid at arbitrary places.
   const dateOrdered = useStore(
-    (s) => s.searchResults === null && !s.committedFilter.semantic && sortIsByDate(s.committedFilter.sort),
+    (s) => s.searchResults === null && !s.committedFilter.semantic && sortIsByDate(s.committedFilter),
   );
 
   const parentRef = useRef<HTMLDivElement>(null);
@@ -122,6 +127,9 @@ export default function PhotoGrid() {
   // its photo up as it is now when it draws. Rebuilding 20,000 cells and every
   // date row on each verdict cost ~15 ms a key before anything drew.
   const layout = useStable(photos, sameFrames);
+  // The stacks follow what is shown (see `restack`).
+  const restack = useStore((s) => s.restack);
+  useEffect(() => void restack(), [restack, stacking, layout]);
   const current = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const cells: GridCell[] = useMemo(
     () =>
@@ -197,8 +205,12 @@ export default function PhotoGrid() {
   // heading, or its first photo. When the grid isn't in date order, or the
   // period isn't among the photos loaded, show that period instead.
   const gridJump = useStore((s) => s.gridJump);
+  // One asked for before this grid was on the page is done with. Taken again
+  // on the way back from Cull, it could narrow Browse to its month.
+  const jumped = useRef(gridJump);
   useEffect(() => {
-    if (!gridJump) return;
+    if (!gridJump || gridJump === jumped.current) return;
+    jumped.current = gridJump;
     const { period } = gridJump;
     const heading = rows.findIndex((r) => r.key === (period.length === 7 ? `m${period}` : `d${period}`));
     const cell = dateOrdered ? cells.findIndex((c) => c.photo.captureDate?.startsWith(period)) : -1;
@@ -224,20 +236,35 @@ export default function PhotoGrid() {
   // Scroll position survives a mode switch. The grid unmounts whenever you visit
   // Cull/Places/People, and "Review N picks" hands you straight back here — so
   // without this you restarted at the top of the library every round trip.
-  // Restored once the container has a width (and therefore a scrollable height).
+  // (Restored below, once the rows have their heights.)
   const restoredScroll = useRef(false);
-  useEffect(() => {
-    const el = parentRef.current;
-    if (!el || restoredScroll.current || width === 0 || rowCount === 0) return;
-    restoredScroll.current = true;
-    el.scrollTop = useStore.getState().gridScrollTop;
-  }, [width, rowCount]);
-  useEffect(() => {
-    const el = parentRef.current;
-    return () => {
-      if (el) useStore.getState().setGridScrollTop(el.scrollTop);
-    };
-  }, []);
+  // Read before the grid leaves the page: a layout effect's clean-up, as a
+  // plain effect's runs after, when every element's `scrollTop` is 0.
+  useLayoutEffect(
+    () => () => {
+      const el = parentRef.current;
+      if (!el || !restoredScroll.current) return;
+      const s = useStore.getState();
+      s.setGridScrollTop(el.scrollTop);
+      leftOn = s.focusId;
+      leftUnder = shownView.current.filter;
+    },
+    [],
+  );
+  // Another filter, order, search or "Similar" view is read from its top: a
+  // search made a long way down opened on the middle of its results, with the
+  // best matches out of sight above. A photo still in focus is then scrolled
+  // to, below.
+  const shownSimilar = useStore((s) => (s.searchResults ? s.searchLabel : null));
+  const shownView = useRef({ filter, similar: shownSimilar });
+  useLayoutEffect(() => {
+    const was = shownView.current;
+    if (was.filter === filter && was.similar === shownSimilar) return;
+    shownView.current = { filter, similar: shownSimilar };
+    if (parentRef.current && restoredScroll.current) parentRef.current.scrollTop = 0;
+    // Once its photos are in, not when it is asked for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photos]);
 
   // --- Keyboard navigation -------------------------------------------------
   //
@@ -298,6 +325,8 @@ export default function PhotoGrid() {
   const onGridKey = (e: React.KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    // A button in a tile, a stack's badge, is pressed by these two.
+    if ((e.key === "Enter" || e.key === " ") && el?.closest("button")) return;
     // The grid is behind the Lightbox or a dialog then: its arrows moved the
     // hidden selection while the Lightbox stayed put.
     // Nor behind Compare or Develop, where focus can come back to the grid
@@ -348,16 +377,37 @@ export default function PhotoGrid() {
   // virtualiser a frame to render the row before we reach for its node.
   useEffect(() => {
     const root = parentRef.current;
-    if (!root || focusIndex < 0) return;
+    if (!root || focusIndex < 0 || !restoredScroll.current) return;
     // Which row holds this cell is a lookup now, not `index / cols` — headings
     // shift every row below them, so the arithmetic would land short.
     const row = rowOfCell.get(focusIndex);
     if (row === undefined) return;
     rowVirtualizer.scrollToIndex(row, { align: "auto" });
-    if (!root.contains(document.activeElement)) return;
+    // On nothing at all, when the photo that had it was deleted: the arrow
+    // keys then went nowhere.
+    const st = useStore.getState();
+    const adrift =
+      document.activeElement === document.body &&
+      st.lightboxIndex === null && !st.compare && !developShown(st) && !overlayOpen();
+    if (!adrift && !root.contains(document.activeElement)) return;
     const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(raf);
   }, [focusIndex, rowOfCell, rowVirtualizer]);
+
+  // Back to where the grid was left — or to the photo in focus, if that has
+  // changed since. Not before the rows are measured at this width: laid out at
+  // none, they are a few pixels each, and a long way down doesn't exist yet.
+  const total = rowVirtualizer.getTotalSize();
+  const measured = width > 0 && rowCount > 0 && total + 1 >= photoRows.count * rowHeight;
+  useEffect(() => {
+    const el = parentRef.current;
+    if (!el || restoredScroll.current || !measured) return;
+    restoredScroll.current = true;
+    const s = useStore.getState();
+    const row = focusIndex < 0 || s.focusId === leftOn ? undefined : rowOfCell.get(focusIndex);
+    if (row !== undefined) rowVirtualizer.scrollToIndex(row, { align: "auto" });
+    else el.scrollTop = leftUnder === shownView.current.filter ? s.gridScrollTop : 0;
+  }, [measured, focusIndex, rowOfCell, rowVirtualizer]);
 
   if (photos.length === 0 && scanning && isFilterEmpty(filter)) {
     // A scan into an empty library (a first folder): the photos trickle in as

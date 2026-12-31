@@ -81,11 +81,13 @@ impl Service for Library {
                                 flag: 0,
                                 edit_tag: None,
                                 edit_on: sl_protocol::EditOn::Raw,
+                                image_tag: None,
                             }]
                         } else {
                             Vec::new()
                         },
                         removed: Vec::new(),
+                        deleted: Vec::new(),
                         next: 1,
                         more: false,
                     },
@@ -111,6 +113,8 @@ impl Service for Library {
 }
 
 struct Setup {
+    secret_key: [u8; 32],
+    port: Option<u16>,
     relay: Relay,
     approve: bool,
     offer_ttl: Duration,
@@ -119,6 +123,8 @@ struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Setup {
+            secret_key: new_secret_key(),
+            port: None,
             relay: Relay::Off,
             approve: true,
             offer_ttl: OFFER_TTL,
@@ -143,8 +149,9 @@ async fn desktop_with_library(setup: Setup) -> (Desktop, Arc<Memory>, Arc<Librar
     let options = test_options(&setup.relay);
     let desktop = Desktop::start_with(
         DesktopConfig {
-            secret_key: new_secret_key(),
+            secret_key: setup.secret_key,
             relay: setup.relay,
+            port: setup.port,
             name: "Studio PC".into(),
             peers: peers.clone(),
             approver: Arc::new(Answer(setup.approve)),
@@ -203,7 +210,7 @@ async fn a_phone_pairs_then_says_hello() {
 
     let session = phone.connect(&paired).await.unwrap();
     assert_eq!(
-        session.hello("0.1.0", "Test phone").await.unwrap(),
+        session.hello("0.1.0", "Test phone").await.unwrap().name,
         "Studio PC"
     );
     session.ping().await.unwrap();
@@ -212,7 +219,7 @@ async fn a_phone_pairs_then_says_hello() {
 
     desktop.set_name("Renamed PC".into());
     assert_eq!(
-        session.hello("0.1.0", "Test phone").await.unwrap(),
+        session.hello("0.1.0", "Test phone").await.unwrap().name,
         "Renamed PC"
     );
     session.close();
@@ -392,7 +399,10 @@ async fn pairing_and_hello_work_through_a_relay_alone() {
     assert!(paired.addrs.is_empty());
 
     let session = phone.connect(&paired).await.unwrap();
-    assert_eq!(session.hello("0.1.0", "Phone").await.unwrap(), "Studio PC");
+    assert_eq!(
+        session.hello("0.1.0", "Phone").await.unwrap().name,
+        "Studio PC"
+    );
     session.ping().await.unwrap();
 }
 
@@ -508,4 +518,88 @@ async fn an_unpaired_phone_never_reaches_the_library() {
     );
     assert!(body.is_empty());
     assert_eq!(library.calls.load(Ordering::SeqCst), 0);
+}
+
+/// Home only (no relay): the phone's stored address still leads to the
+/// desktop after it restarts, as long as it passes its port back.
+#[tokio::test]
+async fn a_phone_finds_a_restarted_desktop_without_a_relay() {
+    let secret_key = new_secret_key();
+    let (first, peers) = desktop(Setup {
+        secret_key,
+        ..Setup::default()
+    })
+    .await;
+    let phone = phone(Relay::Off).await;
+    let offer = first.offer().await;
+    let paired = phone.pair(&offer, "Phone", Platform::Ios).await.unwrap();
+    let port = first.port();
+    assert!(port.is_some());
+    first.shutdown().await;
+
+    let (second, known) = desktop(Setup {
+        secret_key,
+        port,
+        ..Setup::default()
+    })
+    .await;
+    assert_eq!(second.port(), port);
+    known
+        .phones
+        .lock()
+        .unwrap()
+        .extend(peers.phones.lock().unwrap().drain());
+    let session = phone.connect(&paired).await.unwrap();
+    session.hello("0.1.0", "Phone").await.unwrap();
+}
+
+/// Another program has the port: the desktop still starts, on another, and
+/// says at hello where it is now.
+#[tokio::test]
+async fn a_taken_port_is_not_fatal_and_hello_says_where_the_desktop_is() {
+    let taken = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let (desktop, _) = desktop(Setup {
+        port: Some(port),
+        ..Setup::default()
+    })
+    .await;
+    assert_ne!(desktop.port(), Some(port));
+
+    let phone = phone(Relay::Off).await;
+    let offer = desktop.offer().await;
+    let paired = phone.pair(&offer, "Phone", Platform::Ios).await.unwrap();
+    let session = phone.connect(&paired).await.unwrap();
+    let now = session.hello("0.1.0", "Phone").await.unwrap();
+    let here = format!(":{}", desktop.port().unwrap());
+    assert!(now.addrs.iter().any(|a| a.ends_with(&here)), "{now:?}");
+
+    // What the phone stores follows it, and keeps what it isn't told.
+    let stale = PairedDesktop {
+        addrs: vec!["192.0.2.1:9".into()],
+        relay: Some("https://relay.example.".into()),
+        ..paired
+    };
+    let fresh = stale.updated(&now);
+    assert_eq!(fresh.addrs, now.addrs);
+    assert_eq!(fresh.relay, stale.relay);
+    let silent = Greeting {
+        addrs: Vec::new(),
+        ..now
+    };
+    assert_eq!(stale.updated(&silent).addrs, stale.addrs);
+}
+
+/// Home only means no port opened on the router either.
+#[test]
+fn only_a_desktop_reachable_from_away_asks_for_a_router_port() {
+    use iroh::endpoint::PortmapperConfig;
+    assert!(matches!(
+        port_mapping(&Relay::Off),
+        PortmapperConfig::Disabled
+    ));
+    assert!(matches!(
+        port_mapping(&Relay::Public),
+        PortmapperConfig::Enabled { .. }
+    ));
 }
