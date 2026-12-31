@@ -121,7 +121,7 @@ pub(crate) fn import_lut(
     if !name.to_ascii_lowercase().ends_with(".cube") {
         return Err("only .cube LUTs are supported".into());
     }
-    let text = std::fs::read_to_string(src).map_err(err)?;
+    let text = develop::lut::read_text(src).map_err(err)?;
     // Validate before storing, so a broken file never lands in the library.
     develop::lut::CubeLut::parse(&text).map_err(err)?;
 

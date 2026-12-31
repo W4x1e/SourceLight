@@ -646,6 +646,8 @@ and refuses to draft a release without one.
   selection. It stayed where it was in the frame, and Erase took out something else.
 - AI noise reduction shows on the photo as it works on a Mac too, and cancelling it puts
   the whole photo back at once.
+- LUT files with an accented or © character in an older encoding, or saved by an editor
+  that marks its text files, can be imported. They were refused as unreadable.
 
 ## [0.2.1] - 2026-10-02
 
