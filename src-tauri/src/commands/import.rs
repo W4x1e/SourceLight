@@ -1,6 +1,7 @@
 //! Importing from a card or a folder, and the shoots an import makes.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::common::{count, err};
@@ -14,28 +15,46 @@ pub(crate) fn import_sources() -> Vec<ingest::ImportSource> {
     ingest::sources()
 }
 
-/// The catalogue's quick hashes, to tell which files are already imported.
+/// The library's photo files by quick hash, to tell which of a card's are
+/// already imported.
 ///
 /// Only copies that are there and are not on `source` itself count: a photo
 /// skipped as already imported is one the report calls safe to format, and a
 /// row whose file has gone, or that is the card's own file (a card added to
 /// the library in place), is no copy at all.
-fn known_hashes(
-    state: &AppState,
-    source: &Path,
-) -> Result<std::collections::HashSet<String>, String> {
-    let conn = state.conn()?;
-    let mut stmt = conn
-        .prepare("SELECT file_hash, path FROM photos WHERE variant = 0 AND missing = 0")
-        .map_err(err)?;
-    let hashes = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(err)?
-        .filter_map(|r| r.ok())
-        .filter(|(_, path)| !Path::new(path).starts_with(source))
-        .map(|(hash, _)| hash)
-        .collect();
-    Ok(hashes)
+struct LibraryCopies(HashMap<String, Vec<(PathBuf, Option<i64>)>>);
+
+impl LibraryCopies {
+    fn read(conn: &rusqlite::Connection, source: &Path) -> anyhow::Result<Self> {
+        let mut stmt =
+            conn.prepare("SELECT file_hash, path, file_size FROM photos WHERE variant = 0")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?), r.get(2)?))
+        })?;
+        let mut copies: HashMap<String, Vec<(PathBuf, Option<i64>)>> = HashMap::new();
+        for row in rows {
+            let (hash, path, size): (String, PathBuf, Option<i64>) = row?;
+            if !path.starts_with(source) {
+                copies.entry(hash).or_default().push((path, size));
+            }
+        }
+        Ok(Self(copies))
+    }
+
+    /// Whether a photo with this quick hash is on a drive now, whole. Asked of
+    /// the drive, not the catalogue: its missing marks are as old as the last
+    /// scan, and a folder deleted or a drive unplugged since still read as a
+    /// copy, on which the report said the card could be formatted.
+    fn has(&self, hash: &str) -> bool {
+        self.0.get(hash).is_some_and(|copies| {
+            copies.iter().any(|(path, size)| {
+                std::fs::metadata(path).is_ok_and(|md| {
+                    // A size below zero is a mark, not a size (`db::REDERIVE`).
+                    md.is_file() && size.is_none_or(|s| s < 0 || s as u64 == md.len())
+                })
+            })
+        })
+    }
 }
 
 /// What importing from `source` would copy, by day, and what is already in
@@ -46,10 +65,10 @@ pub(crate) async fn import_preview(
     state: State<'_, AppState>,
     source: String,
 ) -> Result<ingest::ImportPreview, String> {
-    let known = known_hashes(&state, Path::new(&source))?;
+    let known = LibraryCopies::read(&state.conn()?, Path::new(&source)).map_err(err)?;
     tauri::async_runtime::spawn_blocking(move || {
         let plan = ingest::plan(Path::new(&source)).map_err(err)?;
-        Ok(ingest::preview(&plan, &|h| known.contains(h)))
+        Ok(ingest::preview(&plan, &|h| known.has(h)))
     })
     .await
     .map_err(err)?
@@ -75,7 +94,7 @@ pub(crate) async fn import_run(
             db::add_library_folder(&mut conn, &options.destination).map_err(err)?;
         }
     }
-    let known = known_hashes(&state, Path::new(&options.source))?;
+    let known = LibraryCopies::read(&state.conn()?, Path::new(&options.source)).map_err(err)?;
     let dest = options.destination.clone();
     let plan = ingest::plan(Path::new(&options.source)).map_err(err)?;
     let (bytes, backup_bytes) = {
@@ -96,7 +115,7 @@ pub(crate) async fn import_run(
                 wanted
                     .iter()
                     .copied()
-                    .filter(|f| !ingest::already_have(f, &|h| known.contains(h))),
+                    .filter(|f| !ingest::already_have(f, &|h| known.has(h))),
             ),
             // The backup gets the ones the library already has too.
             ingest::bytes_of(wanted.iter().copied()),
@@ -121,7 +140,7 @@ pub(crate) async fn import_run(
         let out = ingest::run(
             &options,
             &plan,
-            &|h| known.contains(h),
+            &|h| known.has(h),
             &cancel,
             |done, total| {
                 let _ = emitter.emit(
@@ -281,4 +300,35 @@ pub(crate) fn list_shoots(state: State<'_, AppState>) -> Result<Vec<Shoot>, Stri
 pub(crate) fn delete_shoot(state: State<'_, AppState>, id: i32) -> Result<(), String> {
     let conn = state.conn()?;
     db::delete_shoot(&conn, id).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The catalogue still lists a photo whose file went since the last scan:
+    /// that is no copy, and the card may hold the only one.
+    #[test]
+    fn only_a_file_still_there_counts_as_imported() {
+        let dir = crate::test_support::Scratch::new("library-copies");
+        let conn = db::open_memory().unwrap();
+        for (name, size) in [("whole", 4), ("cut", 9), ("gone", 4)] {
+            let path = dir.join(format!("{name}.ARW"));
+            if name != "gone" {
+                std::fs::write(&path, "four").unwrap();
+            }
+            conn.execute(
+                "INSERT INTO photos (path, filename, file_hash, file_size, indexed_at)
+                 VALUES (?1, 'f.arw', ?2, ?3, '2026-01-01')",
+                rusqlite::params![path.to_string_lossy(), name, size],
+            )
+            .unwrap();
+        }
+        let copies = LibraryCopies::read(&conn, Path::new("E:/DCIM")).unwrap();
+        assert!(copies.has("whole"));
+        assert!(!copies.has("cut"));
+        assert!(!copies.has("gone"));
+        let card = LibraryCopies::read(&conn, &dir).unwrap();
+        assert!(!card.has("whole"), "the card's own file is no copy of it");
+    }
 }
