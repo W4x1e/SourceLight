@@ -123,7 +123,8 @@ export default function SelectionPanel() {
    *  own is turned down for the photo it was suggested for. */
   const takeOff = async (keyword: string, suggested: boolean) => {
     const ids = suggested && focus ? [focus.id] : selectedIds;
-    const had = chosen.filter((p) => ids.includes(p.id) && p.subjects.includes(keyword)).length;
+    // Said only for the whole selection, so it is what is counted.
+    const had = chosen.filter((p) => p.subjects.includes(keyword)).length;
     if ((await setKeywordOn(ids, keyword, false)) && ids.length > 1) {
       toast(t("library.selection.takenOffMany", { count: had, keyword: sentenceCase(tagName(keyword)) }), "success");
     }

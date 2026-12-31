@@ -91,14 +91,14 @@ pub(crate) fn rename_collection(
     db::rename_collection(&conn, id, &name).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn delete_collection(state: State<'_, AppState>, id: i32) -> Result<(), String> {
     let conn = state.conn()?;
     db::delete_collection(&conn, id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn add_to_collection(
     state: State<'_, AppState>,
@@ -110,7 +110,7 @@ pub(crate) fn add_to_collection(
     beyond_undo(&state, "Added to a collection", photo_ids.len(), done)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn remove_from_collection(
     state: State<'_, AppState>,

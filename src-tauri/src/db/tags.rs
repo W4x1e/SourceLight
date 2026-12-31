@@ -90,18 +90,28 @@ pub fn add_manual_tag(conn: &Connection, photo_id: i32, name: &str, category: &s
 /// user gave is simply gone.
 pub fn remove_tag(conn: &Connection, photo_id: i32, name: &str) -> Result<()> {
     let name = name.trim().to_lowercase();
-    conn.execute(
+    conn.prepare_cached(
         "INSERT OR IGNORE INTO rejected_tags (photo_id, tag_id)
          SELECT photo_id, tag_id FROM photo_tags
           WHERE photo_id = ?1 AND source IN ('ai', 'folder')
             AND tag_id IN (SELECT id FROM tags WHERE name = ?2)",
-        params![photo_id, name],
-    )?;
-    conn.execute(
+    )?
+    .execute(params![photo_id, name])?;
+    conn.prepare_cached(
         "DELETE FROM photo_tags WHERE photo_id = ?1 AND tag_id IN
            (SELECT id FROM tags WHERE name = ?2)",
-        params![photo_id, name],
-    )?;
+    )?
+    .execute(params![photo_id, name])?;
+    Ok(())
+}
+
+/// [`remove_tag`] for many photos, all or none.
+pub fn remove_tag_many(conn: &mut Connection, ids: &[i32], name: &str) -> Result<()> {
+    let tx = conn.transaction()?;
+    for id in ids {
+        remove_tag(&tx, *id, name)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 

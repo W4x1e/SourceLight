@@ -568,6 +568,8 @@ and refuses to draft a release without one.
 - The filter counts in a large library appear up to four times sooner when a
   filter leaves most of the photos in, or a word is typed in the search box.
 - Duplicates and the culling suggestions open sooner in a library full of bursts.
+- Changing the keywords, places, captions or collections of thousands of photos
+  at once no longer freezes the window.
 
 ## [0.2.1] - 2026-10-02
 
