@@ -355,7 +355,12 @@ fn with_preset(
             .into_iter()
             .find(|p| p.id == n)
             .ok_or_else(|| format!("No preset called {id}."))?;
-        return Ok(preset.applied_to(stack));
+        // Its crop is left out: the framing is the user's, and the masks and
+        // spots are placed in it.
+        return Ok(EditStack {
+            geometry: stack.geometry,
+            ..preset.applied_to(stack)
+        });
     }
     presets::apply(id, amount.clamp(0.0, 2.0), stack)
         .ok_or_else(|| format!("No preset called {id}. Call list_looks for the ids."))
