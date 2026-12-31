@@ -278,11 +278,19 @@ pub(crate) fn copy_settings_to(
         .collect::<anyhow::Result<Vec<_>>>()
         .map_err(err)?;
     let n = db::apply_groups_to(&mut conn, &photo_ids, &stack, &groups).map_err(err)?;
+    let changes = before
+        .into_iter()
+        .map(|(id, before)| {
+            let after = db::get_develop_settings(&conn, id)?;
+            Ok(db::SettingsChange { id, before, after })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()
+        .map_err(err)?;
     push_undo(
         &state,
         UndoStep::Settings {
             label: undo_label("Copied settings", n),
-            before,
+            changes,
         },
     );
     Ok(count(n))

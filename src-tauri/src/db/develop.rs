@@ -60,18 +60,33 @@ pub fn erase_fills_in(path: &Path) -> Result<std::collections::HashSet<String>> 
 
 /// Writes a photo's edit stack. A stack back at its defaults is stored as NULL,
 /// so "never edited" and "edited back to zero" stay distinguishable.
-/// Puts photos' develop settings back as they were, all or none:
-/// `None` is no edit. A photo forgotten since is skipped.
+/// A photo's develop settings before and after something was copied onto it.
+/// `None` is no edit.
+pub struct SettingsChange {
+    pub id: i32,
+    pub before: Option<EditStack>,
+    pub after: Option<EditStack>,
+}
+
+/// Puts photos' develop settings back as they were before `changes`, all or
+/// none, and says which it did. One edited since, in Develop or on a phone, is
+/// left alone: going back would lose that work. So is one forgotten since.
 pub fn restore_develop_settings(
     conn: &mut Connection,
-    before: &[(i32, Option<EditStack>)],
-) -> Result<()> {
+    changes: &[SettingsChange],
+) -> Result<Vec<i32>> {
     let tx = conn.transaction()?;
-    for (id, stack) in before {
-        set_develop_settings(&tx, *id, stack.as_ref().unwrap_or(&EditStack::default()))?;
+    let mut restored = Vec::new();
+    for c in changes {
+        if !get_develop_settings(&tx, c.id).is_ok_and(|now| now == c.after) {
+            continue;
+        }
+        let before = c.before.clone().unwrap_or_default();
+        set_develop_settings(&tx, c.id, &before)?;
+        restored.push(c.id);
     }
     tx.commit()?;
-    Ok(())
+    Ok(restored)
 }
 
 pub fn set_develop_settings(conn: &Connection, photo_id: i32, stack: &EditStack) -> Result<()> {
@@ -692,35 +707,48 @@ mod tests {
     }
 
     /// Copied settings put back as each photo had them: its own edit,
-    /// or none at all.
+    /// or none at all. One edited since keeps that edit.
     #[test]
     fn develop_settings_are_restored_as_they_were() {
         let mut conn = open_memory().unwrap();
-        add_photos(&conn, 2);
+        add_photos(&conn, 3);
         let own = EditStack {
             exposure: 0.7,
             ..Default::default()
         };
         set_develop_settings(&conn, 1, &own).unwrap();
-        let before = vec![
-            (1, get_develop_settings(&conn, 1).unwrap()),
-            (2, get_develop_settings(&conn, 2).unwrap()),
-        ];
         let copied = EditStack {
             exposure: -1.0,
             ..Default::default()
         };
         apply_groups_to(
             &mut conn,
-            &[1, 2],
+            &[1, 2, 3],
             &copied,
             &[crate::develop::stack::Group::Light],
         )
         .unwrap();
         assert_ne!(get_develop_settings(&conn, 1).unwrap(), Some(own.clone()));
+        let changes: Vec<SettingsChange> = [(1, Some(own.clone())), (2, None), (3, None)]
+            .into_iter()
+            .map(|(id, before)| SettingsChange {
+                id,
+                before,
+                after: get_develop_settings(&conn, id).unwrap(),
+            })
+            .collect();
+        let since = EditStack {
+            warmth: 0.4,
+            ..copied
+        };
+        set_develop_settings(&conn, 3, &since).unwrap();
 
-        restore_develop_settings(&mut conn, &before).unwrap();
+        assert_eq!(
+            restore_develop_settings(&mut conn, &changes).unwrap(),
+            vec![1, 2]
+        );
         assert_eq!(get_develop_settings(&conn, 1).unwrap(), Some(own));
         assert_eq!(get_develop_settings(&conn, 2).unwrap(), None);
+        assert_eq!(get_develop_settings(&conn, 3).unwrap(), Some(since));
     }
 }

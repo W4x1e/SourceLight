@@ -122,9 +122,22 @@ pub fn image_tag(thumb: Option<&str>, preview: Option<&str>) -> Option<String> {
 /// phone about to edit it. `None` when there is no such photo, or it is
 /// missing. A copy counts: a phone whose edit went on one carries on there.
 pub fn photo_edits(conn: &Connection, id: i64) -> Result<Option<(Option<String>, EditOn)>> {
+    let missing: Option<bool> = conn
+        .query_row("SELECT missing FROM photos WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if missing != Some(false) {
+        return Ok(None);
+    }
+    stored_edits(conn, id)
+}
+
+/// [`photo_edits`], of a photo that is missing too.
+fn stored_edits(conn: &Connection, id: i64) -> Result<Option<(Option<String>, EditOn)>> {
     let row: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT path, develop_settings FROM photos WHERE id = ?1 AND missing = 0",
+            "SELECT path, develop_settings FROM photos WHERE id = ?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -150,14 +163,15 @@ pub enum PhoneEdit {
 /// Decides where a phone's edits to photo `id` go (see [`PhoneEdit`]).
 /// `base` is the edits the phone started from, as it was sent them; `edits`
 /// is the phone's edit now, laid over `base` so a setting the phone's app is
-/// too old to know is kept. `None` when there is no such photo.
+/// too old to know is kept. `None` when there is no such photo: the phone
+/// then lets the edit go, so one whose drive is away still counts.
 pub fn phone_edit(
     conn: &Connection,
     id: i64,
     edits: Option<&str>,
     base: Option<&str>,
 ) -> Result<Option<PhoneEdit>> {
-    let Some((current, on)) = photo_edits(conn, id)? else {
+    let Some((current, on)) = stored_edits(conn, id)? else {
         return Ok(None);
     };
     anyhow::ensure!(on != EditOn::Raw, "a raw file is edited on the computer");
@@ -1298,7 +1312,7 @@ mod live {
                             state.bump_search_gen();
                         }
                         let _ = app.emit("phone-changes", 1);
-                        let tag = super::photo_edits(&conn, copy.unwrap_or(id))
+                        let tag = super::stored_edits(&conn, copy.unwrap_or(id))
                             .ok()
                             .flatten()
                             .and_then(|(edits, _)| super::edit_tag(edits.as_deref()));
@@ -1688,10 +1702,23 @@ mod tests {
 
     #[test]
     fn phones_cannot_edit_raws_or_unseen_photos() {
-        let conn = catalogue();
+        let mut conn = catalogue();
         photo(&conn, 1, "a.ARW");
         assert!(phone_edit(&conn, 1, Some("{}"), None).is_err());
         assert_eq!(phone_edit(&conn, 9, Some("{}"), None).unwrap(), None);
+
+        // One made before the photo's drive was unplugged is kept: told there
+        // is no such photo, the phone would let it go.
+        photo(&conn, 2, "b.jpg");
+        conn.execute("UPDATE photos SET missing = 1 WHERE id = 2", [])
+            .unwrap();
+        assert_eq!(photo_edits(&conn, 2).unwrap(), None);
+        let edit = phone_edit(&conn, 2, Some(r#"{"warmth":0.3}"#), None)
+            .unwrap()
+            .expect("the photo is only away");
+        keep_phone_edit(&mut conn, 2, &edit).unwrap();
+        let kept = db::get_develop_settings(&conn, 2).unwrap().unwrap();
+        assert_eq!(kept.warmth, 0.3);
     }
 
     #[test]
@@ -1849,6 +1876,19 @@ mod tests {
             import_photo(&mut conn, &folder, &cache, "IMG_0001.jpg", &blue, None).unwrap();
         assert_ne!(other, id);
         assert!(folder.join("IMG_0001 (2).jpg").exists());
+
+        // Deleted, its id goes to the next photo added. The phone adding it
+        // again is not told that one is it.
+        let gone = folder.join("IMG_0001 (2).jpg");
+        std::fs::remove_file(&gone).unwrap();
+        db::remove_photos_at(&mut conn, &[gone.to_string_lossy().into_owned()]).unwrap();
+        let green = phone_jpeg([30, 200, 30]);
+        let (next, _) =
+            import_photo(&mut conn, &folder, &cache, "IMG_0002.jpg", &green, None).unwrap();
+        assert_eq!(next, other, "the id is given out again");
+        let (back, existed) =
+            import_photo(&mut conn, &folder, &cache, "IMG_0001.jpg", &blue, None).unwrap();
+        assert!(!existed && back != next);
         let _ = std::fs::remove_dir_all(root);
     }
 

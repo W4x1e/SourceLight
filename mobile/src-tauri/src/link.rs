@@ -459,8 +459,8 @@ impl Link {
                     reason: Refusal::NotFound,
                 } => replica.lib_forget(id),
                 // A computer from before editing on the phone, or one that
-                // can't just now: they wait.
-                Response::Refused { .. } => return Ok(done),
+                // can't keep this one: it waits, and the others still go.
+                Response::Refused { .. } => continue,
                 other => return Err((done, format!("unexpected answer to edits: {other:?}"))),
             };
             kept.map_err(|e| (done, e.to_string()))?;

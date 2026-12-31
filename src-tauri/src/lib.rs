@@ -208,10 +208,10 @@ const MAX_VERDICT_UNDO: usize = 200;
 enum UndoStep {
     /// Ratings, flags and colour labels.
     Verdicts(VerdictChange),
-    /// Develop settings copied onto other photos: each photo's own, before.
+    /// Develop settings copied onto other photos.
     Settings {
         label: String,
-        before: Vec<(i32, Option<develop::EditStack>)>,
+        changes: Vec<db::SettingsChange>,
     },
     /// A change Undo can't take back — keywords, a place, a collection — kept
     /// so Undo stops at it and says so, rather than reaching past it to undo
@@ -231,8 +231,9 @@ struct VerdictChange {
 /// [`AppState::search_gen`].
 struct SearchCache {
     generation: u64,
-    /// The query, and the facets it was ranked within.
     query: String,
+    /// The photos it was ranked within: every one the facets matched then.
+    scope: Option<std::collections::HashSet<i32>>,
     ids: Vec<i32>,
 }
 

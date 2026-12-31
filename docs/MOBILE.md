@@ -559,7 +559,9 @@ phone's own photos as a second library kept apart from the synced one.
 - A stack the phone cannot render (magic erase, AI noise reduction, a LUT
   file only the desktop has) is marked as such in the feed. The phone shows
   the preview and says why it can't edit it. AI masks are kept in the edit
-  itself, so the phone renders those.
+  itself, so the phone renders those. A crop or a turn made on the phone keeps
+  the computer's masks and retouching on what they were made for, as Develop's
+  does.
 
 ### How it is built
 
