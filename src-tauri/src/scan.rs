@@ -118,8 +118,9 @@ fn is_partner(p: &Path) -> bool {
     })
 }
 
-/// When a photo says it was taken, from the start of its file.
-fn taken_at(path: &Path) -> Option<chrono::NaiveDateTime> {
+/// When a photo says it was taken, and by which camera, from the start of its
+/// file.
+fn taken_at(path: &Path) -> Option<(chrono::NaiveDateTime, Option<String>)> {
     use std::io::Read;
     let mut head = Vec::new();
     std::fs::File::open(path)
@@ -133,16 +134,23 @@ fn taken_at(path: &Path) -> Option<chrono::NaiveDateTime> {
     } else {
         enrich_metadata(path, meta)
     };
-    chrono::NaiveDateTime::parse_from_str(&meta.capture_date?, "%Y-%m-%d %H:%M:%S").ok()
+    let at = chrono::NaiveDateTime::parse_from_str(&meta.capture_date?, "%Y-%m-%d %H:%M:%S");
+    Some((at.ok()?, meta.camera))
 }
 
 /// Whether a raw and a JPEG of one name are of different shots: a phone's
 /// IMG_1234 and a camera's, in one day's folder. Only when both say when they
-/// were taken; a camera gives its raw and JPEG the same time.
+/// were taken; a camera gives its raw and JPEG the same time. One camera's a
+/// whole number of half hours apart are one shot still, whose time was
+/// corrected in one of the files: a camera left on another time zone.
 fn other_shot(a: &Path, b: &Path) -> bool {
-    taken_at(a)
-        .zip(taken_at(b))
-        .is_some_and(|(a, b)| (a - b).num_seconds().abs() > 2)
+    let (Some((a, camera)), Some((b, other))) = (taken_at(a), taken_at(b)) else {
+        return false;
+    };
+    let apart = (a - b).num_seconds().abs();
+    let corrected =
+        camera.is_some() && camera == other && apart <= 14 * 3600 + 2 && (apart + 2) % 1800 <= 4;
+    apart > 2 && !corrected
 }
 
 /// Whether `src`, copied to `to`, would be paired there with another shot: a
@@ -1249,12 +1257,13 @@ where
     Ok(counts)
 }
 
-/// A photo taken at `when` ("2026:06:01 10:11:12"): a JPEG, or the start of a
-/// raw, which is a TIFF.
+/// A photo taken at `when` ("2026:06:01 10:11:12") by a "Cam": a JPEG, or the
+/// start of a raw, which is a TIFF.
 #[cfg(test)]
 pub(crate) fn dated(when: &str, jpeg: bool) -> Vec<u8> {
-    let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
-    tiff.extend_from_slice(&[0x32, 0x01, 2, 0, 20, 0, 0, 0, 26, 0, 0, 0]); // DateTime
+    let mut tiff = b"II*\0\x08\0\0\0\x02\0".to_vec();
+    tiff.extend_from_slice(&[0x10, 0x01, 2, 0, 4, 0, 0, 0, b'C', b'a', b'm', 0]); // Model
+    tiff.extend_from_slice(&[0x32, 0x01, 2, 0, 20, 0, 0, 0, 38, 0, 0, 0]); // DateTime
     tiff.extend_from_slice(&[0; 4]);
     tiff.extend_from_slice(when.as_bytes());
     tiff.push(0);
@@ -1562,6 +1571,9 @@ mod tests {
         assert_eq!(rated, "IMG_0001.JPG");
         // Its own raw, of the same second, does.
         std::fs::write(&raw, dated("2026:06:01 10:11:12", false)).unwrap();
+        assert!(!other_shot(&raw, &jpeg));
+        // And with the clock put right in the JPEG alone, two hours on.
+        std::fs::write(&raw, dated("2026:06:01 08:11:12", false)).unwrap();
         assert!(!other_shot(&raw, &jpeg));
     }
 
