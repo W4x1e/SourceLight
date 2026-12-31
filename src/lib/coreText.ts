@@ -75,10 +75,10 @@ const say = (key: Key, params: Record<string, string>): string =>
 /** A matched sentence in the active language. The values the core formatted in
  *  are themselves translated when they are a known phrase ("tagging", "the
  *  import"); paths, names and numbers pass through. */
-function render(hit: Hit): string {
+function render(hit: Hit, prefix = "core.msg."): string {
   const params: Record<string, string> = {};
   for (const [name, value] of Object.entries(hit.params)) {
-    const inner = matchWhole(value, "core.msg.");
+    const inner = matchWhole(value, prefix);
     params[name] = inner && Object.keys(inner.params).length === 0 ? say(inner.key, {}) : value;
   }
   return say(hit.key, params);
@@ -95,15 +95,22 @@ export function translateCoreError(message: string): string {
   if (!message) return message;
   const classified = parseCoreError(message);
   if (classified) return describeClassified(classified);
-  const whole = matchWhole(message, "core.msg.");
-  if (whole) return render(whole);
+  return translateKnown(message, "core.msg.");
+}
+
+/** `message` worded from the catalogue's `prefix` entries, as
+ *  `translateCoreError` describes. The phone app has a table of its own for
+ *  what its core and plugins say (`mobile.msg.*`, mobile/src/text.ts). */
+export function translateKnown(message: string, prefix: "core.msg." | "mobile.msg."): string {
+  const whole = matchWhole(message, prefix);
+  if (whole) return render(whole, prefix);
   const parts = message.split(": ");
   if (parts.length < 2) return message;
-  const head = matchWhole(parts[0]!, "core.msg.");
-  if (head) return `${render(head)}: ${parts.slice(1).join(": ")}`;
+  const head = matchWhole(parts[0]!, prefix);
+  if (head) return `${render(head, prefix)}: ${parts.slice(1).join(": ")}`;
   for (let i = 1; i < parts.length; i++) {
-    const tail = matchWhole(parts.slice(i).join(": "), "core.msg.");
-    if (tail) return `${parts.slice(0, i).join(": ")}: ${render(tail)}`;
+    const tail = matchWhole(parts.slice(i).join(": "), prefix);
+    if (tail) return `${parts.slice(0, i).join(": ")}: ${render(tail, prefix)}`;
   }
   return message;
 }

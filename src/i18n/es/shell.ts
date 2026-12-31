@@ -282,6 +282,6 @@ export default {
   "shell.keymap.action.deletePhoto": "Eliminar fotos…",
   "shell.keymap.action.togglePeaking": "Realce de enfoque",
   "shell.keymap.action.cycleGrid": "Cuadrícula de composición",
-  "shell.phoneTrack.arrived": "Tu móvil ha enviado un recorrido: {name}.",
+  "shell.phoneTrack.arrived": "Tu móvil ha enviado un track: {name}.",
   "shell.phoneTrack.place": "Ubicar fotos",
 } satisfies Catalogue;
