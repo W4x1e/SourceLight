@@ -84,7 +84,7 @@ function waitUntil(store: StoreApi<State>, pred: (s: State) => boolean): Promise
 /**
  * Whether `purpose` can run now, without asking anything. Automatic analysis
  * never configures AI behind the user's back or picks a provider: its own
- * download is `setUpAnalysisOnce`'s, and the one here — the vision model and
+ * download is `setUpAnalysis`'s, and the one here — the vision model and
  * its runtime, when missing — needs a yes already on file and an unmetered
  * connection.
  */
@@ -102,9 +102,22 @@ async function preparedFor(purpose: "search" | "tagging" | "faces" | "captions")
  * searchable" is the whole point. One download, not one per feature met
  * later. It just starts, with a toast, unless the backend says to ask first (a
  * metered connection); a "Not now" or a cancel is remembered. A download that
- * fails is tried again on the next scan.
+ * fails, or that quitting cut off, is tried again on the next scan. Analyse
+ * now (`asked`) is someone who has changed their mind: it did nothing at all
+ * after a "Not now".
  */
-async function setUpAnalysisOnce(): Promise<void> {
+async function setUpAnalysis(asked: boolean): Promise<void> {
+  const remember = () => {
+    try {
+      localStorage.setItem(OFFERED_KEY, "1");
+    } catch {
+      // Storage unavailable: asking again next time is the lesser evil.
+    }
+  };
+  if (asked) {
+    if (await ensureAi("analysis")) remember();
+    return;
+  }
   let state;
   try {
     state = await api.ensureAiReady("analysis", false);
@@ -112,20 +125,11 @@ async function setUpAnalysisOnce(): Promise<void> {
     return;
   }
   if (state.ready || state.blocked || state.needs.length === 0) return;
-  const remember = (on: boolean) => {
-    try {
-      if (on) localStorage.setItem(OFFERED_KEY, "1");
-      else localStorage.removeItem(OFFERED_KEY);
-    } catch {
-      // Storage unavailable: asking again next time is the lesser evil.
-    }
-  };
   try {
     if (localStorage.getItem(OFFERED_KEY) === "1") return;
   } catch {
     // As above.
   }
-  remember(true);
   const size = downloadSize(state.needs.reduce((sum, r) => sum + r.approxMb, 0));
   if (state.askFirst) {
     const agreed = await confirm({
@@ -134,16 +138,18 @@ async function setUpAnalysisOnce(): Promise<void> {
       confirmLabel: t("store.aiOffer.confirm"),
       cancelLabel: t("store.dialog.notNow"),
     });
-    if (!agreed) return;
+    if (!agreed) return remember();
   } else {
     toast(t("store.aiOffer.settingUp", { size }), "info");
   }
   try {
     await api.ensureAiReady("analysis", true);
+    // Only now, not before it began: the app closing part-way left it down as
+    // settled, and nothing was ever analysed.
+    remember();
   } catch (e) {
-    if (isCancelled(e)) return;
+    if (isCancelled(e)) return remember();
     toast(errorText(e), "error");
-    remember(false);
   }
 }
 
@@ -183,12 +189,14 @@ function stopWatchingPower() {
  */
 /** One pass. Resolves true when descriptions are still waiting and the last
  *  batch made progress, so the caller runs another pass. `force` is someone
- *  pressing Analyse now: it runs even on battery. */
+ *  pressing Analyse now: it runs even on battery, and its `first` pass asks
+ *  about what is not set up. */
 async function runAnalysis(
   set: (partial: Partial<State>) => void,
   get: () => State,
   store: StoreApi<State>,
   force = false,
+  first = true,
 ): Promise<boolean> {
   // Read as each step comes up, not once: a pass over a large library runs for
   // hours, and a step switched off meanwhile still ran.
@@ -273,7 +281,7 @@ async function runAnalysis(
 
   const toIndex = wanted("search") ? await api.searchIndexStatus().catch(() => 0) : 0;
   const faces = wanted("faces") ? facesBacklog(await api.facesStatus().catch(() => null)) : 0;
-  if (toIndex > 0 || faces > 0) await setUpAnalysisOnce();
+  if (toIndex > 0 || faces > 0) await setUpAnalysis(force && first);
   if (analysisStopped) return false;
 
   if (toIndex > 0 && (await preparedFor("search"))) {
@@ -471,11 +479,13 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     describedThisRun = 0;
     analysisRun = (async () => {
       try {
+        let first = true;
         do {
           analysisAgain = false;
           // Another pass while descriptions remain, unless automatic
           // analysis was switched off in the meantime.
-          if ((await runAnalysis(set, get, store, force)) && (force || get().autoAnalyse)) analysisAgain = true;
+          if ((await runAnalysis(set, get, store, force, first)) && (force || get().autoAnalyse)) analysisAgain = true;
+          first = false;
         } while (analysisAgain && !analysisStopped);
       } finally {
         set({ autoAnalysis: null, describeRun: null });

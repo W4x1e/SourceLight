@@ -684,6 +684,8 @@ and refuses to draft a release without one.
   downloaded, instead of cutting it off.
 - A rating or edit waiting on a phone for a photo deleted on the computer can't reach
   the next photo added there.
+- Quitting during the first AI download no longer means it is never offered again, and
+  Analyse now sets AI up after an earlier Not now. It did nothing.
 
 ## [0.2.1] - 2026-10-02
 
