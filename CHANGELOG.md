@@ -584,6 +584,8 @@ and refuses to draft a release without one.
   folder, with a button to forget them.
 - After a backup is restored, or a damaged catalogue replaced by one, photos
   moved or renamed since get their thumbnails back. Some stayed blank.
+- Deleting a photo while colours are being read no longer stops the automatic
+  analysis.
 
 ## [0.2.1] - 2026-10-02
 

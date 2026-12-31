@@ -41,14 +41,17 @@ pub fn palette_backlog_count(conn: &Connection) -> Result<u32> {
 }
 
 /// Stores a photo's colours. One that could not be read stores an empty
-/// palette, so it is not tried on every pass.
+/// palette, so it is not tried on every pass. One deleted while its colours
+/// were being read stores nothing: refused by the catalogue, it stopped the
+/// whole pass, and the analysis after it.
 pub fn set_palette(
     conn: &Connection,
     photo_id: i32,
     palette: &crate::palette::Palette,
 ) -> Result<()> {
     conn.execute(
-        "INSERT INTO photo_palette (photo_id, swatches, signature) VALUES (?1, ?2, ?3)
+        "INSERT INTO photo_palette (photo_id, swatches, signature)
+         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1)
          ON CONFLICT(photo_id) DO UPDATE SET swatches = excluded.swatches, signature = excluded.signature",
         params![photo_id, palette.swatches, palette.signature],
     )?;
@@ -288,5 +291,13 @@ mod tests {
         conn.execute("DELETE FROM photo_palette WHERE photo_id = 3", [])
             .unwrap();
         assert!(similar_colours(&conn, 3, 10, 0.0).unwrap().is_empty());
+    }
+
+    /// A photo deleted while its colours were being read is passed over; an
+    /// error here ended the pass for every other photo.
+    #[test]
+    fn a_deleted_photo_is_given_no_colours() {
+        let conn = open_memory().unwrap();
+        painted(&conn, 7, &[(GREEN, 100)]);
     }
 }
