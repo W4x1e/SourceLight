@@ -26,6 +26,7 @@ import {
   type Tool,
 } from "./EditPanels";
 import Histogram from "./Histogram";
+import { phoneText, share } from "./text";
 import { ConfirmSheet, Dropdown, IconButton, MenuItem } from "./ui";
 
 /** The tools in three groups along the bottom, as Photos has Adjust,
@@ -47,7 +48,7 @@ const groupOf = (tool: Tool) => GROUPS.find((g) => g.tools.includes(tool))!;
 export type EditSource = { kind: "device"; photo: DevicePhoto } | { kind: "library"; id: number };
 
 /** Why a library photo can't be edited here, as `edit_open_library` says
- *  it (mobile/src-tauri/src/link.rs), worded; anything else as it came. */
+ *  it (mobile/src-tauri/src/link.rs), worded; anything else as `phoneText` has it. */
 const LIBRARY_ERRORS = {
   gone: "mobile.libraryEdit.gone",
   raw: "mobile.libraryEdit.raw",
@@ -58,7 +59,7 @@ const LIBRARY_ERRORS = {
 } as const;
 export function libraryEditError(e: unknown): string {
   const code = String(e);
-  return code in LIBRARY_ERRORS ? t(LIBRARY_ERRORS[code as keyof typeof LIBRARY_ERRORS]) : code;
+  return code in LIBRARY_ERRORS ? t(LIBRARY_ERRORS[code as keyof typeof LIBRARY_ERRORS]) : phoneText(code);
 }
 
 /** How the photo is looked at: `k` times the size that fits it (1 is the
@@ -369,7 +370,7 @@ export default function Editor({
       // Kept for the next try, unless a newer change came meanwhile.
       latest.current ??= s;
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     }
   }, [reopen]);
   // One at a time, and whoever waits for one waits for those before it: Undo
@@ -417,7 +418,7 @@ export default function Editor({
       show(next, true);
     } catch (e) {
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     }
   };
 
@@ -454,7 +455,7 @@ export default function Editor({
       leave();
     } catch (e) {
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     } finally {
       setFinishing(false);
     }
@@ -515,7 +516,7 @@ export default function Editor({
       if (String(e) === "closed") {
         reopen();
         setError(t("mobile.edit.saveFailed"));
-      } else setError(String(e));
+      } else setError(phoneText(e));
     } finally {
       setSaving(false);
     }
@@ -530,7 +531,7 @@ export default function Editor({
       if (next) change(next, true);
     } catch (e) {
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     } finally {
       setWorking(false);
     }
@@ -767,7 +768,7 @@ export default function Editor({
       localStorage.setItem(CLIPBOARD, JSON.stringify(s));
       setNotice(t("mobile.edit.copied"));
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
   const pasteEdits = () =>
@@ -846,7 +847,7 @@ export default function Editor({
         {view.k > 1.01 && (
           // How far in, as a share of the photo's own pixels: 100% is one to one.
           <span className="pointer-events-none absolute top-2 right-2 rounded-sm bg-chip px-2 py-1 font-mono text-label tabular-nums text-white">
-            {Math.round((view.k / ownPixels()) * 100)}%
+            {share(view.k / ownPixels())}
           </span>
         )}
         {picking && (
@@ -859,7 +860,7 @@ export default function Editor({
             <p className="min-w-0 flex-1 text-caption text-white">{t("mobile.edit.frameFailed")}</p>
             <button
               className="btn-accent min-h-10 shrink-0 px-3 text-caption"
-              title={frameError}
+              title={phoneText(frameError)}
               onClick={() => show(current() ?? stack, true)}
             >
               {t("mobile.link.retry")}

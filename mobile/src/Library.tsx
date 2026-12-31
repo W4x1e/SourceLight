@@ -20,6 +20,7 @@ import Grid from "./Grid";
 import { refusalText, SyncButton, syncedText, useLink, type Conn } from "./link";
 import Loupe, { type Verdict } from "./Loupe";
 import { useKeepOpen } from "./useKeepOpen";
+import { phoneText } from "./text";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, StatusDot, useScreen } from "./ui";
 
 /** The scroll test's size, when no computer is paired (thumbs.rs). */
@@ -109,7 +110,7 @@ export default function Library({
   const noticeTimer = useRef(0);
   const noteReceived = useCallback((s: SyncSummary) => {
     let next: { text: string; failed: boolean } | null = null;
-    if (s.receiveFailed) next = { text: t("mobile.receive.failed", { error: s.receiveFailed }), failed: true };
+    if (s.receiveFailed) next = { text: t("mobile.receive.failed", { error: phoneText(s.receiveFailed) }), failed: true };
     else if (s.editsCopied > 0) next = { text: t("mobile.libraryEdit.copied", { count: s.editsCopied }), failed: false };
     else if (s.received > 0) next = { text: t("mobile.receive.saved", { count: s.received }), failed: false };
     else if (s.added > 0) next = { text: t("mobile.add.done", { count: s.added }), failed: false };
@@ -445,7 +446,7 @@ export default function Library({
             {refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}
             {lastSynced !== null && <span className="text-faint"> · {syncedText(lastSynced)}</span>}
           </p>
-          <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={conn.error} onClick={() => void syncNow()}>
+          <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={phoneText(conn.error)} onClick={() => void syncNow()}>
             {t("mobile.link.retry")}
           </button>
         </div>

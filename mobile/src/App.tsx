@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type LinkStatus } from "./api";
 import Home from "./Home";
 import Pair from "./Pair";
+import { phoneText } from "./text";
 
 /** Pairing until a computer is paired; then the two libraries. */
 export default function App() {
@@ -14,7 +15,7 @@ export default function App() {
     api
       .linkStatus()
       .then(setStatus)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(phoneText(e)));
   }, []);
   useEffect(refresh, [refresh]);
 

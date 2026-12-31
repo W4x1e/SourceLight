@@ -176,7 +176,9 @@ export const api = {
     invoke<{ ids: number[]; ranked: boolean }>("library_search", { filter: JSON.stringify(filter) }),
   forget: () => invoke<void>("forget"),
   tracks: () => invoke<Tracks>("tracks"),
-  trackStart: () => invoke<TrackStatus>("track_start"),
+  /** `notice` words Android's notification while it records. */
+  trackStart: (notice: { channel: string; title: string; text: string }) =>
+    invoke<TrackStatus>("track_start", { notice }),
   trackStop: (name: string) => invoke<Tracks>("track_stop", { name }),
   /** Scans a QR code with the camera (mobile/plugins/qr-scan). Null when
    *  the person backs out. */

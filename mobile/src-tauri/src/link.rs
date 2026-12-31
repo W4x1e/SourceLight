@@ -22,7 +22,7 @@ use crate::replica::{self, Replica, Tile, Track};
 use crate::track;
 use tauri_plugin_gallery::GalleryExt;
 use tauri_plugin_photos::PhotosExt;
-use tauri_plugin_shoot_track::{ShootTrackExt, TrackStatus};
+use tauri_plugin_shoot_track::{Notice, ShootTrackExt, TrackStatus};
 
 /// Rows per page of the change feed: about 100 KB of JSON.
 const PAGE: u32 = 1000;
@@ -1070,10 +1070,12 @@ pub async fn tracks(app: tauri::AppHandle, link: State<'_, Link>) -> Result<Trac
 }
 
 /// Starts recording a track, asking for location first if Android has not.
+/// `notice` is what Android's notification says meanwhile.
 #[tauri::command]
 pub async fn track_start(
     app: tauri::AppHandle,
     link: State<'_, Link>,
+    notice: Notice,
 ) -> Result<TrackStatus, String> {
     let plugin = app.shoot_track();
     if !plugin.request_permissions().await? {
@@ -1081,7 +1083,7 @@ pub async fn track_start(
     }
     let file = track::new_recording(&link.dir);
     plugin
-        .start(&file.to_string_lossy(), track::INTERVAL_MS)
+        .start(&file.to_string_lossy(), track::INTERVAL_MS, &notice)
         .await
 }
 

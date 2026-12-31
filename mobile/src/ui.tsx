@@ -178,16 +178,18 @@ export function ConfirmSheet({
   );
 }
 
-/** A row of a menu or [`Sheet`]: an icon and what it does. A destructive
- *  one is in the danger ink. */
+/** A row of a menu or [`Sheet`]: an icon and what it does, with what is
+ *  chosen now (`detail`) at its end. A destructive one is in the danger ink. */
 export function MenuItem({
   icon,
   label,
+  detail,
   onClick,
   danger = false,
 }: {
   icon: IconName;
   label: string;
+  detail?: string;
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -198,6 +200,7 @@ export function MenuItem({
     >
       <Icon name={icon} size={22} className={danger ? "" : "text-muted"} />
       {label}
+      {detail && <span className="ml-auto min-w-0 truncate text-caption text-faint">{detail}</span>}
     </button>
   );
 }

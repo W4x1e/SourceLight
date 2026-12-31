@@ -18,6 +18,7 @@ import Grid from "./Grid";
 import { SyncButton, useLink } from "./link";
 import Loupe, { EditButton } from "./Loupe";
 import { useKeepOpen } from "./useKeepOpen";
+import { phoneText } from "./text";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, useScreen } from "./ui";
 
 /**
@@ -107,7 +108,7 @@ export default function DeviceLibrary({
       setError(null);
     } catch (e) {
       if (!answered.current) setAccess("phoneOnly");
-      else setError(String(e));
+      else setError(phoneText(e));
     }
   }, [album, newestFirst]);
 
@@ -157,7 +158,7 @@ export default function DeviceLibrary({
       // They go with a sync: one now, rather than within ten seconds.
       if (queued > 0) void syncNow();
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
 
@@ -177,7 +178,7 @@ export default function DeviceLibrary({
       setAccess(now);
       if (now !== "none") void refresh();
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
 
@@ -487,7 +488,7 @@ function LoupeActions({
         (waiting ? (
           <p className="flex-1 py-3 text-center text-caption text-muted">{t("mobile.add.waiting")}</p>
         ) : (
-          <button className="btn-solid min-h-12 flex-1 gap-2 text-body" onClick={() => onAdd(photo[0])} title={add?.error ?? undefined}>
+          <button className="btn-solid min-h-12 flex-1 gap-2 text-body" onClick={() => onAdd(photo[0])} title={add?.error ? phoneText(add.error) : undefined}>
             <Icon name="import" size={20} />
             {add?.error ? t("mobile.add.retry") : t("mobile.add.add")}
           </button>

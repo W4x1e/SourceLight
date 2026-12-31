@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
-import { formatNumber, t } from "../../src/i18n";
+import { t } from "../../src/i18n";
+import { decimals } from "./text";
 
 /** The drawing's size, in its own units. */
 const W = 300;
@@ -49,7 +50,7 @@ function polygon(bins: number[]): string {
   return `0,${H} ${pts.join(" ")} ${W},${H}`;
 }
 
-const clip = (v: number) => formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const clip = (v: number) => decimals(v, 1);
 
 /**
  * The desktop's RGB histogram (components/dev/Histogram.tsx) and clipping

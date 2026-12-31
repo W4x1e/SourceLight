@@ -26,6 +26,16 @@ pub struct TrackStatus {
     pub last_accuracy: f64,
 }
 
+/// What Android's notification says while a track records, in the app's
+/// language. iOS shows its own indicator and has no use for it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Notice {
+    /// The notifications' name in Android's settings.
+    pub channel: String,
+    pub title: String,
+    pub text: String,
+}
+
 /// What the phone said about a permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,20 +87,31 @@ impl<R: Runtime> ShootTrack<R> {
     }
 
     /// Starts recording into `file`, asking for a fix every `interval_ms`.
-    pub async fn start(&self, file: &str, interval_ms: u64) -> Result<TrackStatus, String> {
+    pub async fn start(
+        &self,
+        file: &str,
+        interval_ms: u64,
+        notice: &Notice,
+    ) -> Result<TrackStatus, String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             self.handle
                 .run_mobile_plugin_async(
                     "start",
-                    serde_json::json!({ "file": file, "intervalMs": interval_ms }),
+                    serde_json::json!({
+                        "file": file,
+                        "intervalMs": interval_ms,
+                        "channel": notice.channel,
+                        "title": notice.title,
+                        "text": notice.text,
+                    }),
                 )
                 .await
                 .map_err(|e| e.to_string())
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            let _ = (file, interval_ms);
+            let _ = (file, interval_ms, notice);
             Err(NEEDS_A_PHONE.into())
         }
     }

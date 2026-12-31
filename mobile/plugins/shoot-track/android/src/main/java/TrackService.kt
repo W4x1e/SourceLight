@@ -33,6 +33,10 @@ class TrackService : Service(), LocationListener {
     companion object {
         const val EXTRA_FILE = "file"
         const val EXTRA_INTERVAL = "intervalMs"
+        /** The notification's words: they come with the start, in the app's language. */
+        const val EXTRA_CHANNEL = "channel"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_TEXT = "text"
         private const val CHANNEL = "shoot_track"
         private const val NOTIFICATION = 7041
         private const val PREFS = "shoot_track"
@@ -72,9 +76,18 @@ class TrackService : Service(), LocationListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        prefs.edit().putString(EXTRA_FILE, path).putLong(EXTRA_INTERVAL, interval).apply()
+        val channel = intent?.getStringExtra(EXTRA_CHANNEL) ?: prefs.getString(EXTRA_CHANNEL, null) ?: "SourceLight"
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: prefs.getString(EXTRA_TITLE, null) ?: "SourceLight"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: prefs.getString(EXTRA_TEXT, null) ?: ""
+        prefs.edit()
+            .putString(EXTRA_FILE, path)
+            .putLong(EXTRA_INTERVAL, interval)
+            .putString(EXTRA_CHANNEL, channel)
+            .putString(EXTRA_TITLE, title)
+            .putString(EXTRA_TEXT, text)
+            .apply()
 
-        startInForeground()
+        startInForeground(channel, title, text)
 
         if (!recording) {
             val target = File(path)
@@ -124,11 +137,11 @@ class TrackService : Service(), LocationListener {
         super.onDestroy()
     }
 
-    private fun startInForeground() {
+    private fun startInForeground(channel: String, title: String, text: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Shoot track", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_LOW)
             )
         }
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -140,8 +153,8 @@ class TrackService : Service(), LocationListener {
             @Suppress("DEPRECATION") Notification.Builder(this)
         }
         val notification = builder
-            .setContentTitle("Recording a track")
-            .setContentText("SourceLight is noting where you are, for your photos.")
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .setContentIntent(open)

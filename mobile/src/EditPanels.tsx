@@ -26,6 +26,7 @@ import {
 } from "../../src/types";
 import { api, editFrameUrl, type LookInfo, type PresetGroupInfo } from "./api";
 import Slider, { hundred, percent } from "./Slider";
+import { decimals, share } from "./text";
 
 /**
  * The phone editor's tools (`Editor`), each a panel of the desktop's own
@@ -193,7 +194,7 @@ function Segments<T extends string>({
   );
 }
 
-const signedEv = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`;
+const signedEv = (v: number) => `${v > 0 ? "+" : ""}${decimals(v, 2)} EV`;
 
 // ------------------------------------------------------------------ Light
 
@@ -397,7 +398,7 @@ export function DetailPanel({ stack, set }: PanelProps) {
     <>
       <Heading>{t("develop.detail.sharpening")}</Heading>
       <Slider label={t("develop.detail.amount")} value={d.sharpen} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setDetail({ sharpen: v }, now)} />
-      <Slider label={t("develop.detail.radius")} value={d.sharpenRadius} min={0.5} max={3} step={0.1} resetTo={D.detail.sharpenRadius} format={(v) => v.toFixed(1)} onChange={(v, now) => setDetail({ sharpenRadius: v }, now)} />
+      <Slider label={t("develop.detail.radius")} value={d.sharpenRadius} min={0.5} max={3} step={0.1} resetTo={D.detail.sharpenRadius} format={(v) => decimals(v, 1)} onChange={(v, now) => setDetail({ sharpenRadius: v }, now)} />
       <Slider label={t("develop.detail.detail")} value={d.sharpenDetail} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setDetail({ sharpenDetail: v }, now)} />
       <Slider label={t("develop.detail.masking")} value={d.sharpenMasking} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setDetail({ sharpenMasking: v }, now)} />
       <Heading>{t("develop.detail.noiseReduction")}</Heading>
@@ -424,7 +425,7 @@ export function EffectsPanel({ stack, set }: PanelProps) {
       <Slider label={t("develop.effects.midpoint")} value={e.vignetteMidpoint} min={0} max={1} step={0.01} resetTo={D.effects.vignetteMidpoint} format={hundred} onChange={(v, now) => setEffects({ vignetteMidpoint: v }, now)} />
       <Heading>{t("develop.effects.grainHeading")}</Heading>
       <Slider label={t("develop.effects.amount")} value={e.grain} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setEffects({ grain: v }, now)} />
-      <Slider label={t("develop.effects.grainSize")} value={e.grainSize} min={0.3} max={3} step={0.05} resetTo={D.effects.grainSize} format={(v) => v.toFixed(2)} onChange={(v, now) => setEffects({ grainSize: v }, now)} />
+      <Slider label={t("develop.effects.grainSize")} value={e.grainSize} min={0.3} max={3} step={0.05} resetTo={D.effects.grainSize} format={(v) => decimals(v, 2)} onChange={(v, now) => setEffects({ grainSize: v }, now)} />
       <Slider label={t("develop.effects.cleanHighlights")} value={e.grainHighlightRolloff} min={0} max={1} step={0.01} resetTo={D.effects.grainHighlightRolloff} format={hundred} onChange={(v, now) => setEffects({ grainHighlightRolloff: v }, now)} />
       <Heading>{t("develop.effects.halationHeading")}</Heading>
       <Slider label={t("develop.effects.amount")} value={e.halation} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setEffects({ halation: v }, now)} />
@@ -504,7 +505,7 @@ export function CropPanel({
           {t("tools.crop.flip")}
         </button>
       </div>
-      <Slider label={t("tools.crop.straighten")} value={g.straighten ?? 0} min={-15} max={15} step={0.1} format={(v) => `${v.toFixed(1)}°`} onChange={(v, now) => set({ geometry: { ...g, straighten: v } }, now)} />
+      <Slider label={t("tools.crop.straighten")} value={g.straighten ?? 0} min={-15} max={15} step={0.1} format={(v) => `${decimals(v, 1)}°`} onChange={(v, now) => set({ geometry: { ...g, straighten: v } }, now)} />
     </>
   );
 }
@@ -609,7 +610,7 @@ export function PresetsPanel({
             max={1.5}
             step={0.01}
             resetTo={1}
-            format={(v) => `${Math.round(v * 100)}%`}
+            format={share}
             onChange={setAmount}
           />
         </div>
@@ -698,7 +699,7 @@ export function LutsPanel({ stack, set, looks }: PanelProps & { looks: LookInfo[
           max={1}
           step={0.01}
           resetTo={1}
-          format={(v) => `${Math.round(v * 100)}%`}
+          format={share}
           onChange={(v, now) => set({ lut: { ...stack.lut, intensity: v } }, now)}
         />
       )}

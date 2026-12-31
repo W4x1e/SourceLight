@@ -73,6 +73,7 @@ export type IconName =
   | "play"
   | "peaking"
   | "thirds"
+  | "globe"
   | "phone"
   | "menu"
   | "select"
@@ -231,6 +232,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="4" y="4" width="16" height="16" rx="2" />
       <path d="M8.5 12.5l2.5 2.5 4.5-5" />
+    </>
+  ),
+  // A globe: the phone app's language.
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5s1.3-6.1 3.9-8.5z" />
     </>
   ),
   // A phone, upright, with its speaker slot: the phone app's own photos.

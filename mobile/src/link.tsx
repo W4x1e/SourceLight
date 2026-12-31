@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { formatDate, t } from "../../src/i18n";
+import { formatDate, formatList, getLocale, t } from "../../src/i18n";
 import { Icon } from "../../src/lib/icons";
 import { api, type SyncSummary, type Waiting } from "./api";
 import { pushStep, replaceStep } from "./back";
-import { ConfirmSheet, MenuHeading, MenuItem, Sheet, StatusDot } from "./ui";
+import { chooseLanguage, languagePref, LANGUAGES } from "./language";
+import { Choice, ConfirmSheet, MenuHeading, MenuItem, Sheet, StatusDot } from "./ui";
 
 /** Where the link to the computer stands. */
 export type Conn =
@@ -52,7 +53,8 @@ const TICK_MS = 10_000;
  *
  * The sync sheet, from the computer button at the top of each tab, says how
  * it stands and when it last synced, what is waiting to go, Sync now, and
- * Forget computer (or Pair); its version line, held, opens the tests.
+ * Forget computer (or Pair), and has the app's language; its version line,
+ * held, opens the tests.
  */
 export function LinkProvider({
   desktop,
@@ -238,7 +240,7 @@ function waitingText(w: Waiting): string | null {
     w.tracks > 0 ? t("mobile.sync.waitingTracks", { count: w.tracks }) : null,
   ].filter((p): p is string => p !== null);
   if (parts.length === 0) return null;
-  return new Intl.ListFormat(undefined, { type: "conjunction" }).format(parts);
+  return formatList(parts);
 }
 
 /** How long a press on the version line opens the tests. */
@@ -266,6 +268,7 @@ function SyncSheet({
 }) {
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const [confirmForget, setConfirmForget] = useState(false);
+  const [language, setLanguage] = useState(false);
   const [tests, setTests] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const hold = useRef(0);
@@ -356,6 +359,12 @@ function SyncSheet({
           <MenuItem icon="close" danger label={t("mobile.link.forget")} onClick={() => setConfirmForget(true)} />
         </div>
       )}
+      <MenuItem
+        icon="globe"
+        label={t("settings.language.title")}
+        detail={LANGUAGES.find((l) => l.code === languagePref())?.name ?? t("settings.language.system")}
+        onClick={() => setLanguage(true)}
+      />
       <MenuItem icon="info" label={t("mobile.menu.licences")} onClick={() => onTest("licences")} />
       {tests && (
         <>
@@ -386,6 +395,34 @@ function SyncSheet({
           onCancel={() => setConfirmForget(false)}
         />
       )}
+      {language && <LanguageSheet onClose={() => setLanguage(false)} />}
     </>
+  );
+}
+
+/** The app's language, as the desktop's Settings › About has it: each by its
+ *  own name, and the phone's own until one is chosen. */
+function LanguageSheet({ onClose }: { onClose: () => void }) {
+  const chosen = languagePref();
+  return (
+    <Sheet label={t("settings.language.title")} onClose={onClose}>
+      <h2 className="px-5 pt-2 pb-2 font-display text-title text-ink">{t("settings.language.title")}</h2>
+      <div role="menu" aria-label={t("settings.language.title")} className="px-2 pb-3">
+        {[{ code: "system" as const, name: t("settings.language.system") }, ...LANGUAGES].map((l) => (
+          <Choice
+            key={l.code}
+            label={l.name}
+            selected={chosen === l.code}
+            onClick={() => {
+              void chooseLanguage(l.code);
+              onClose();
+            }}
+          />
+        ))}
+      </div>
+      {getLocale() !== "en" && getLocale() !== "en-XA" && (
+        <p className="px-5 pb-5 text-label leading-relaxed text-faint">{t("settings.language.machine")}</p>
+      )}
+    </Sheet>
   );
 }
