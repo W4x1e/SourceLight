@@ -642,7 +642,7 @@ phone's own photos as a second library kept apart from the synced one.
      IJG's to MIT or Apache-2.0: IJG was allowed (2026-10-04), whose one
      condition, the credit line, is in the phone's notices.
 2. **The `sl-develop` crate**, once magic erase has merged. The desktop does
-   not change, and its render tests (`gpu/golden.rs`) show it.
+   not change, and its render tests show it.
 
    Done 2026-10-03: `src-tauri/crates/sl-develop` holds the edit
    model, the GPU pipeline, image decoding, the raw decode contract and

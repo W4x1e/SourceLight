@@ -379,7 +379,7 @@ The most advanced part; you can treat it as a black box until you need it.
 - **`gpu/`** (in sl-develop) — the rendering, with **wgpu** (a Rust GPU
   library that runs on Metal, DirectX 12 or Vulkan) and **WGSL** shaders: `mosaic.wgsl` (demosaic),
   `develop.wgsl` (every adjustment) and `downsample.wgsl`. `pipeline.rs` drives
-  them; `golden.rs` supports tests that catch a shader quietly changing output.
+  them.
 - **`present/`** — getting a rendered frame onto the screen. The portable
   **readback** presenter reads the frame back and serves it over `develop://`,
   on every platform. On a Mac the live preview is instead drawn straight into

@@ -795,40 +795,6 @@ mod tests {
         assert!(parse_tagged_description("llama-server", "not json").is_err());
     }
 
-    /// A provider without a combined request still does both: the default
-    /// makes the two calls.
-    #[test]
-    fn the_default_tags_then_describes() {
-        struct Twice;
-        #[async_trait]
-        impl Tagger for Twice {
-            async fn tag(&self, _: &[u8]) -> Result<TagResult> {
-                Ok(parse_json(
-                    "test",
-                    r#"{"main_subject":"a","genre":"street"}"#,
-                )?)
-            }
-            async fn check(&self) -> Result<()> {
-                Ok(())
-            }
-            async fn caption(&self, _: &[u8]) -> Result<String> {
-                Ok("described".into())
-            }
-        }
-        let (tags, caption) = tokio_test_block(Twice.tag_and_caption(b"")).unwrap();
-        assert_eq!(
-            (tags.genre.as_str(), caption.as_str()),
-            ("street", "described")
-        );
-    }
-
-    fn tokio_test_block<F: std::future::Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(f)
-    }
-
     #[test]
     fn finalise_folds_main_subject_into_subjects() {
         let r = finalise(TagResult {

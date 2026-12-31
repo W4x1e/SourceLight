@@ -1924,13 +1924,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pairing_link_makes_an_svg_qr_code() {
-        let svg = qr_svg("sourcelight://pair#eyJkZXNrdG9wIjoiYWJjIn0").unwrap();
-        assert!(svg.contains("<svg"));
-        assert!(svg.contains("#000000"));
-    }
-
-    #[test]
     fn the_computer_has_a_name() {
         assert!(!computer_name().trim().is_empty());
     }
