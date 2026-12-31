@@ -155,10 +155,13 @@ export default function Library({
   // Android's Back gesture closes the loupe (full screen, or the tablet's
   // pane back to no photo) rather than leaving the app: opening it adds a
   // Back step (`back.ts`), and Back pops it. So do Close and Esc. The
-  // tablet's full screen and the menus take a step each too.
+  // tablet's full screen, the menus and the search bar take a step each too.
   const loupeAt = useRef<number | null>(null);
   const fullAt = useRef<number | null>(null);
   const menuAt = useRef<number | null>(null);
+  const searchAt = useRef<number | null>(null);
+  // Which opening of the search bar an answer is for.
+  const searchRun = useRef(0);
   const openLoupe = (i: number) => {
     if (loupeAt.current === null) {
       loupeAt.current = pushStep("loupe");
@@ -174,7 +177,15 @@ export default function Library({
   const closeLoupe = () => history.back();
   /** Lets go of the photo as Back would, for a new view or search. */
   const letGo = () => {
-    if (loupeAt.current !== null) backPast(loupeAt.current);
+    const at = loupeAt.current;
+    if (at === null) return;
+    if (searchAt.current !== null && searchAt.current > at) {
+      // A search opened beside a tablet's photo stays, on the photo's step.
+      searchAt.current = at;
+      loupeAt.current = null;
+      setOpen(null);
+      backPast(at + 1);
+    } else backPast(at);
   };
   const expand = () => {
     fullAt.current = pushStep("loupeFull");
@@ -193,13 +204,14 @@ export default function Library({
     setMenu({ kind, anchor });
   };
   // A choice closes the menu and lets go of the photo, in one step back.
+  const leaveMenu = () => (loupeAt.current !== null ? letGo() : backPast(menuAt.current!));
   const chooseView = (next: View) => {
     setView(next);
-    backPast(loupeAt.current ?? menuAt.current!);
+    leaveMenu();
   };
   const chooseOrder = (newest: boolean) => {
     setNewestFirst(newest);
-    backPast(loupeAt.current ?? menuAt.current!);
+    leaveMenu();
   };
   // Editing opens over the loupe, with its own Back step.
   const openEditor = (id: number) => {
@@ -225,6 +237,14 @@ export default function Library({
       if (gonePast(loupeAt.current)) {
         loupeAt.current = null;
         setOpen(null);
+      }
+      if (gonePast(searchAt.current)) {
+        searchAt.current = null;
+        searchRun.current += 1;
+        setSearchOpen(false);
+        setFound(null);
+        setQuery("");
+        setSearchError(null);
       }
     };
     window.addEventListener("popstate", onPop);
@@ -260,6 +280,7 @@ export default function Library({
   const search = async () => {
     const q = query.trim();
     if (!q) return;
+    const run = searchRun.current;
     setSearching(true);
     setSearchError(null);
     try {
@@ -276,9 +297,12 @@ export default function Library({
       }
       if (content.trim()) filter = { ...filter, semantic: content.trim() };
       const result = await api.librarySearch(filter);
+      // Closed meanwhile: its photos would show with no bar to clear them.
+      if (run !== searchRun.current) return;
       letGo();
       setFound({ query: q, ...result });
     } catch (e) {
+      if (run !== searchRun.current) return;
       const code = String(e);
       setSearchError(
         code === "needsComputer"
@@ -291,13 +315,12 @@ export default function Library({
       setSearching(false);
     }
   };
-  const endSearch = () => {
-    setSearchOpen(false);
-    setFound(null);
-    setQuery("");
-    setSearchError(null);
-    letGo();
+  const openSearch = () => {
+    searchAt.current = pushStep("librarySearch");
+    setSearchOpen(true);
   };
+  /** Closes the search and lets go of the photo, in one step back. */
+  const endSearch = () => backPast(Math.min(searchAt.current!, loupeAt.current ?? Infinity));
 
   const count = real ? (shown?.length ?? 0) : scrollTest ? STANDINS : 0;
   const idAt = (i: number) => (real ? shown![i]![0] : i);
@@ -432,7 +455,7 @@ export default function Library({
             {title}
           </div>
           {real && !searchOpen && (
-            <IconButton icon="search" label={t("mobile.search.open")} onClick={() => setSearchOpen(true)} />
+            <IconButton icon="search" label={t("mobile.search.open")} onClick={openSearch} />
           )}
           {scrollTest ? <IconButton icon="close" label={t("common.close")} onClick={() => history.back()} /> : <SyncButton />}
         </div>

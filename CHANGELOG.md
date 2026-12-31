@@ -728,6 +728,25 @@ and refuses to draft a release without one.
   to copy. It wanted enough for the whole shoot again.
 - A raw imported where another photo's JPEG has its name keeps its own JPEG beside it.
   The JPEG was numbered apart, and finishing the backup left it out.
+- With photos of different ratings and flags selected, the selection panel's Reject button
+  (and in German its Pick button too) was pushed off the edge of the window.
+- In Japanese, a photo's genre no longer breaks over three lines when its tile is hovered
+  and its place has a long name.
+- Escape with the composition grid's list open closes the list. It closed the Lightbox or
+  Compare underneath and left the list no way to be put away but choosing from it.
+- The arrow keys work in the grid again after closing a photo's right-click menu or the
+  command palette, and move through that menu when the right-click also selected the photo.
+  The library menu, keyword menu, date picker and Add to collection list give focus back too.
+- A person's photo count, and those on the map's list of unplaced places, are written in
+  your language's number format (1,234), as counts are elsewhere.
+- On the phone, Back closes a search and shows the whole library again. It left the app. An
+  answer that comes after the search was closed no longer narrows the library either.
+- On the phone, going Back while choosing photos to add stops choosing, instead
+  of leaving the app.
+- With a keyboard, the arrow keys move the phone editor's sliders off zero. Each step snapped
+  back.
+- In German, French and Spanish, the phone editor's Flip button no longer runs off a narrow
+  screen's edge.
 
 ## [0.2.1] - 2026-10-02
 

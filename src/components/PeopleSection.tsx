@@ -4,7 +4,7 @@ import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
 import { usePersonPick } from "../lib/personPick";
 import { useStore } from "../store";
-import { intlLocale, t } from "../i18n";
+import { formatNumber, intlLocale, t } from "../i18n";
 import type { Person, PhotoPerson } from "../bindings";
 import FaceCrop from "./FaceCrop";
 
@@ -204,7 +204,7 @@ export default function PeopleSection() {
               >
                 <Avatar person={p} size={24} />
                 <span className={`min-w-0 flex-1 truncate ${p.name ? "" : "text-faint"}`}>{personName(p)}</span>
-                <span className="shrink-0 text-label tabular-nums text-faint">{p.count}</span>
+                <span className="shrink-0 text-label tabular-nums text-faint">{formatNumber(p.count)}</span>
               </button>
             ))}
             {query.trim() && !matches.some((p) => p.name?.toLowerCase() === query.trim().toLowerCase()) && (

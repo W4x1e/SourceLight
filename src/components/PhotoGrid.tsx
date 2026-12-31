@@ -394,7 +394,11 @@ export default function PhotoGrid() {
       document.activeElement === document.body &&
       st.lightboxIndex === null && !st.compare && !developShown(st) && !overlayOpen();
     if (!adrift && !root.contains(document.activeElement)) return;
-    const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
+    const raf = requestAnimationFrame(() => {
+      // Not from the menu that a right-click opened on this same photo: its
+      // arrow keys then did nothing.
+      if (!overlayOpen()) focusedCellRef.current?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(raf);
   }, [focusIndex, rowOfCell, rowVirtualizer]);
 
@@ -733,7 +737,7 @@ export default function PhotoGrid() {
                       }`}
                     >
                       {p.genre && (
-                        <span className="rounded-sm bg-chip px-1 text-label text-ink backdrop-blur">
+                        <span className="shrink-0 whitespace-nowrap rounded-sm bg-chip px-1 text-label text-ink backdrop-blur">
                           {sentenceCase(tagName(p.genre))}
                         </span>
                       )}

@@ -340,7 +340,7 @@ export default function PlacesMap({
               >
                 <Icon name="pin" size={13} className={`shrink-0 ${placing === p.id ? "text-accent" : "text-faint"}`} />
                 <span className="truncate">{localPlaceName(p.name, p.country)}</span>
-                <span className="ml-auto shrink-0 text-label tabular-nums text-faint">{p.count}</span>
+                <span className="ml-auto shrink-0 text-label tabular-nums text-faint">{formatNumber(p.count)}</span>
               </button>
             ))}
           </div>

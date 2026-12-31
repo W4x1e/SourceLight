@@ -9,7 +9,7 @@ import { countryName, localPlaceName } from "../lib/countries";
 import { developShown, useStore, type AppMode } from "../store";
 import { EMPTY_FILTER, isFilterEmpty, normaliseFilter } from "../types";
 import { useHeld, usePresence } from "../lib/usePresence";
-import { isTextEntry, scrimOpen } from "../lib/useEscape";
+import { isTextEntry, scrimOpen, useReturnFocus } from "../lib/useEscape";
 
 /**
  * The command palette, Ctrl+K, and the keys that work anywhere.
@@ -30,6 +30,7 @@ export default function CommandPalette() {
   const [people, setPeople] = useState<Person[]>([]);
   const [places, setPlaces] = useState<Place[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   // The keys that work anywhere: the palette, the workspaces, search.
   useEffect(() => {
@@ -86,6 +87,13 @@ export default function CommandPalette() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
 
+  // Focus goes to the box here, not by `autoFocus`, which takes it before
+  // where it was can be noted.
+  useReturnFocus(open, cardRef);
+  useEffect(() => {
+    if (open) cardRef.current?.querySelector("input")?.focus();
+  }, [open]);
+
   // Held as the palette fades out, so its list doesn't empty on the way.
   const built = useMemo(() => (open ? buildCommands(people, places) : null), [open, people, places]);
   const commands = useHeld(built) ?? [];
@@ -115,12 +123,12 @@ export default function CommandPalette() {
       onClick={(e) => e.target === e.currentTarget && setOpen(false)}
     >
       <div
+        ref={cardRef}
         role="dialog"
         aria-label={t("shell.palette.title")}
         className="anim-card flex max-h-[60vh] w-[560px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
       >
         <input
-          autoFocus
           className="border-b border-line bg-transparent px-4 py-3 text-body text-ink outline-none placeholder:text-faint"
           placeholder={t("shell.palette.placeholder")}
           aria-label={t("shell.palette.inputLabel")}
