@@ -688,6 +688,8 @@ and refuses to draft a release without one.
   picker away. It stayed over the tool, and the next click changed the colours.
 - Copying an edit to the selected photos in Develop, opened from Cull, reaches the
   frames chosen there. It went to the photos selected in Browse, out of sight.
+- To N selected in Develop, and Done in an import's report, are no longer cut off at the
+  window's edge in German, French, Spanish or Japanese.
 
 ## [0.2.1] - 2026-10-02
 

@@ -518,7 +518,7 @@ export default function ImportDialog() {
         </div>
         )}
 
-        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
           {running && report ? (
             <span className="text-label text-faint">
               {t(
