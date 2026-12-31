@@ -656,6 +656,8 @@ and refuses to draft a release without one.
   It was put in place, and the app then wouldn't start.
 - A photo saved over in another program no longer leaves its old edited preview on the
   disk.
+- Deleting a photo while an identical one is being scanned no longer leaves the new one
+  without a thumbnail.
 
 ## [0.2.1] - 2026-10-02
 

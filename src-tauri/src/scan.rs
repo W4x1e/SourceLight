@@ -1036,10 +1036,16 @@ where
 
         // ...but write serially: one SQLite connection, one writer.
         let mut stale = Vec::new();
+        let mut written = Vec::new();
+        let mut files = Vec::new();
         for (path, res) in results {
             match res {
                 Ok(photo) => match db::upsert_photo_keeping(conn, &photo, &mut stale) {
-                    Ok(_) => counts.added += 1,
+                    Ok(_) => {
+                        counts.added += 1;
+                        files.push([photo.thumb_path, photo.preview_path]);
+                        written.push((path, photo.file_hash));
+                    }
                     Err(e) => {
                         eprintln!("index failed {}: {e}", photo.path);
                         counts.failed += 1;
@@ -1053,6 +1059,15 @@ where
                         counts.first_failure = Some(format!("{name}: {e:#}"));
                     }
                 }
+            }
+        }
+
+        // A photo deleted meanwhile can have taken the files of an identical
+        // one read here: made again, now that its row keeps them.
+        for i in db::missing_derivatives(&files) {
+            let (path, hash) = &written[i];
+            if let Err(e) = ingest_guarded(path, cache_dir, hash.clone(), None) {
+                eprintln!("could not remake previews of {}: {e:#}", path.display());
             }
         }
 

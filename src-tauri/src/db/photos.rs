@@ -434,6 +434,19 @@ fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()
     Ok(())
 }
 
+/// Held from reading which files are used to deleting the rest.
+static DROPPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Which of these photos, by their place in `photos`, have had a thumbnail or
+/// preview deleted from under them. Asked once their rows are in: a deletion
+/// that read the catalogue before then is waited for, and one that reads it
+/// after leaves their files alone.
+pub fn missing_derivatives(photos: &[[Option<String>; 2]]) -> Vec<usize> {
+    let _dropping = crate::sync::lock_recover(&DROPPING);
+    let gone = |files: &[Option<String>; 2]| files.iter().flatten().any(|f| !Path::new(f).exists());
+    (0..photos.len()).filter(|&i| gone(&photos[i])).collect()
+}
+
 /// Deletes the thumbnails and previews among `paths` that no photo refers to
 /// any more, and the face portraits cut from them
 /// (`<cache>/faces/<stem>_*.jpg`). By path, never by hash: duplicates at two
@@ -442,12 +455,16 @@ fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()
 /// All at once: the catalogue and each portrait folder are read through once
 /// for the lot. Neither can be looked up by path, and doing it file by file
 /// made binning a few hundred rejects, or forgetting a folder, take minutes.
+///
+/// A scan can be adding a duplicate of a photo being deleted, sharing its
+/// files, and not have its row in yet: see [`missing_derivatives`].
 pub fn drop_unused_derivatives(conn: &Connection, paths: &[String]) -> Result<()> {
     use std::collections::{HashMap, HashSet};
     let mut unused: HashSet<&str> = paths.iter().map(String::as_str).collect();
     if unused.is_empty() {
         return Ok(());
     }
+    let _dropping = crate::sync::lock_recover(&DROPPING);
     let mut stmt = conn.prepare("SELECT thumb_path, preview_path FROM photos")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
