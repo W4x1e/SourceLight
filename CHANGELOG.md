@@ -714,6 +714,8 @@ and refuses to draft a release without one.
 - Trying an import's failures again copies the photos in a folder that couldn't be read
   before, and says so when the card in the reader is another one. Both ended with "safe
   to format".
+- A phone's IMG_1234.JPG and a camera's IMG_1234 raw imported into one folder stay two
+  photos. Only the raw was listed, and the JPEG's rating and edits could move to it.
 
 ## [0.2.1] - 2026-10-02
 

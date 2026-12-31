@@ -603,7 +603,12 @@ fn companion_target(raw_src: &Path, raw_dst: &Path, companion: &Path) -> PathBuf
 /// `path`, or `path` with `-1`, `-2`… before the extension, whichever does not
 /// exist yet — an import never overwrites anything.
 fn free_path(path: &Path) -> PathBuf {
-    if !path.exists() {
+    free_path_unless(path, &|_| false)
+}
+
+/// [`free_path`], passing over the names `taken` says no to as well.
+fn free_path_unless(path: &Path, taken: &dyn Fn(&Path) -> bool) -> PathBuf {
+    if !path.exists() && !taken(path) {
         return path.to_path_buf();
     }
     let stem = path
@@ -617,15 +622,14 @@ fn free_path(path: &Path) -> PathBuf {
         .unwrap_or_default();
     (1..)
         .map(|n| path.with_file_name(format!("{stem}-{n}{ext}")))
-        .find(|p| !p.exists())
+        .find(|p| !p.exists() && !taken(p))
         .expect("an unbounded search finds a free name")
 }
 
 /// Where a file wanted at `path` goes: the file there already whose quick hash
 /// is `hash`, under that name or a numbered one [`free_path`] gave an earlier
-/// copy, and `true`; else the first free name, and `false`.
-fn held_or_free(path: &Path, hash: &str) -> (PathBuf, bool) {
-    let free = free_path(path);
+/// copy, and `true`; else `free`, the first free name, and `false`.
+fn held_or_free(path: &Path, hash: &str, free: PathBuf) -> (PathBuf, bool) {
     let (stem, ext) = (
         path.file_stem().unwrap_or_default().to_string_lossy(),
         path.extension()
@@ -1122,7 +1126,7 @@ fn place_companion(src: &Path, dst: &Path, companion: &Path) -> Result<()> {
     if sidecar {
         return Ok(());
     }
-    let (to, held) = held_or_free(&to, &crate::scan::quick_hash(companion)?);
+    let (to, held) = held_or_free(&to, &crate::scan::quick_hash(companion)?, free_path(&to));
     if !held {
         copy_verified(companion, &to)?;
     }
@@ -1136,6 +1140,10 @@ fn place_companion(src: &Path, dst: &Path, companion: &Path) -> Result<()> {
 /// A file already at its target, or at a numbered name beside it, with the
 /// same quick hash is taken as copied rather than copied again: that is what a
 /// stopped or crashed import leaves, and what a backup finished later finds.
+///
+/// A name that would pair it with another shot's raw or JPEG is not used: of
+/// the two only the raw is listed, and the other photo was in the library's
+/// folder, called imported, and nowhere to be seen in it.
 fn place(
     opts: &ImportOptions,
     f: &PlannedFile,
@@ -1149,7 +1157,8 @@ fn place(
         target.display(),
         root.display()
     );
-    let (dst, held) = held_or_free(&target, &f.hash);
+    let free = free_path_unless(&target, &|to| crate::scan::pairs_with_another(&f.src, to));
+    let (dst, held) = held_or_free(&target, &f.hash, free);
     if held {
         let companions = place_companions(f, &dst);
         return Ok((dst, companions));
@@ -1201,7 +1210,7 @@ pub fn finish_backup(
             })?;
             let target = backup.join(rel);
             let have = crate::scan::quick_hash(src)?;
-            let (dst, held) = held_or_free(&target, &have);
+            let (dst, held) = held_or_free(&target, &have, free_path(&target));
             if !held {
                 copy_verified(src, &dst)?;
             }
@@ -1553,6 +1562,35 @@ mod tests {
         assert!(listed[0][0].ends_with("DSC00001.ARW"), "{listed:?}");
         assert_eq!(listed[0], listed[1]);
         assert_eq!(files_under(&lib).len(), 2);
+    }
+
+    /// A phone's IMG_0001 and a camera's, from two cards into one day's folder:
+    /// two photos, each listed, whichever came first, and once each.
+    #[test]
+    fn a_raw_and_another_shots_jpeg_stay_two_photos() {
+        for order in [["ARW", "JPG"], ["JPG", "ARW"]] {
+            let dir = scratch("two-shots");
+            let lib = dir.join("lib");
+            for _ in 0..2 {
+                for ext in order {
+                    let dcim = dir.join(ext).join("DCIM");
+                    std::fs::create_dir_all(&dcim).unwrap();
+                    let file = dcim.join(format!("IMG_0001.{ext}"));
+                    let when = ["2026:06:01 10:11:12", "2026:06:01 15:40:00"];
+                    if !file.exists() {
+                        let shot = crate::scan::dated(when[(ext == "JPG") as usize], ext == "JPG");
+                        std::fs::write(&file, shot).unwrap();
+                    }
+                    let mut o = opts(&dcim, &lib);
+                    o.folders = String::new();
+                    let plan = plan(&dcim).unwrap();
+                    run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+                }
+            }
+            let listed = crate::scan::find_photo_files(&lib);
+            assert_eq!(listed.len(), 2, "{order:?}: {listed:?}");
+            assert_eq!(files_under(&lib).len(), 2);
+        }
     }
 
     /// A card as a camera leaves it: three raws in DCIM, the first shot

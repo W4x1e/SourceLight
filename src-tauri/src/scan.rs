@@ -118,6 +118,54 @@ fn is_partner(p: &Path) -> bool {
     })
 }
 
+/// When a photo says it was taken, from the start of its file.
+fn taken_at(path: &Path) -> Option<chrono::NaiveDateTime> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(RAW_HEAD)
+        .read_to_end(&mut head)
+        .ok()?;
+    let meta = exif_read::read(&head);
+    let meta = if crate::raster::is_raster(path) {
+        meta
+    } else {
+        enrich_metadata(path, meta)
+    };
+    chrono::NaiveDateTime::parse_from_str(&meta.capture_date?, "%Y-%m-%d %H:%M:%S").ok()
+}
+
+/// Whether a raw and a JPEG of one name are of different shots: a phone's
+/// IMG_1234 and a camera's, in one day's folder. Only when both say when they
+/// were taken; a camera gives its raw and JPEG the same time.
+fn other_shot(a: &Path, b: &Path) -> bool {
+    taken_at(a)
+        .zip(taken_at(b))
+        .is_some_and(|(a, b)| (a - b).num_seconds().abs() > 2)
+}
+
+/// Whether `src`, copied to `to`, would be paired there with another shot: a
+/// raw with a JPEG that is not its own, or a JPEG with such a raw. The library
+/// lists only the raw of a pair, so one of the two photos would vanish from it.
+pub(crate) fn pairs_with_another(src: &Path, to: &Path) -> bool {
+    let partners: &[&str] = if is_partner(src) {
+        raw::SUPPORTED_EXTENSIONS
+    } else if crate::raster::is_raster(src) {
+        return false;
+    } else {
+        &crate::shell::PARTNER_EXTENSIONS
+    };
+    partners.iter().any(|ext| {
+        // Upper case is the same file where names have no case.
+        let upper = (!cfg!(any(windows, target_os = "macos"))).then(|| ext.to_uppercase());
+        std::iter::once(ext.to_string())
+            .chain(upper)
+            .map(|ext| to.with_extension(ext))
+            .any(|beside| beside.is_file() && other_shot(src, &beside))
+    })
+}
+
 /// `paths` as the library will list them: a JPEG or HEIF that landed beside
 /// its raw is that raw's. A camera with two slots can write raws to one card
 /// and JPEGs to the other, and a shoot of the second card's own files would
@@ -789,7 +837,8 @@ fn follow_names<'a>(
 /// ([`without_raw_partners`]), so its photo was marked missing with its file
 /// there, and its rating, edits and shoot stayed on it: the raws from a
 /// camera's second card, imported after the JPEGs from its first. Not when the
-/// raw is a photo already, or one that has moved here with work of its own.
+/// raw is a photo already, or one that has moved here with work of its own, or
+/// is of another shot: its rating and edits are not for that picture.
 fn follow_raws(
     conn: &mut Connection,
     root: &Path,
@@ -821,7 +870,9 @@ fn follow_raws(
         let Ok(hash) = quick_hash(raw) else {
             continue;
         };
-        if db::relink_candidate(conn, &to, &hash, unlisted)?.is_none() {
+        if db::relink_candidate(conn, &to, &hash, unlisted)?.is_none()
+            && !other_shot(raw, Path::new(from))
+        {
             taken.insert(*from);
             moves.push((from.to_string(), to));
         }
@@ -1198,6 +1249,30 @@ where
     Ok(counts)
 }
 
+/// A photo taken at `when` ("2026:06:01 10:11:12"): a JPEG, or the start of a
+/// raw, which is a TIFF.
+#[cfg(test)]
+pub(crate) fn dated(when: &str, jpeg: bool) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
+    tiff.extend_from_slice(&[0x32, 0x01, 2, 0, 20, 0, 0, 0, 26, 0, 0, 0]); // DateTime
+    tiff.extend_from_slice(&[0; 4]);
+    tiff.extend_from_slice(when.as_bytes());
+    tiff.push(0);
+    if !jpeg {
+        return tiff;
+    }
+    let mut plain = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 60]))
+        .write_to(&mut plain, image::ImageFormat::Jpeg)
+        .unwrap();
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend_from_slice(&(tiff.len() as u16 + 8).to_be_bytes());
+    out.extend_from_slice(b"Exif\0\0");
+    out.extend_from_slice(&tiff);
+    out.extend_from_slice(&plain.into_inner()[2..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1461,6 +1536,33 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(rows, [("DSC00001.ARW".to_string(), 4)]);
+    }
+
+    /// A phone's IMG_0001 rated, and a camera's raw of that name copied beside
+    /// it: the raw is another picture, and the rating isn't for it.
+    #[test]
+    fn a_raw_of_another_shot_does_not_take_over_a_jpegs_photo() {
+        let root = scratch("raw-of-another");
+        let photos = root.join("day");
+        std::fs::create_dir_all(&photos).unwrap();
+        let jpeg = photos.join("IMG_0001.JPG");
+        std::fs::write(&jpeg, dated("2026:06:01 10:11:12", true)).unwrap();
+        let mut conn = db::open_memory().unwrap();
+        let cache = root.join("cache");
+        scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        conn.execute("UPDATE photos SET rating = 4", []).unwrap();
+        let raw = photos.join("IMG_0001.ARW");
+        std::fs::write(&raw, dated("2026:06:01 15:40:00", false)).unwrap();
+        scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        let rated: String = conn
+            .query_row("SELECT filename FROM photos WHERE rating = 4", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(rated, "IMG_0001.JPG");
+        // Its own raw, of the same second, does.
+        std::fs::write(&raw, dated("2026:06:01 10:11:12", false)).unwrap();
+        assert!(!other_shot(&raw, &jpeg));
     }
 
     /// The commonest thing anyone does to a photo folder: rename it in
