@@ -182,6 +182,13 @@ it("opens the photo again, and saves the change, once the core has lost it", asy
   expect(toast).not.toHaveBeenCalled();
 });
 
+it("leaves the grid on the photo it was on when closed", async () => {
+  useStore.setState({ selected: new Set([1]), focusId: 1, anchorId: 1, searchResults: null });
+  await st().openDevelop(2);
+  await st().closeDevelop();
+  expect(st()).toMatchObject({ focusId: 2, selected: new Set([2]) });
+});
+
 it("says why when Undo fails", async () => {
   core.hold = () => Promise.reject(new Error("database is locked"));
   await st().undoDevelop();

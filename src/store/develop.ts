@@ -328,8 +328,15 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     },
 
     closeDevelop: async () => {
-      const left = get().develop?.photoId;
+      const { develop, searchResults, photos, selected } = get();
+      const left = develop?.photoId;
+      // The grid goes to the photo that was on screen, not the one Develop was
+      // opened on: the next key was for that one, screens away. Several
+      // selected stay so.
+      const here = left != null && (searchResults ?? photos).some((p) => p.id === left);
       set({
+        ...(here ? { focusId: left } : {}),
+        ...(here && selected.size === 1 ? { selected: new Set([left]), anchorId: left } : {}),
         develop: null,
         developError: null,
         developWanted: null,
