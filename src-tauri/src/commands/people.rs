@@ -614,6 +614,10 @@ pub(crate) struct FaceDataErased {
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn erase_face_data(state: State<'_, AppState>) -> Result<FaceDataErased, String> {
+    // A pass under way is reading faces this erases. Waiting for it to end took
+    // hours in a large library being analysed.
+    state.jobs.cancel("faces");
+    state.jobs.cancel("people");
     let _one_at_a_time = lock_recover(&state.people_work);
     let _no_edits = lock_recover(&state.people_edit);
     let mut conn = state.conn()?;

@@ -597,6 +597,8 @@ and refuses to draft a release without one.
   first message's Undo took back the second merge.
 - Going back to People or Places after naming a face or deleting photos there
   shows the new names and counts.
+- Erasing face data stops a face pass that is running. It waited for the pass to
+  finish, which could take hours.
 
 ## [0.2.1] - 2026-10-02
 
