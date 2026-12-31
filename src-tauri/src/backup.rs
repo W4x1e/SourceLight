@@ -407,6 +407,9 @@ pub fn stage_restore(backup: &Path, db_path: &Path) -> Result<()> {
     if verdict != "ok" {
         bail!("backup failed its integrity check: {verdict}");
     }
+    if !lists_photos(&probe)? {
+        bail!("that file is not a SourceLight catalogue");
+    }
     drop(probe);
 
     copy_to_restore(backup, &pending_path(db_path))
@@ -511,14 +514,27 @@ pub fn take_pending(db_path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether a database is a catalogue at all. SQLite calls an empty file sound,
+/// and restoring one emptied the library.
+fn lists_photos(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photos')",
+        [],
+        |r| r.get(0),
+    )
+}
+
 /// Whether the staged database at `pending` is a whole one. An error is one
 /// that says nothing about the file, such as it being locked.
 fn staged_is_whole(pending: &Path) -> Result<bool> {
-    let verdict = Connection::open(pending)
-        .and_then(|c| c.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)))
+    let whole = Connection::open(pending)
+        .and_then(|c| {
+            let verdict: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+            Ok(verdict == "ok" && lists_photos(&c)?)
+        })
         .map_err(anyhow::Error::from);
-    match verdict {
-        Ok(v) => Ok(v == "ok"),
+    match whole {
+        Ok(whole) => Ok(whole),
         Err(e) if crate::db::is_damage(&e) => Ok(false),
         Err(e) => Err(e),
     }
@@ -765,6 +781,23 @@ mod tests {
         assert_eq!(marker(&db), "tuesday");
         assert!(pending_for(&db).is_none());
         assert!(!dir_for(&db).join("damaged").exists());
+    }
+
+    /// An empty file is a sound database with nothing in it, and restoring it
+    /// would empty the library.
+    #[test]
+    fn a_file_with_no_catalogue_in_it_is_never_restored() {
+        let tmp = tempdir();
+        let db = tmp.join("library.db");
+        drop(seeded(&db, "today"));
+        let empty = tmp.join("empty.db");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(stage_restore(&empty, &db).is_err());
+
+        std::fs::write(pending_path(&db), b"").unwrap();
+        assert!(!take_pending(&db).unwrap());
+        assert_eq!(marker(&db), "today");
+        assert!(pending_for(&db).is_none());
     }
 
     /// A restore that cannot be staged whole leaves nothing staged.
