@@ -720,6 +720,8 @@ and refuses to draft a release without one.
 - The arrow keys work in the grid again after closing a photo's right-click menu or the
   command palette, and move through that menu when the right-click also selected the photo.
   The library menu, keyword menu, date picker and Add to collection list give focus back too.
+- A person's photo count, and those on the map's list of unplaced places, are written in
+  your language's number format (1,234), as counts are elsewhere.
 
 ## [0.2.1] - 2026-10-02
 

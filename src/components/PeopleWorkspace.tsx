@@ -1294,7 +1294,7 @@ export default function PeopleWorkspace() {
                         size={162}
                       />
                       <span className="absolute right-1.5 top-1.5 rounded-sm bg-chip px-1.5 text-label tabular-nums text-ink backdrop-blur">
-                        {p.count}
+                        {formatNumber(p.count)}
                       </span>
                     </button>
                     {/* Beside the cover rather than in it, so it is its own

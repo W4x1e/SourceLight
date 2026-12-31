@@ -274,7 +274,7 @@ export default function InsightsView() {
                           title={tip(tagName(s.key), s)}
                         >
                           {sentenceCase(tagName(s.key))}
-                          <span className="ml-1 tabular-nums text-faint">{s.count}</span>
+                          <span className="ml-1 tabular-nums text-faint">{formatNumber(s.count)}</span>
                         </button>
                       ))}
                       {k && k.genres.length + k.subjects.length === 0 && (
