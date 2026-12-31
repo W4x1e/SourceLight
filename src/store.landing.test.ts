@@ -9,6 +9,8 @@ vi.mock("./lib/api", () => ({
     setFlag: vi.fn(async () => null),
     setFlags: vi.fn(async () => null),
     setRating: vi.fn(async () => null),
+    scanLibrary: vi.fn(),
+    listLibraryFolders: vi.fn(async () => ({ folders: [], unfiled: 0 })),
     deletePhotos: vi.fn(async () => ({ files: 1, rows: 1, bytes: 1, missing: 0 })),
   },
 }));
@@ -45,6 +47,26 @@ beforeEach(() => {
     focusId: null,
     filter: { ...EMPTY_FILTER },
     committedFilter: { ...EMPTY_FILTER },
+  });
+});
+
+describe("a first scan", () => {
+  it("shows its photos as it goes, however long each look takes to load", async () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ photos: [], loading: false });
+      const scan = later<never>();
+      m.scanLibrary.mockReturnValue(scan.answer);
+      m.getPhotos.mockImplementation(() => new Promise((r) => setTimeout(() => r(page() as never), 5000)));
+      const scanning = s().runScan("/photos");
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(s().photos).toHaveLength(9);
+      scan.land({ added: 0, relinked: 0, missing: 0, failed: 0, firstFailure: null } as never);
+      await vi.runAllTimersAsync();
+      await scanning;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

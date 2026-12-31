@@ -747,6 +747,15 @@ and refuses to draft a release without one.
   back.
 - In German, French and Spanish, the phone editor's Flip button no longer runs off a narrow
   screen's edge.
+- The map in Places moves with a trackpad's scroll and zooms smoothly with a pinch. Any
+  swipe over it jumped between the whole world and the closest zoom.
+- A first scan shows photos as it reads them however slowly the grid loads. Where a load
+  took over three seconds, each was stopped by the next until the scan ended.
+- A colour label cleared here no longer comes back from darktable's own label when the
+  sidecar is read again.
+- A photo rejected in Bridge or darktable (rated -1) and unflagged here stays unflagged
+  when its sidecar is read again, and one rejected there after being picked here comes in
+  rejected.
 
 ## [0.2.1] - 2026-10-02
 

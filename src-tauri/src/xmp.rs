@@ -138,13 +138,17 @@ const SYNCED_CREDIT: &str = "SyncedCredit";
 const SYNCED_USAGE: &str = "SyncedUsageTerms";
 const SYNCED_CAPTURED: &str = "SyncedCaptured";
 const SYNCED_LOCATION: &str = "SyncedLocation";
-/// Lightroom's or digiKam's pick (1, -1, or 0 for none) as it was when we wrote:
-/// one that differs now was changed there since, and counts over our flag.
+/// Another editor's pick (1, -1, or 0 for none) as it was when we wrote:
+/// Lightroom's, digiKam's, or a reject rated -1. One that differs now was changed
+/// there since, and counts over our flag.
 const SYNCED_PICK: &str = "SyncedPick";
+/// darktable's own label (1 to 5, as the catalogue numbers them) when the label
+/// was cleared here: theirs stays in the file, and counts again once it differs.
+const SYNCED_DARKTABLE_LABEL: &str = "SyncedDarktableLabel";
 /// Every field this app writes in its namespace, each rewritten on every
 /// export. A field some later version adds is not among them, so an older
 /// build leaves it alone.
-const APP_FIELDS: [&str; 16] = [
+const APP_FIELDS: [&str; 17] = [
     FLAG,
     SYNCED_RATING,
     SYNCED_LABEL,
@@ -161,6 +165,7 @@ const APP_FIELDS: [&str; 16] = [
     SYNCED_CAPTURED,
     SYNCED_LOCATION,
     SYNCED_PICK,
+    SYNCED_DARKTABLE_LABEL,
 ];
 
 /// How a capture time is written: ISO 8601 with no zone, as the camera recorded
@@ -608,6 +613,8 @@ struct Synced {
     label: Option<i32>,
     /// See [`SYNCED_PICK`].
     pick: Option<i32>,
+    /// See [`SYNCED_DARKTABLE_LABEL`].
+    darktable_label: Option<i32>,
     /// The lists, lower-cased — each is matched without regard to case.
     keywords: Vec<String>,
     hierarchy: Vec<String>,
@@ -640,6 +647,9 @@ impl Synced {
         }
         if let Some(p) = self.pick {
             out.push_str(&format!("{sep}{}=\"{p}\"", app(SYNCED_PICK)));
+        }
+        if let Some(l) = self.darktable_label {
+            out.push_str(&format!("{sep}{}=\"{l}\"", app(SYNCED_DARKTABLE_LABEL)));
         }
         if let Some(d) = &self.description {
             out.push_str(&format!("{sep}{}=\"{d}\"", app(SYNCED_DESCRIPTION)));
@@ -820,6 +830,10 @@ struct Scan {
     /// `meta.flag` is what the two come to.
     flag: Option<i32>,
     pick: Option<i32>,
+    /// Rated -1, as Bridge and darktable reject.
+    rated_reject: bool,
+    /// The first of darktable's labels: it allows several, the catalogue one.
+    darktable_label: Option<i32>,
     /// A fingerprint of every region the packet has — named or not, faces or
     /// not, which `meta.regions` leaves out — or `None` when it has none.
     regions: Option<String>,
@@ -831,6 +845,14 @@ struct Scan {
     /// The caption, title, rights and terms in languages besides the default
     /// one, (language, text), by their record's name.
     translations: Translations,
+}
+
+impl Scan {
+    /// The pick another editor has there: its own field, or else the reject its
+    /// rating gives, while that `rating` stays.
+    fn their_pick(&self, rating: bool) -> Option<i32> {
+        self.pick.or((rating && self.rated_reject).then_some(-1))
+    }
 }
 
 type Translations = std::collections::BTreeMap<&'static str, Vec<(String, String)>>;
@@ -868,7 +890,7 @@ const LISTS: [(List, &str, &str); 12] = [
 ];
 
 /// Simple properties read wherever they appear.
-const SIMPLE: [(&str, &str); 20] = [
+const SIMPLE: [(&str, &str); 21] = [
     (XMP_NS, "Rating"),
     (XMP_NS, "Label"),
     (APP_NS, FLAG),
@@ -877,6 +899,7 @@ const SIMPLE: [(&str, &str); 20] = [
     (APP_NS, SYNCED_RATING),
     (APP_NS, SYNCED_LABEL),
     (APP_NS, SYNCED_PICK),
+    (APP_NS, SYNCED_DARKTABLE_LABEL),
     (APP_NS, SYNCED_DESCRIPTION),
     (APP_NS, SYNCED_REGIONS),
     (PHOTOSHOP_NS, "Credit"),
@@ -925,9 +948,6 @@ struct Scanner {
     flag: Option<i32>,
     lightroom_pick: Option<i32>,
     pick_label: Option<i32>,
-    /// The first of darktable's labels: it allows several, the catalogue one.
-    darktable_label: Option<i32>,
-    rated_reject: bool,
     /// `dc:description`'s alternatives, (language, text); likewise the
     /// title's, the rights' and the usage terms'. The creators, in order.
     descriptions: Vec<(String, String)>,
@@ -956,7 +976,7 @@ impl Scanner {
             // Some browsers and culling tools rate a reject -1: a verdict, not a
             // rating to clear.
             match v.parse::<f32>() {
-                Ok(x) if x < 0.0 => self.rated_reject = true,
+                Ok(x) if x < 0.0 => self.out.rated_reject = true,
                 Ok(x) => meta.rating = Some((x.round() as i32).clamp(0, 5)),
                 Err(_) => {}
             }
@@ -983,6 +1003,8 @@ impl Scanner {
             synced.label = label_from_string(v);
         } else if n.is(APP_NS, SYNCED_PICK) {
             synced.pick = v.parse().ok();
+        } else if n.is(APP_NS, SYNCED_DARKTABLE_LABEL) {
+            synced.darktable_label = v.parse().ok();
         } else if n.is(APP_NS, SYNCED_DESCRIPTION) {
             synced.description = Some(v.to_string()).filter(|s| !s.is_empty());
         } else if n.is(APP_NS, SYNCED_REGIONS) {
@@ -1087,7 +1109,7 @@ impl Scanner {
             // 0 red to 4 purple, in the order the catalogue numbers from 1.
             List::DarktableLabels => {
                 let label = text.parse::<i32>().ok().filter(|l| (0..5).contains(l));
-                self.darktable_label = self.darktable_label.or(label.map(|l| l + 1));
+                self.out.darktable_label = self.out.darktable_label.or(label.map(|l| l + 1));
             }
         }
     }
@@ -1148,14 +1170,17 @@ impl Scanner {
         self.out.meta.text.creator = (!self.creators.is_empty()).then(|| self.creators.join("; "));
         self.out.flag = self.flag;
         self.out.pick = self.lightroom_pick.or(self.pick_label);
+        let theirs = self.out.their_pick(true);
         self.out.meta.flag = match self.out.synced.pick {
             // As it was when we wrote: ours stands, cleared or not.
-            Some(p) if p == self.out.pick.unwrap_or(0) => self.flag,
-            Some(_) => self.out.pick,
-            None => self.flag.or(self.out.pick),
-        }
-        .or(self.rated_reject.then_some(-1));
-        self.out.meta.color_label = self.out.meta.color_label.or(self.darktable_label);
+            Some(p) if p == theirs.unwrap_or(0) => self.flag,
+            Some(_) => theirs,
+            None => self.flag.or(theirs),
+        };
+        // Unless it is the one cleared here.
+        let darktable = (self.out.darktable_label)
+            .filter(|_| self.out.darktable_label != self.out.synced.darktable_label);
+        self.out.meta.color_label = self.out.meta.color_label.or(darktable);
         if let (Some(w), Some(h)) = self.dims {
             self.out.meta.region_dims = Some((w, h));
         }
@@ -1510,7 +1535,7 @@ impl<'a> Plan<'a> {
             }
             out
         };
-        let pick = found.pick.unwrap_or(0);
+        let pick = found.their_pick(rating.is_none()).unwrap_or(0);
         let flagged = meta.flag.and_then(flag_to_string).is_some();
         // Cleared here, when we had a flag there and theirs hasn't changed since.
         let cleared = pick != 0
@@ -1518,9 +1543,14 @@ impl<'a> Plan<'a> {
                 Some(p) => p == pick,
                 None => found.flag.is_some(),
             };
+        // Likewise the label, whose darktable field stays as it is.
+        let unlabelled = label.is_none()
+            && (found.synced.label.is_some()
+                || found.synced.darktable_label == found.darktable_label);
         let synced = Synced {
             rating,
             label,
+            darktable_label: found.darktable_label.filter(|_| unlabelled),
             pick: (flagged || cleared).then_some(pick),
             keywords: added(&meta.keywords, &found.keywords, &found.synced.keywords),
             hierarchy: added(
@@ -2889,6 +2919,33 @@ pub(crate) mod tests {
         assert_eq!(flag_in(&unread), Some(1));
     }
 
+    /// Bridge and darktable reject by rating -1, which stays in the file until
+    /// the photo is rated here.
+    #[test]
+    fn a_reject_rated_elsewhere_can_be_cleared_here() {
+        let bridge = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="-1"/></rdf:RDF>"#;
+        let with = |flag, rating| XmpMeta {
+            flag,
+            rating,
+            ..Default::default()
+        };
+        let flag_in = |xml: &str| parse(xml).unwrap().flag;
+
+        let ours = merge(bridge, &with(Some(-1), None)).unwrap();
+        let cleared = merge(&ours, &with(None, None)).unwrap();
+        let cleared = merge(&cleared, &with(None, None)).unwrap();
+        assert_eq!(flag_in(&cleared), None, "{cleared}");
+
+        // Rating it takes their reject out, which is not them unflagging it.
+        let rated = merge(&ours, &with(Some(-1), Some(4))).unwrap();
+        assert_eq!(flag_in(&rated), Some(-1));
+        // And rejected there afterwards, it is read, over a pick made here.
+        let picked = merge(&rated, &with(Some(1), Some(4))).unwrap();
+        let rejected = picked.replace(r#"xmp:Rating="4""#, r#"xmp:Rating="-1""#);
+        assert_ne!(rejected, picked);
+        assert_eq!(flag_in(&rejected), Some(-1));
+    }
+
     /// darktable writes its labels only in its own field, numbered from 0; an
     /// `xmp:Label` beside it is what darktable itself goes by.
     #[test]
@@ -2901,6 +2958,22 @@ pub(crate) mod tests {
         assert_eq!(parse(&labelled("")).unwrap().color_label, Some(3));
         let both = labelled(r#"xmp:Label="Red""#);
         assert_eq!(parse(&both).unwrap().color_label, Some(1));
+
+        // Set and then cleared here, it isn't read back in, however often the
+        // sidecar is written; one changed in darktable since is.
+        let green = XmpMeta {
+            color_label: Some(3),
+            ..Default::default()
+        };
+        let ours = merge(&labelled(""), &green).unwrap();
+        let cleared = merge(&ours, &XmpMeta::default()).unwrap();
+        let cleared = merge(&cleared, &XmpMeta::default()).unwrap();
+        assert_eq!(parse(&cleared).unwrap().color_label, None, "{cleared}");
+        let changed = cleared.replace("<rdf:li>2</rdf:li>", "<rdf:li>0</rdf:li>");
+        assert_eq!(parse(&changed).unwrap().color_label, Some(1));
+        // Never read in, it isn't one that was cleared here.
+        let unread = merge(&labelled(""), &XmpMeta::default()).unwrap();
+        assert_eq!(parse(&unread).unwrap().color_label, Some(3));
     }
 
     /// Sidecars from builds before the public release use the old namespace.
