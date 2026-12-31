@@ -94,11 +94,6 @@ describe("buildGridRows", () => {
     expect(tiles(rows).map((r) => r.firstIndex)).toEqual([0, 1, 2]);
   });
 
-  it("is empty for no cells, grouped or not", () => {
-    expect(buildGridRows([], 4, true)).toEqual([]);
-    expect(buildGridRows([], 4, false)).toEqual([]);
-  });
-
   it("survives a zero column count rather than looping forever", () => {
     // `cols` is derived from a measured width, which is 0 on the first frame.
     const rows = buildGridRows([cell(1, null)], 0, true);

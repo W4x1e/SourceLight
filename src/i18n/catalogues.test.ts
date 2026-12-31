@@ -8,9 +8,8 @@ import ja from "./ja";
 
 /**
  * The checks a translator's typo would otherwise only surface on screen: a
- * placeholder renamed or dropped, a plural with no `other`, a key English
- * does not have. The type system catches the last one too, but only in the
- * files `tsc` sees — this catches it however the catalogue was built.
+ * placeholder renamed or dropped, a plural made a plain string. `tsc` already
+ * refuses a key English does not have and a plural with no `other`.
  */
 
 const LANGUAGES = { de, es, fr, ja } as const;
@@ -48,12 +47,6 @@ describe("English", () => {
     }
   });
 
-  it("gives every plural an `other`", () => {
-    for (const [key, msg] of Object.entries(en) as [string, Message][]) {
-      if (typeof msg !== "string") expect(msg.other, key).toBeTypeOf("string");
-    }
-  });
-
   it("has no empty strings", () => {
     for (const [key, msg] of Object.entries(en) as [string, Message][]) {
       const forms = typeof msg === "string" ? [msg] : Object.values(msg);
@@ -65,10 +58,6 @@ describe("English", () => {
 describe.each(Object.entries(LANGUAGES))("%s", (_, catalogue) => {
   const entries = Object.entries(catalogue) as [string, Message][];
 
-  it("only has keys English has", () => {
-    for (const [key] of entries) expect(key in en, key).toBe(true);
-  });
-
   it("keeps each message's placeholders", () => {
     for (const [key, msg] of entries) {
       const source = (en as Record<string, Message>)[key];
@@ -76,11 +65,10 @@ describe.each(Object.entries(LANGUAGES))("%s", (_, catalogue) => {
     }
   });
 
-  it("gives every plural an `other`, and only plurals get forms", () => {
+  it("gives forms to plurals, and only to plurals", () => {
     for (const [key, msg] of entries) {
       const source = (en as Record<string, Message>)[key];
       expect(typeof msg, key).toBe(typeof source);
-      if (typeof msg !== "string") expect(msg.other, key).toBeTypeOf("string");
     }
   });
 });

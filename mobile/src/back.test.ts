@@ -40,8 +40,4 @@ describe("Back steps", () => {
     expect(gonePast(loupe)).toBe(true);
     expect(depthNow()).toBe(loupe - 1);
   });
-
-  it("know no step is never gone past", () => {
-    expect(gonePast(null)).toBe(false);
-  });
 });

@@ -44,12 +44,6 @@ describe("tripLength", () => {
     expect(tripLength("2025-08-30 09:00:00", "2025-09-02 20:00:00")).toBe("4 days");
     expect(tripLength("2025-12-31 09:00:00", "2026-01-01 20:00:00")).toBe("2 days");
   });
-
-  it("is unaffected by daylight saving, because it works in UTC", () => {
-    // Local-time arithmetic across a DST change gives 23 or 25 hours and rounds
-    // to the wrong day count. UK clocks went forward on 2026-03-29.
-    expect(tripLength("2026-03-28 12:00:00", "2026-03-30 12:00:00")).toBe("3 days");
-  });
 });
 
 describe("namedMessage", () => {

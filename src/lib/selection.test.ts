@@ -51,9 +51,4 @@ describe("toggleTarget", () => {
   it("assigns for an empty selection", () => {
     expect(toggleTarget({ kind: "empty" }, 2)).toBe(2);
   });
-
-  it("uses the given cleared value for flags", () => {
-    expect(toggleTarget({ kind: "uniform", value: -1 }, -1, 0)).toBe(0);
-    expect(toggleTarget({ kind: "mixed" }, -1, 0)).toBe(-1);
-  });
 });

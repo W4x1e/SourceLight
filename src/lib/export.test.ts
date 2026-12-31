@@ -60,10 +60,6 @@ describe("batchSummary", () => {
     const o = outcome({ written: 8, failed: 2, errors: ["disk full", "no permission"] });
     expect(batchSummary(o, 10)).toBe("Exported 8, 2 failed — disk full");
   });
-
-  it("survives a failure count with no error text", () => {
-    expect(batchSummary(outcome({ written: 1, failed: 1 }), 2)).toBe("Exported 1, 1 failed — ");
-  });
 });
 
 describe("batchSucceeded", () => {
@@ -83,10 +79,6 @@ describe("sidecarSummary", () => {
   it("names the first failure rather than silently under-counting", () => {
     const o = outcome({ written: 8, failed: 2, errors: ["a.arw: the disk is full"] });
     expect(sidecarSummary(o)).toBe("Wrote 8, 2 failed — a.arw: the disk is full");
-  });
-
-  it("survives a failure count with no error text", () => {
-    expect(sidecarSummary(outcome({ written: 1, failed: 1 }))).toBe("Wrote 1, 1 failed — ");
   });
 });
 

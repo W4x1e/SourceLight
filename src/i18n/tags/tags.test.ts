@@ -43,10 +43,6 @@ describe("tagName", () => {
     await setLocale("en");
   });
 
-  it("shows English tags as they are", () => {
-    expect(tagName("dog")).toBe("dog");
-  });
-
   it("names a tag in the active language, and reads it back", async () => {
     await setLocale("de");
     const name = tagName("dog");

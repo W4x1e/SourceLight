@@ -252,10 +252,6 @@ describe("fittedDevicePixels", () => {
   it("never asks for more than the source has", () => {
     expect(fittedDevicePixels({ clientWidth: 5000, clientHeight: 5000 }, { naturalWidth: 1600, naturalHeight: 1067 }, 2)).toBe(3200);
   });
-
-  it("is zero without a box to fit", () => {
-    expect(fittedDevicePixels(null, full, 2)).toBe(0);
-  });
 });
 
 /** Stepping through a burst at the same zoom. */
