@@ -49,6 +49,12 @@ export interface CullSlice {
    *  place in the queue. */
   cullSession: CullSession | null;
   setCullSession: (s: CullSession | null) => void;
+  /** What Cull is on now: the frames chosen in the survey, else the one in the
+   *  loupe, and the strip they are in. For what is shared with other places,
+   *  such as Export and the mode rail, which took Browse's selection instead.
+   *  Empty outside Cull. */
+  cullTarget: { ids: number[]; strip: Photo[] };
+  setCullTarget: (ids: number[], strip: Photo[]) => void;
   /** Whether Cull shows its suggested verdicts, persisted with the rest
    *  of the pass. The suggestions themselves are recomputed from the photos,
    *  so they follow every verdict made since. */
@@ -82,6 +88,8 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   setCullSort: (v) => set({ cullSort: v }),
   cullSession: null,
   setCullSession: (v) => set({ cullSession: v }),
+  cullTarget: { ids: [], strip: [] },
+  setCullTarget: (ids, strip) => set({ cullTarget: { ids, strip } }),
   cullSuggest: false,
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,

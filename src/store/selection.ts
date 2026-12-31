@@ -26,6 +26,10 @@ export interface SelectionSlice {
    *  handoff sets it to the picks, then switches to browse where the selection
    *  panel (export, collections, tags) takes over. */
   selectPhotos: (ids: number[]) => void;
+  /** Moves the grid to the photo just left in the Lightbox or Develop: the next
+   *  key was for that one, not the photo it was opened from, screens away.
+   *  Several selected stay so. */
+  settleOn: (id: number) => void;
   clearSelection: () => void;
 
   rateSelection: (rating: number) => Promise<void>;
@@ -74,6 +78,12 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
   },
 
   selectPhotos: (ids) => set({ selected: new Set(ids), anchorId: null, focusId: ids[0] ?? null }),
+
+  settleOn: (id) => {
+    const { selected, searchResults, photos } = get();
+    if (!(searchResults ?? photos).some((p) => p.id === id)) return;
+    set({ focusId: id, ...(selected.size <= 1 ? { selected: new Set([id]), anchorId: id } : {}) });
+  },
 
   clearSelection: () => set({ selected: new Set(), anchorId: null, focusId: null }),
 

@@ -155,7 +155,9 @@ export interface DevelopSlice {
   /** The photo Develop was last asked to open, which may not be open yet:
    *  stepping goes on from it, and a slower answer for another is dropped. */
   developWanted: number | null;
-  openDevelop: (photoId: number) => Promise<void>;
+  /** Opens a photo. `from` is the set to step through, when it isn't what the
+   *  grid or the Lightbox is showing: Cull's strip, in Cull's order. */
+  openDevelop: (photoId: number, from?: Photo[]) => Promise<void>;
   closeDevelop: () => Promise<void>;
   /** Commits an edit. `base` is the edit it was made on, when that isn't the
    *  one here: only what differs from it is changed. */
@@ -259,7 +261,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     }
   };
 
-  const open = async (photoId: number) => {
+  const open = async (photoId: number, from?: Photo[]) => {
     // The photo asked for last wins: stepping fast asks for several
     // before the first is open, and an answer for one since passed over
     // is dropped rather than shown for a moment.
@@ -268,7 +270,11 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       autoActive: null,
       developWanted: photoId,
       // The set of a Lightbox closed since is not what it is opened from.
-      ...(!developShown(get()) && get().lightboxIndex === null ? { lightboxSet: null } : {}),
+      ...(from
+        ? { lightboxSet: from }
+        : !developShown(get()) && get().lightboxIndex === null
+          ? { lightboxSet: null }
+          : {}),
     });
     // The last photo's changes first: once this one is open they are refused.
     if (editsPending()) {
@@ -334,8 +340,8 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     },
 
     developWanted: null,
-    openDevelop: (photoId) => {
-      const mine = open(photoId);
+    openDevelop: (photoId, from) => {
+      const mine = open(photoId, from);
       opening = mine;
       void mine.finally(() => {
         if (opening === mine) opening = null;
@@ -344,15 +350,10 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     },
 
     closeDevelop: async () => {
-      const { develop, searchResults, photos, selected } = get();
-      const left = develop?.photoId;
-      // The grid goes to the photo that was on screen, not the one Develop was
-      // opened on: the next key was for that one, screens away. Several
-      // selected stay so.
-      const here = left != null && (searchResults ?? photos).some((p) => p.id === left);
+      const left = get().develop?.photoId;
+      if (left != null) get().settleOn(left);
       set({
-        ...(here ? { focusId: left } : {}),
-        ...(here && selected.size === 1 ? { selected: new Set([left]), anchorId: left } : {}),
+        showDevelopExport: false,
         develop: null,
         developError: null,
         developWanted: null,

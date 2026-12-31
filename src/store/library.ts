@@ -249,6 +249,22 @@ export interface LibrarySlice {
   runScan: (root?: string, asked?: boolean) => Promise<void>;
 }
 
+/**
+ * Keeps an open Lightbox on its photo when the grid behind it is reloaded. It is
+ * an index into the grid's photos, and a scan or an analysis pass that finishes
+ * reloads them: new photos went in ahead of it, and the next key judged another
+ * one. A photo the reload left out, judged out of the filter, keeps the set it
+ * was in.
+ */
+function keepLightbox(s: State, next: Photo[]): Partial<State> {
+  const at = s.lightboxIndex;
+  if (at === null || s.lightboxSet || s.searchResults) return {};
+  const shown = s.photos[at];
+  if (!shown || next[at]?.id === shown.id) return {};
+  const to = next.findIndex((p) => p.id === shown.id);
+  return to >= 0 ? { lightboxIndex: to } : { lightboxSet: s.photos };
+}
+
 export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
   libraryFolders: null,
   photos: [],
@@ -363,7 +379,8 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
           similar && api.getPhotosByIds(similar.map((p) => p.id)).catch(() => null),
         ]);
         if (mine !== reloadSeq) return null;
-        set({ photos: land(photos), facets });
+        const rows = land(photos);
+        set({ photos: rows, facets, ...keepLightbox(get(), rows) });
         const shown = get().searchResults;
         // Photos deleted since are not among them, and leave the view.
         if (alike && similar && shown && sameIds(shown, similar)) set({ searchResults: land(alike) });

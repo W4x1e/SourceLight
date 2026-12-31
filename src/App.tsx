@@ -1,7 +1,8 @@
+import type { State } from "./store/types";
 import InsightsView from "./components/InsightsView";
 import { coalescer } from "./lib/coalesce";
 import Slideshow from "./components/Slideshow";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import ModeRail from "./components/ModeRail";
@@ -307,7 +308,9 @@ export default function App() {
       {/* Here and in the shell at the same place in the tree, so an import
           started from this screen keeps its report when the first folder
           turns this screen into the shell. */}
-      <ImportDialog />
+      <Panel leave={{ showImport: false }}>
+        <ImportDialog />
+      </Panel>
       </>
     );
   }
@@ -392,20 +395,51 @@ export default function App() {
           <Lightbox />
         </ErrorBoundary>
       )}
-      <ActivityPanel />
-      {settings.mounted && <SettingsPanel closing={settings.closing} />}
+      <Panel label={t("shell.mode.activity")} leave={{ showActivity: false }}>
+        <ActivityPanel />
+      </Panel>
+      {settings.mounted && (
+        <Panel label={t("shell.mode.settings")} leave={{ showSettings: false }}>
+          <SettingsPanel closing={settings.closing} />
+        </Panel>
+      )}
       {shortcuts.mounted && <ShortcutsPanel closing={shortcuts.closing} />}
       {tour.mounted && <GuidedTour closing={tour.closing} />}
       <ExportQueuePanel />
-      <ExportDialog open={showExport} onClose={() => setShowExport(false)} batch />
+      <Panel leave={{ showExport: false }}>
+        <ExportDialog open={showExport} onClose={() => setShowExport(false)} batch />
+      </Panel>
       <PhotoMenu />
       <CommandPalette />
-      <InsightsView />
-      <Slideshow />
+      <Panel leave={{ showInsights: false }}>
+        <InsightsView />
+      </Panel>
+      <Panel leave={{ slideshow: null }}>
+        <Slideshow />
+      </Panel>
       <CaptureTimeDialog />
       <DialogHost />
     </div>
-    <ImportDialog />
+    <Panel leave={{ showImport: false }}>
+      <ImportDialog />
+    </Panel>
     </>
+  );
+}
+
+/** A boundary round a panel over the window: one that throws while it draws is
+ *  closed by going back, rather than taking the whole window with it, an open
+ *  photo in Develop included. */
+function Panel({ label, leave, children }: { label?: string; leave: Partial<State>; children: ReactNode }) {
+  // These stay mounted while closed, so the boundary is made afresh too.
+  const [round, setRound] = useState(0);
+  const goBack = () => {
+    useStore.setState(leave);
+    setRound((n) => n + 1);
+  };
+  return (
+    <ErrorBoundary key={round} label={label} fallbackClassName="fixed inset-0 z-50" onLeave={goBack}>
+      {children}
+    </ErrorBoundary>
   );
 }

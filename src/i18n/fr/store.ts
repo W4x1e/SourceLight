@@ -42,6 +42,7 @@ export default {
   "store.folderKeywords.none": "Aucun nom de dossier à ajouter. Ce sont tous des dates, des dossiers d’appareil, ou ils sont déjà ajoutés.",
   "store.folderKeywords.removed": { one: "Mots-clés tirés des noms de dossier retirés de {count} photo.", other: "Mots-clés tirés des noms de dossier retirés de {count} photos." },
   "store.folderKeywords.noneToRemove": "Aucun mot-clé tiré des noms de dossier à retirer.",
+  "store.export.selectFirst": "Sélectionnez d’abord les photos à exporter.",
   "store.keywords.confirmed": { one: "{count} mot-clé de l’étiqueteur confirmé.", other: "{count} mots-clés de l’étiqueteur confirmés." },
   "store.keywords.deleted": "« {name} » supprimé.",
   "store.keywords.deletedFrom": { one: "« {name} » supprimé et retiré de {count} photo.", other: "« {name} » supprimé et retiré de {count} photos." },

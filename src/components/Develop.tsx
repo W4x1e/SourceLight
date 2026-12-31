@@ -698,7 +698,8 @@ export default function Develop() {
 
   // Export lives in its own dialog off the toolbar (ExportDialog), which owns
   // every export setting; Develop only opens it and shows when it is busy.
-  const [showExport, setShowExport] = useState(false);
+  const showExport = useStore((s) => s.showDevelopExport);
+  const setShowExport = useStore((s) => s.setShowDevelopExport);
   const [exporting, setExporting] = useState(false);
 
 

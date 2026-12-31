@@ -41,6 +41,8 @@ let analysisRun: Promise<void> | null = null;
 let analysisAgain = false;
 /** Set by Stop: ends the whole run, not just the step in progress. */
 let analysisStopped = false;
+/** Why automatic analysis last failed, so the same reason isn't repeated. */
+let lastAnalysisFailure: string | null = null;
 /** Photos described so far this run, across its batches. */
 let describedThisRun = 0;
 
@@ -209,7 +211,13 @@ async function runAnalysis(
       await run();
       return !analysisStopped;
     } catch (e) {
-      if (!isCancelled(e)) console.error(`automatic ${name} failed`, e);
+      if (isCancelled(e)) return false;
+      console.error(`automatic ${name} failed`, e);
+      // Said once, not on every launch and import: a model that no longer runs
+      // left photos unsearchable with nothing to say why.
+      const why = errorText(e);
+      if (why !== lastAnalysisFailure) toast(why, "error");
+      lastAnalysisFailure = why;
       return false;
     }
   };

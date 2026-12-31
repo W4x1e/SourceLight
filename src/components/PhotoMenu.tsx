@@ -152,7 +152,7 @@ function entries(photos: Photo[], ids: number[], context: "browse" | "cull"): En
       {
         kind: "item",
         label: t("library.photoMenu.export", { count: photos.length }),
-        act: () => s.exportSelection(),
+        act: () => s.exportSelection(ids),
       },
       // A camera clock on the wrong time, or a scan with none.
       { kind: "item", icon: "clock", label: t("library.captureTime.open"), act: () => s.setCaptureTimeFor(ids) },

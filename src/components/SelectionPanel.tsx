@@ -117,6 +117,17 @@ export default function SelectionPanel() {
   const rating = useMemo(() => uniformity(chosen.map((p) => p.rating)), [chosen]);
   const flag = useMemo(() => uniformity(chosen.map((p) => p.flag)), [chosen]);
   const colorLabel = useMemo(() => uniformity(chosen.map((p) => p.colorLabel)), [chosen]);
+
+  /** Takes a keyword off, from everything selected as the rest of this panel
+   *  acts: from the one photo shown, the others kept it unseen. The tagger's
+   *  own is turned down for the photo it was suggested for. */
+  const takeOff = async (keyword: string, suggested: boolean) => {
+    const ids = suggested && focus ? [focus.id] : selectedIds;
+    const had = chosen.filter((p) => ids.includes(p.id) && p.subjects.includes(keyword)).length;
+    if ((await setKeywordOn(ids, keyword, false)) && ids.length > 1) {
+      toast(t("library.selection.takenOffMany", { count: had, keyword: sentenceCase(tagName(keyword)) }), "success");
+    }
+  };
   // Room for the panel to keep its slot with nothing selected.
   const roomy = useWindowWidth() >= 1180;
 
@@ -360,9 +371,15 @@ export default function SelectionPanel() {
                     </button>
                   )}
                   <button
-                    onClick={() => void setKeywordOn([focus.id], s, false)}
+                    onClick={() => void takeOff(s, suggested)}
                     className="chip-x"
-                    title={suggested ? t("library.selection.declineTitle") : t("library.selection.takeOffTitle")}
+                    title={
+                      suggested
+                        ? t("library.selection.declineTitle")
+                        : count > 1
+                          ? t("library.selection.takeOffManyTitle", { count })
+                          : t("library.selection.takeOffTitle")
+                    }
                     aria-label={t("library.selection.removeTag", { tag: tagName(s) })}
                   >
                     <Icon name="close" size={11} strokeWidth={2.4} />

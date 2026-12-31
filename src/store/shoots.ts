@@ -90,7 +90,7 @@ export const createShootsSlice: Slice<ShootsSlice> = (set, get) => ({
         if (first) await st.openDevelop(first.id);
       } else {
         st.selectPhotos(picks.map((p) => p.id));
-        await get().exportSelection();
+        await get().exportSelection(picks.map((p) => p.id));
       }
     }
   },
