@@ -72,6 +72,8 @@ impl CubeLut {
     /// A 1D LUT (`LUT_1D_SIZE`) is rejected with a clear message rather than
     /// silently mishandled — creative looks are effectively always 3D.
     pub fn parse(text: &str) -> Result<CubeLut> {
+        // The mark some Windows editors put at the start of a text file.
+        let text = text.trim_start_matches('\u{feff}');
         let mut size: Option<usize> = None;
         let mut domain_min = [0.0f32; 3];
         let mut domain_max = [1.0f32; 3];
@@ -243,9 +245,16 @@ pub fn load_texels(dir: &std::path::Path, name: &str) -> Option<Vec<f32>> {
     if !is_lut_name(name) {
         return None;
     }
-    let text = std::fs::read_to_string(dir.join(name)).ok()?;
+    let text = read_text(&dir.join(name)).ok()?;
     let cube = CubeLut::parse(&text).ok()?;
     Some(cube.resample_to(LUT_3D_DIM))
+}
+
+/// A `.cube` file's text. The numbers are plain ASCII, but a title or comment
+/// can be in an older encoding — a pack's "© 2014" — which is no reason to
+/// refuse the file: what isn't UTF-8 is replaced.
+pub fn read_text(path: &std::path::Path) -> std::io::Result<String> {
+    Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
 }
 
 /// Whether `name` can only mean a file in the LUTs folder: one plain path
@@ -290,6 +299,21 @@ fn parse_triple<'a>(toks: &mut impl Iterator<Item = &'a str>, line: usize) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pack's file with a Latin-1 "©" in a comment, or a byte-order mark
+    /// before its title, is a LUT all the same.
+    #[test]
+    fn reads_a_cube_that_is_not_plain_utf8() {
+        let dir = std::env::temp_dir().join(format!("sl-lut-text-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let latin = [b"# \xa9 2014\n".as_slice(), IDENTITY_2.as_bytes()].concat();
+        let marked = [b"\xef\xbb\xbf".as_slice(), IDENTITY_2.as_bytes()].concat();
+        for (name, bytes) in [("latin.cube", latin), ("marked.cube", marked)] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            assert!(load_texels(&dir, name).is_some(), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// An identity 2³ LUT: the eight cube corners map to themselves.
     const IDENTITY_2: &str = "\

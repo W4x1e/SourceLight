@@ -658,6 +658,17 @@ and refuses to draft a release without one.
   disk.
 - Deleting a photo while an identical one is being scanned no longer leaves the new one
   without a thumbnail.
+- Settings copied to other selected photos from Develop show in the grid at once. Those
+  photos kept their old look until the library was reloaded.
+- Undoing a crop or pasting one while something is selected to erase clears the
+  selection. It stayed where it was in the frame, and Erase took out something else.
+- AI noise reduction shows on the photo as it works on a Mac too, and cancelling it puts
+  the whole photo back at once.
+- LUT files with an accented or © character in an older encoding, or saved by an editor
+  that marks its text files, can be imported. They were refused as unreadable.
+- Cropping, straightening, turning or resetting a photo on the phone keeps the masks and
+  retouching made on the computer on what they were put on. They stayed in place in the
+  frame, so a mask on a face landed beside it, on the phone and the computer.
 
 ## [0.2.1] - 2026-10-02
 

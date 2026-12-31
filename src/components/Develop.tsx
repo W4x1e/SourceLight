@@ -495,6 +495,9 @@ export default function Develop() {
     const n = await attempt(() => api.copySettingsTo(photoId, ids, answer.groups));
     if (n === undefined) return;
     toast(t("develop.copy.toSelectedDone", { count: n }), "success");
+    // Leaving Develop reloads only the photos it opened: these went on
+    // showing their old look in the grid, with nothing marking them edited.
+    void useStore.getState().refreshPhotos(ids);
   };
 
   const copySettings = async () => {
@@ -582,11 +585,14 @@ export default function Develop() {
   const [eraseStarting, setEraseStarting] = useState(false);
   const [eraseError, setEraseError] = useState<string | null>(null);
   const eraseJob = useStore((s) => s.jobs["erase"]);
-  // A selection is one photo's: another photo opens without it.
+  // A selection is one photo's, at one framing: another photo opens without
+  // it, and a crop or turn lets go of it. It is kept in the frame's
+  // coordinates, so it then lay over, and erased, something else.
+  const eraseFraming = JSON.stringify(develop?.stack.geometry);
   useEffect(() => {
     setEraseSel(NO_SELECTION);
     setEraseError(null);
-  }, [develop?.photoId]);
+  }, [develop?.photoId, eraseFraming]);
   // While erasing, the photo as it now is gets encoded for click to select,
   // and the erase model loaded, in the background: on a new photo, and after
   // every erase, which changes what a click would select.
@@ -979,7 +985,9 @@ export default function Develop() {
           draft: draft === committedDraft.current ? null : draft,
         }
       : null,
-    develop?.frame ?? 0,
+    // Not only the edit's own: AI noise reduction's looks are frames too, and
+    // drawn by number alone they never reached the surface.
+    frame,
     // As with the images: the mask overlay follows the frame on screen, not
     // the one asked for.
     (f) =>

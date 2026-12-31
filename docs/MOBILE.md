@@ -148,7 +148,8 @@ Built so far (2026-10-02), each part stacked on the one before:
   - Each tool has a dot when it has changed the photo, and its own Reset
     (`restOf`, `isMoved` in `mobile/src/EditPanels.tsx`).
   - The ⋯ menu has Save a copy (a phone photo), Copy edits, Paste edits and
-    Reset all. Reset all keeps masks and retouching made on the computer.
+    Reset all. Masks and retouching made on the computer are kept, and stay on
+    what they were put on when the photo is cropped, turned or reset.
   - Compare, or holding the photo, shows the original in the edit's crop.
   - A slider snaps to its rest near it, and a double tap anywhere on its
     row resets it.
