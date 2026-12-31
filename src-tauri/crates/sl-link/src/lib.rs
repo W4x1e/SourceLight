@@ -29,6 +29,7 @@ mod phone;
 mod tests;
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
 
 use iroh::endpoint::{presets, BindOpts, PortmapperConfig};
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, TransportAddr};
@@ -122,9 +123,15 @@ fn port_mapping(relay: &Relay) -> PortmapperConfig {
     }
 }
 
+/// How long a desktop waits for its own port. An endpoint that was shut down
+/// lets its socket go a moment later, once its last task has ended, so one
+/// started straight after it (the relay choice changed in Settings) found the
+/// port taken. On another, a phone with no relay can't find the desktop.
+const PORT_WAIT: Duration = Duration::from_secs(1);
+
 /// Binds an iroh endpoint with this key and relay choice. `accept` lists the
-/// ALPNs it answers; a phone accepts none. On `port` if it is free, else on
-/// any.
+/// ALPNs it answers; a phone accepts none. On `port` if it is free within
+/// [`PORT_WAIT`], else on any.
 pub(crate) async fn bind(
     secret: &[u8; 32],
     relay: &Relay,
@@ -133,9 +140,16 @@ pub(crate) async fn bind(
     test: &TestOptions,
 ) -> Result<Endpoint, LinkError> {
     if port.is_some() {
-        let bound = Box::pin(bind_on(secret, relay, accept.clone(), port, test)).await;
-        if bound.is_ok() {
-            return bound;
+        let give_up = tokio::time::Instant::now() + PORT_WAIT;
+        loop {
+            let bound = Box::pin(bind_on(secret, relay, accept.clone(), port, test)).await;
+            match bound {
+                Err(LinkError::Network(_)) if tokio::time::Instant::now() < give_up => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(LinkError::Network(_)) => break,
+                done => return done,
+            }
         }
     }
     bind_on(secret, relay, accept, None, test).await
