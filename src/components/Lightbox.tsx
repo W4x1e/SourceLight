@@ -419,7 +419,7 @@ export default function Lightbox() {
                 }
                 aria-label={t(c.nameKey)}
                 aria-pressed={photo.colorLabel === c.value}
-                className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+                className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                   photo.colorLabel === c.value ? "border-ink ring-2 ring-accent" : "border-black/30"
                 }`}
                 style={{ backgroundColor: c.hex }}

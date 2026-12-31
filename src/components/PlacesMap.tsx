@@ -335,6 +335,7 @@ export default function PlacesMap({
                 key={p.id}
                 onClick={() => setPlacing(placing === p.id ? null : p.id)}
                 className={`facet-row ${placing === p.id ? "facet-row-active" : ""}`}
+                aria-pressed={placing === p.id}
                 title={placing === p.id ? t("common.cancel") : t("places.map.pin", { name: localPlaceName(p.name, p.country) })}
               >
                 <Icon name="pin" size={13} className={`shrink-0 ${placing === p.id ? "text-accent" : "text-faint"}`} />

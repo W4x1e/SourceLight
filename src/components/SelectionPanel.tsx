@@ -265,7 +265,7 @@ export default function SelectionPanel() {
               onClick={() => void colorLabelSelection(toggleTarget(colorLabel, c.value))}
               aria-label={count === 1 ? t(c.nameKey) : t("library.selection.colourAll", { count, name: t(c.nameKey) })}
               aria-pressed={colorLabel.kind === "uniform" && colorLabel.value === c.value}
-              className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+              className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                 colorLabel.kind === "uniform" && colorLabel.value === c.value
                   ? "border-ink ring-2 ring-accent"
                   : "border-black/30"

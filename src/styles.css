@@ -303,6 +303,32 @@ html:not(.mac) ::-webkit-scrollbar-thumb:hover {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
+  /* Inside a switch, which clips what is drawn outside its buttons. */
+  .seg-group > * {
+    outline-offset: -2px;
+  }
+  /* Colours that are the information keep them: the five colour labels were
+     five empty rings, and the focus meter and Cull's tally blank. */
+  .data-colour {
+    forced-color-adjust: none;
+  }
+  /* A rating's empty stars read as filled ones. */
+  .star-off {
+    color: Canvas;
+  }
+  /* Dots, bars and slider tracks are backgrounds, so they went too. */
+  .bg-accent,
+  .bg-warning,
+  [role="progressbar"] > * {
+    background-color: Highlight;
+  }
+  .slider-track::-webkit-slider-runnable-track {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .slider-graded .slider-track::-webkit-slider-runnable-track {
+    background: var(--track);
+  }
   :focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;

@@ -7,11 +7,11 @@ import { describe, expect, it } from "vitest";
  * A control that shows it is on only by its look tells a screen reader
  * nothing: Export's format buttons read "JPEG button, PNG button…"
  * with no word of which was chosen, and the rail said "Cull button" whether
- * or not you were in Cull. Anything drawn as the active segment, tool or mode
+ * or not you were in Cull. Anything drawn as the active segment, tool or mode,
  * has to say so in ARIA as well.
  */
 
-const ACTIVE = /\b(?:seg-on|tool-on|mode-on)\b/;
+const ACTIVE = /\b(?:seg-on|tool-on|mode-on|facet-row-active)\b/;
 const STATE = new Set(["aria-pressed", "aria-checked", "aria-selected", "aria-current"]);
 
 function files(dir: string): string[] {

@@ -48,7 +48,7 @@ export function ColorLabelDot({ label, className = "" }: { label: number; classN
   const colour = COLOR_LABELS.find((c) => c.value === label);
   return (
     <span
-      className={`h-2.5 w-2.5 rounded-full border border-black/30 ${className}`}
+      className={`data-colour h-2.5 w-2.5 rounded-full border border-black/30 ${className}`}
       style={{ backgroundColor: colour?.hex ?? "#888" }}
       title={colour ? t(colour.nameKey) : undefined}
     />

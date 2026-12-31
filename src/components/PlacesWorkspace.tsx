@@ -347,6 +347,7 @@ export default function PlacesWorkspace() {
             <button
               onClick={() => viewPlace(p.id)}
               className={`facet-row min-w-0 flex-1 group-hover/place:bg-hover group-hover/place:text-ink ${viewing?.key === `place:${p.id}` ? "facet-row-active" : ""}`}
+              aria-pressed={viewing?.key === `place:${p.id}`}
               title={t("places.list.show", { photos: photos(p.count), name: localPlaceName(p.name) })}
             >
               <Icon name="pin" size={13} className="shrink-0 text-faint" />

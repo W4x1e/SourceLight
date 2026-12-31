@@ -114,7 +114,7 @@ export function Wheel({
       aria-valuetext={t("tools.grading.wheelValue", { hue: Math.round(grade.hue), saturation: sat })}
       title={t("tools.grading.wheelHint")}
       style={{ width: size, height: size, background: HUE_CONIC }}
-      className="relative shrink-0 cursor-crosshair touch-none rounded-full outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
+      className="data-colour relative shrink-0 cursor-crosshair touch-none rounded-full outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
       onKeyDown={(e) => {
         const big = e.shiftKey ? 10 : 1;
         const g = latest.current;

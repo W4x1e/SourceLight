@@ -878,7 +878,7 @@ export default function CullWorkspace() {
       {/* Progress + tally */}
       <div className="flex h-[38px] shrink-0 items-center gap-4 border-b border-line bg-panel/60 px-4">
         <span className="section-label px-0 pb-0">{t("cull.tally.label")}</span>
-        <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+        <div className="data-colour flex h-1.5 flex-1 overflow-hidden rounded-full bg-line">
           <span style={{ width: `${(tally.picks / Math.max(1, tally.total)) * 100}%`, background: "var(--color-positive)" }} />
           <span style={{ width: `${(tally.rejects / Math.max(1, tally.total)) * 100}%`, background: "var(--color-danger)" }} />
         </div>
@@ -1054,7 +1054,7 @@ export default function CullWorkspace() {
                 <div className="loupe-chip pointer-events-none absolute left-4 top-4 flex flex-col gap-2 px-2.5 py-2">
                   <div className="text-xl leading-none text-accent">
                     {"★".repeat(current.rating)}
-                    <span className="text-white/35">{"★".repeat(5 - current.rating)}</span>
+                    <span className="star-off text-white/35">{"★".repeat(5 - current.rating)}</span>
                   </div>
                   {current.flag !== 0 && (
                     <div className="flex items-center gap-2 text-caption font-semibold text-ink">
@@ -1387,7 +1387,7 @@ export default function CullWorkspace() {
                         onClick={() => verdict({ colorLabel: current.colorLabel === c.value ? 0 : c.value })}
                         aria-label={t(c.nameKey)}
                         aria-pressed={current.colorLabel === c.value}
-                        className={`h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
+                        className={`data-colour h-5 w-5 rounded-full border transition-transform hover:scale-110 ${
                           current.colorLabel === c.value ? "border-ink ring-2 ring-accent" : "border-black/30"
                         }`}
                         style={{ backgroundColor: c.hex }}
@@ -1506,7 +1506,7 @@ export default function CullWorkspace() {
                     <div className="grid h-full w-full place-items-center bg-raised text-faint">?</div>
                   )}
                   {p.flag !== 0 && (
-                    <span className="absolute inset-x-0 bottom-0 h-1" style={{ background: flagColor(p.flag) }} />
+                    <span className="data-colour absolute inset-x-0 bottom-0 h-1" style={{ background: flagColor(p.flag) }} />
                   )}
                   {(() => {
                     const sug = suggestions.get(p.id);
@@ -1514,7 +1514,7 @@ export default function CullWorkspace() {
                       // A suggested pick is a solid bar, a suggested reject a
                       // broken one: told apart without the hue.
                       <span
-                        className="absolute inset-x-0 bottom-0 h-1"
+                        className="data-colour absolute inset-x-0 bottom-0 h-1"
                         style={{
                           background:
                             sug.flag > 0

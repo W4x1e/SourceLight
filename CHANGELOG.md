@@ -94,6 +94,8 @@ and refuses to draft a release without one.
   their own order.
 - The calendar in the date filter starts its week on Monday or Sunday, as your
   region does. It was always Sunday.
+- The Delete key (⌘⌫ on a Mac) deletes the selected photos, or the one open in
+  the Lightbox, after asking.
 
 ### Added
 - **Activity says how long analysis has left.** Indexing, faces, tagging and
@@ -412,6 +414,126 @@ and refuses to draft a release without one.
   and several dialogs read better in those languages.
 - **The licence notices are complete**: they credit Tailwind CSS, whose styles
   the interface is built with, and list the current versions of the libraries.
+- **Importing a card only calls it safe to format while the copies are really
+  there.** A photo already in the library counted even if its file had been
+  deleted, or its drive unplugged, since the last scan.
+- A TIFF, PNG or WebP with the same name as a raw beside it is in the library
+  as a photo of its own. It was left out without a word, and an import didn't
+  copy it.
+- Searching by content inside a folder, album or other filter finds every
+  match. Where most of the photos matched, it showed about one in six.
+- A virtual copy shows the new picture after its file is saved over in another
+  app, as the original does.
+- Search indexing and finding faces stop and say why when their AI model
+  breaks, instead of failing on every photo and reporting they had finished.
+- **Finish backup** works after a shoot's rejects have been binned.
+- Importing a card again after the clocks change no longer copies photos the
+  backup folder already has a second time.
+- The progress bar keeps moving while a scan checks photos whose file times
+  have changed.
+- An export at full size, and the view at 1:1, show the photo's own pixels.
+  Each was mixed a little with its neighbours, so fine detail came out softer
+  than it is; photos cropped by hand were softest.
+- Fit and the library's pictures no longer show far more sharpening than the
+  exported photo has.
+- Moving a slider no longer draws every painted and AI mask again.
+- Closing Develop leaves the grid on the photo you were editing, not the one
+  you opened it on.
+- After the graphics driver restarts, Develop opens its photo again by itself,
+  with its undo steps, and keeps the change you were making.
+- Masks stay in place when a photo is turned and a mask is adjusted straight
+  after.
+- A change made in Develop just before quitting is saved.
+- An AI app that applies one of your presets leaves the crop alone, as it says
+  it does.
+- Exporting right after stepping to the next photo no longer saves that photo
+  under the last one's name.
+- A photo with one damaged EXIF tag comes in with its date, camera, place and
+  orientation; the whole EXIF used to be ignored.
+- Before and the split view show the photo without the LUT you put on it; Auto
+  no longer measures the photo through it; and a saved preset with its own LUT
+  is previewed with that one.
+- A LUT deleted and imported again under the same name shows its new look at
+  once.
+- Saving a preset right after stepping to the next photo saves the settings you
+  were looking at, or says it couldn't.
+- The outline and handles of a radial mask follow it when the photo is turned
+  or straightened; they used to stay upright.
+- A right-click on the tone curve or a colour-grading wheel no longer changes
+  the photo.
+- Search reads "May to July 2024", "Jan to Mar 2024", "in May" and "Christmas
+  last year" as the dates they are, and a month at one end of a range as a
+  month even when someone in the library has its name.
+- "London to Paris", "Anna or Ben" and "nach Berlin" no longer search the
+  photos for the word "to", "or" or "nach".
+- In Spanish, French, German and Japanese, search finds places and people whose
+  names hold a small word (Palma de Mallorca, Frankfurt am Main), full Japanese
+  names, countries by their local names, and what to leave out by its local
+  name ("sans chien").
+- Spanish "mar", French "sept" and German "Jan" on their own are no longer read
+  as months, and Japanese search reads dates such as 2024-06-15 and camera
+  names whole.
+- The command palette lists only commands that can act: rating and flag
+  commands no longer show in Places, or with nothing selected.
+- Cull stays on the frame you're looking at when you change Show or Sort,
+  instead of jumping to whichever frame has the same number there.
+- A new search, filter or sort shows its photos from the first one, not from
+  wherever the last view was scrolled to.
+- Coming back to Browse no longer narrows it to the month last clicked on the
+  timeline.
+- People renamed, merged or added show at once in Browse's filter rail, and
+  trips in Places update when a GPS track or the files' own locations place
+  their photos.
+- A failure to load a person's or a place's photos, to detect faces again or to
+  turn on People says why.
+- Date headings stay when a collection shown in its own order is switched off.
+- Activity says it is looking for photos at the start of a scan instead of "0 /
+  0", and a shoot's "Continue" says why when it can't read the photos.
+- An automatic catalogue backup that fails says so and why. It failed without a
+  word, every day, until a backup was needed.
+- Importing a card from the welcome screen asks for a folder to copy into. It
+  showed only "Another folder…" and an Import button that stayed off without
+  saying why.
+- Deleting photos in Browse goes on to the next photo, so the arrow keys carry
+  on from there; they stopped working until a photo was clicked. If the delete
+  fails, the photos stay selected to try again.
+- Placing a named place on the map in a small window: the hint saying what to
+  click, and that Esc cancels, no longer runs under the list beside it.
+- The Import and GPX dialogs write their days as the rest of the app does ("14
+  Jun 2025"), not "2025-06-14".
+- In a small window, the message that ends a batch export no longer covers the
+  export queue's Retry failed and Show in Explorer.
+- Compare shows file names whole in a small window, where every frame of a
+  burst read "DSC010…": they no longer share a line with the stars.
+- A photo on its own in the Lightbox or Cull is no longer called "Less sharp
+  than most here".
+- **A pick made on the phone goes to the photo on screen.** While a photo was
+  open, a sync that added a newer one, or a photo just taken, moved the next
+  photo along into its place, and the pick or edit went to that one.
+- A pick, rating or edit made on the phone while away no longer goes to another
+  photo, when the one it was for was deleted on the computer and the next
+  import took its place.
+- A photo added to the library from the phone can be edited and added there
+  again once it is no longer in the library, or the phone is paired with
+  another computer.
+- Turning Away from home on or off, with the phone paired at home only, no
+  longer stops the phone finding the computer. A pairing code still on screen
+  then goes, as it no longer works.
+- The phone's editor opens the photo again, with its edits, if the phone takes
+  its graphics away. Every change after that failed until the app was closed.
+- Undo, Done and Save a copy on the phone wait for a change still being kept.
+- A GPS track the computer can't keep no longer stops the rest from syncing,
+  and a phone with no space left keeps its pairing.
+- Undo stops at a keyword made or moved, a place renamed or moved on the map,
+  and photos placed from a GPS track. It took back an older rating instead.
+- Tagging and describing stop, and say why, when nothing can be saved, as with
+  the drive full. A night's run said it had finished and had kept nothing.
+- Edit capture time shows the hour the photos will be given when the shift
+  crosses a change to or from summer time. It was an hour off.
+- Unplaced faces go on past the first 120.
+- A built-in LUT cut short while it was first written is no longer left broken.
+- With high contrast on in Windows, colour labels, ratings, focus meters and
+  slider tracks can be seen, and screen readers say which filters are on.
 
 ## [0.2.1] - 2026-10-02
 

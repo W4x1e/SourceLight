@@ -33,7 +33,7 @@ export function FocusMeter({
   const empty = onDark ? "rgba(255,255,255,0.3)" : "var(--color-line)";
   const fill = bandFill(level);
   return (
-    <span className="flex items-center gap-[2px]" aria-hidden="true">
+    <span className="data-colour flex items-center gap-[2px]" aria-hidden="true">
       {[0, 1, 2, 3, 4].map((i) => (
         <span
           key={i}
