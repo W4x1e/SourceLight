@@ -684,6 +684,8 @@ and refuses to draft a release without one.
   downloaded, instead of cutting it off.
 - A rating or edit waiting on a phone for a photo deleted on the computer can't reach
   the next photo added there.
+- Opening Crop, Mask or Retouch while picking a neutral for the white balance puts the
+  picker away. It stayed over the tool, and the next click changed the colours.
 
 ## [0.2.1] - 2026-10-02
 

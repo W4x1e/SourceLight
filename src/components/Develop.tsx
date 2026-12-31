@@ -791,6 +791,7 @@ export default function Develop() {
       setSpotting(false);
     }
   };
+    if (on) setWbPicking(false);
 
   /** Enters/leaves mask mode. Starts at fit-to-window (a clean overview), but
    *  the mask overlay tracks the viewport, so zoom and pan work while masking —
@@ -807,6 +808,7 @@ export default function Develop() {
 
   /** Enters/leaves spot mode, fit-to-window like the others so the spot handles
    *  sit on the framed image. */
+      setWbPicking(false);
   const setSpotMode = (on: boolean) => {
     setSpotting(on);
     setZoom(null);
@@ -823,6 +825,7 @@ export default function Develop() {
    *  follows the view, since an object is often best selected zoomed in. */
   const setRetouchMode = (mode: "spots" | "erase") => {
     setRetouch(mode);
+      setWbPicking(false);
     setEraseSel(NO_SELECTION);
     setEraseError(null);
     if (mode === "spots") {
