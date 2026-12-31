@@ -176,13 +176,13 @@ pub fn reframe_kept(
 }
 
 /// `stack` from an editor with no masks or spots of its own to change, the
-/// phone's, with those of the edit it was made on, `now`, kept on the content.
-/// It sends back the ones it was given, which are where an earlier framing put
-/// them.
-pub fn keep_local(stack: &mut EditStack, now: &EditStack, width: u32, height: u32) {
-    stack.masks = now.masks.clone();
-    stack.spots = now.spots.clone();
-    reframe(stack, &now.geometry, width, height);
+/// phone's, with those of an earlier edit of the photo, `from`, kept on the
+/// content. It sends back the ones it was given, which are where an earlier
+/// framing put them.
+pub fn keep_local(stack: &mut EditStack, from: &EditStack, width: u32, height: u32) {
+    stack.masks = from.masks.clone();
+    stack.spots = from.spots.clone();
+    reframe(stack, &from.geometry, width, height);
 }
 
 /// `stack` with its crop released to the whole frame, still turned, flipped
