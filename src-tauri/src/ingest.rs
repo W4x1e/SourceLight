@@ -1139,6 +1139,11 @@ pub fn finish_backup(
             let have = crate::scan::quick_hash(src)?;
             let (dst, held) = held_or_free(&target, &have);
             if !held {
+            // Named like the rest: an empty list is what the report takes for
+            // every photo on the backup, and the card safe to format.
+            out.failed.extend(paths[i..].iter().map(|p| {
+                ImportProblem::new(Path::new(p), "stopped before it was copied to the backup")
+            }));
                 copy_verified(src, &dst)?;
             }
             for c in crate::shell::companions(src) {
@@ -1662,6 +1667,13 @@ mod tests {
         let second = plan.files[1].src.to_string_lossy().to_string();
         o.only = Some(vec![second]);
         let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+        // Stopped, it says which photos it did not reach.
+        let jobs = crate::jobs::Jobs::default();
+        let stop = jobs.start("import");
+        let stopped = finish_backup(&lib, &backup, &out.copied_paths, &stop, |_, _| {
+            jobs.cancel("import");
+        });
+        assert_eq!((stopped.backed_up, stopped.failed.len()), (1, 2));
         assert_eq!((out.copied, out.skipped), (1, 0));
         assert!(out.copied_paths[0].ends_with("DSC00002.ARW"));
     }

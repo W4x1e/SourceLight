@@ -690,6 +690,8 @@ and refuses to draft a release without one.
   frames chosen there. It went to the photos selected in Browse, out of sight.
 - To N selected in Develop, and Done in an import's report, are no longer cut off at the
   window's edge in German, French, Spanish or Japanese.
+- Stopping Finish the backup says which photos are not on the backup yet. It said they
+  all were, and that the card could be formatted.
 
 ## [0.2.1] - 2026-10-02
 
