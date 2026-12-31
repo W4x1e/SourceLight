@@ -654,6 +654,8 @@ and refuses to draft a release without one.
   another photo of the same name.
 - A catalogue backup made by a newer version is refused when you choose to restore it.
   It was put in place, and the app then wouldn't start.
+- A photo saved over in another program no longer leaves its old edited preview on the
+  disk.
 
 ## [0.2.1] - 2026-10-02
 

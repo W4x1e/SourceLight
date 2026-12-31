@@ -203,8 +203,8 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
     Ok(id)
 }
 
-/// [`upsert_photo`], leaving a changed file's old thumbnail and preview in
-/// `stale` for the caller to drop with others'
+/// [`upsert_photo`], leaving a changed file's old thumbnail, preview and
+/// renders as edited in `stale` for the caller to drop with others'
 /// ([`drop_unused_derivatives`]): a scan of files saved over by the thousand
 /// drops them a batch at a time.
 pub fn upsert_photo_keeping(
@@ -227,6 +227,17 @@ pub fn upsert_photo_keeping(
             },
         )
         .optional()?;
+    // Its renders as edited, its copies' too: a changed file forgets them.
+    let changed = before
+        .as_ref()
+        .is_some_and(|old| old.hash.as_deref() != Some(p.file_hash.as_str()));
+    let renders: Vec<String> = if changed {
+        conn.prepare("SELECT edited_path FROM photos WHERE path = ?1 AND edited_path IS NOT NULL")?
+            .query_map(params![p.path], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    } else {
+        Vec::new()
+    };
     conn.execute(
         // The scanner only ever writes master rows, so `variant` is 0 here and
         // the conflict target is the (path, variant) pair — a virtual copy
@@ -316,9 +327,10 @@ pub fn upsert_photo_keeping(
     )?;
     if let Some(old) = before {
         copies_follow_file(conn, id)?;
-        if old.hash.as_deref() != Some(p.file_hash.as_str()) {
+        if changed {
             forget_old_content(conn, id, &old)?;
             stale.extend(old.derivatives.into_iter().flatten());
+            stale.extend(renders);
         }
     }
     Ok(id)
@@ -1076,7 +1088,9 @@ mod tests {
             gps: None,
             stamp: None,
         };
-        upsert_photo(&conn, &saved_over).unwrap();
+        let mut stale = Vec::new();
+        upsert_photo_keeping(&conn, &saved_over, &mut stale).unwrap();
+        assert!(stale.contains(&"old.jpg".to_string()), "{stale:?}");
         let photo = get_photo(&conn, copy).unwrap().unwrap();
         assert_eq!(photo.edited_path, None);
         assert_eq!(photo.thumb_path.as_deref(), Some("new-t.jpg"));
