@@ -64,6 +64,7 @@ import ViewBar from "./dev/ViewBar";
 import { hint } from "./dev/shortcutHint";
 import { CANVAS_MIN, PRESETS_MIN, RAIL_DEFAULT, RAIL_MAX, RAIL_MIN, railFit as fitRail, savedRailWidth } from "./dev/railWidth";
 import DevelopPresets from "./DevelopPresets";
+import type { State } from "../store/types";
 import {
   DEFAULT_STACK,
   type Mask,
@@ -104,6 +105,14 @@ async function attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
     toast(t("develop.actionFailed", { error: errorText(e) }), "error");
     return undefined;
   }
+}
+
+/** The photos chosen where Develop was opened from. In Cull, those are the
+ *  survey's frames: Browse's selection, out of sight behind it, got the look
+ *  meant for them. One frame there is only where the pass is, not a choice. */
+function chosenPhotos(s: State): ReadonlySet<number> | readonly number[] {
+  if (s.mode !== "cull") return s.selected;
+  return s.cullTarget.ids.length > 1 ? s.cullTarget.ids : [];
 }
 
 export default function Develop() {
@@ -205,7 +214,7 @@ export default function Develop() {
   // copying an edit onto itself is not something to offer.
   const selectedOthers = useStore((s) => {
     let n = 0;
-    for (const id of s.selected) if (id !== s.develop?.photoId) n++;
+    for (const id of chosenPhotos(s)) if (id !== s.develop?.photoId) n++;
     return n;
   });
   const setDevelop = useStore((s) => s.setDevelopInfo);
@@ -483,7 +492,7 @@ export default function Develop() {
   const pasteToSelection = async () => {
     const st = useStore.getState();
     const photoId = st.develop?.photoId;
-    const ids = [...st.selected].filter((id) => id !== photoId);
+    const ids = [...chosenPhotos(st)].filter((id) => id !== photoId);
     if (photoId === undefined || ids.length === 0) return;
     const answer = await askGroups({
       title: t("develop.copy.toSelectedAsk", { count: ids.length }),
@@ -782,6 +791,7 @@ export default function Develop() {
    */
   const setCropMode = (on: boolean) => {
     setCropping(on);
+    if (on) setWbPicking(false);
     // Fit on the way out as well: a zoom set while the tool drew at fit
     // used to land the moment Done was pressed.
     setZoom(null);
@@ -791,7 +801,6 @@ export default function Develop() {
       setSpotting(false);
     }
   };
-    if (on) setWbPicking(false);
 
   /** Enters/leaves mask mode. Starts at fit-to-window (a clean overview), but
    *  the mask overlay tracks the viewport, so zoom and pan work while masking —
@@ -799,6 +808,7 @@ export default function Develop() {
   const setMaskMode = (on: boolean) => {
     setMasking(on);
     if (on) {
+      setWbPicking(false);
       setCropping(false);
       setSpotting(false);
       setZoom(null);
@@ -808,7 +818,6 @@ export default function Develop() {
 
   /** Enters/leaves spot mode, fit-to-window like the others so the spot handles
    *  sit on the framed image. */
-      setWbPicking(false);
   const setSpotMode = (on: boolean) => {
     setSpotting(on);
     setZoom(null);
@@ -816,6 +825,7 @@ export default function Develop() {
     setEraseSel(NO_SELECTION);
     setEraseError(null);
     if (on) {
+      setWbPicking(false);
       setCropping(false);
       setMasking(false);
     }
@@ -825,7 +835,6 @@ export default function Develop() {
    *  follows the view, since an object is often best selected zoomed in. */
   const setRetouchMode = (mode: "spots" | "erase") => {
     setRetouch(mode);
-      setWbPicking(false);
     setEraseSel(NO_SELECTION);
     setEraseError(null);
     if (mode === "spots") {

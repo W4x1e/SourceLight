@@ -686,6 +686,8 @@ and refuses to draft a release without one.
   the next photo added there.
 - Opening Crop, Mask or Retouch while picking a neutral for the white balance puts the
   picker away. It stayed over the tool, and the next click changed the colours.
+- Copying an edit to the selected photos in Develop, opened from Cull, reaches the
+  frames chosen there. It went to the photos selected in Browse, out of sight.
 
 ## [0.2.1] - 2026-10-02
 
