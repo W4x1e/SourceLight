@@ -726,6 +726,8 @@ and refuses to draft a release without one.
   answer that comes after the search was closed no longer narrows the library either.
 - On the phone, going Back while choosing photos to add stops choosing, instead
   of leaving the app.
+- With a keyboard, the arrow keys move the phone editor's sliders off zero. Each step snapped
+  back.
 
 ## [0.2.1] - 2026-10-02
 
