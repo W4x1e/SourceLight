@@ -63,6 +63,42 @@ describe("Cull's suggestions", () => {
   });
 });
 
+/** The frame on screen, when what is around it changes. */
+describe("Cull's place", () => {
+  beforeEach(() => {
+    Element.prototype.scrollTo = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is kept when the strip or the order changes, or goes to the next frame there", async () => {
+    const photos = [{ ...photo(1), flag: 1 }, { ...photo(2), flag: 1 }, photo(3), { ...photo(4), sharpness: 900 }] as Photo[];
+    useStore.setState({ photos, searchResults: null, cullSuggest: false, cullSession: null, cullSort: "capture" });
+    await act(async () => void render(<CullWorkspace />));
+    const shown = () => screen.getByText(/^· p\d\.arw$/).textContent;
+    const click = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+    for (let i = 0; i < 2; i++) await act(async () => void fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    expect(shown()).toBe("· p3.arw");
+    await click("To review");
+    expect(shown()).toBe("· p3.arw");
+    await click("Sharpest");
+    expect(shown()).toBe("· p3.arw");
+    await click("Capture");
+    await click("All");
+    await act(async () => void fireEvent.keyDown(document.body, { key: "ArrowLeft" }));
+    expect(shown()).toBe("· p2.arw");
+    await click("To review");
+    expect(shown()).toBe("· p3.arw");
+  });
+});
+
 /** What Cull says when there is no frame to show. */
 describe("Cull with nothing to show", () => {
   beforeEach(() => {
