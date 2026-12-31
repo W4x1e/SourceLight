@@ -34,7 +34,7 @@ export type ActionId =
   | "open-palette" | "mode-browse" | "mode-cull" | "mode-places" | "mode-people" | "focus-search"
   | "add-folder" | "import-card" | "export-selected" | "open-settings" | "show-activity" | "close-view"
   | "toggle-fullscreen"
-  | "copy-image"
+  | "copy-image" | "delete-photo"
   | "toggle-peaking" | "cycle-grid";
 
 export interface ActionDef {
@@ -146,6 +146,9 @@ export const ACTIONS: ActionDef[] = [
   { id: "people-same", label: "shell.keymap.action.peopleSame", group: "shell.keymap.group.people", contexts: ["people"], def: "y" },
   { id: "people-different", label: "shell.keymap.action.peopleDifferent", group: "shell.keymap.group.people", contexts: ["people"], def: "n" },
   { id: "people-skip", label: "shell.keymap.action.peopleSkip", group: "shell.keymap.group.people", contexts: ["people"], def: "s" },
+  // Always asks first. A Mac's own key for it is ⌘⌫, which a plain ⌫ is one
+  // slip from. Last, so a key someone already gave another action stays that.
+  { id: "delete-photo", label: "shell.keymap.action.deletePhoto", group: "shell.keymap.group.navigation", contexts: ["library", "lightbox"], def: MAC ? "mod+backspace" : "delete" },
 ];
 
 export const DEFAULT_KEYMAP: Record<ActionId, string> = Object.fromEntries(
@@ -237,6 +240,7 @@ const KEY_LABEL: Record<string, () => string> = {
   arrowleft: () => "←", arrowright: () => "→", arrowup: () => "↑", arrowdown: () => "↓",
   escape: () => t("shell.keymap.key.escape"), space: () => t("shell.keymap.key.space"),
   "\\": () => "\\", enter: () => t("shell.keymap.key.enter"),
+  delete: () => t("shell.keymap.key.delete"), backspace: () => "⌫",
 };
 
 /** Human-readable form of a combo, for the settings UI and tooltips. */

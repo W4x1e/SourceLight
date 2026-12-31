@@ -173,7 +173,8 @@ export default function Lightbox() {
       else if (action === "copy-image") {
         if (textIsSelected()) return;
         void useStore.getState().copyImage(photo.id);
-      } else if (action === "toggle-zoom") zoomRef.current?.toggle();
+      } else if (action === "delete-photo") void deletePhotos([photo]);
+      else if (action === "toggle-zoom") zoomRef.current?.toggle();
       else if (action === "toggle-peaking") useStore.getState().togglePeaking("lightbox");
       else if (action === "cycle-grid") useStore.getState().cycleGrid("lightbox");
       else if (action.startsWith("rate-")) applyVerdict(photo.id, { rating: Number(action.slice(5)) });
@@ -187,7 +188,7 @@ export default function Lightbox() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, photos.length, photo, onClose, onIndexChange, applyVerdict, openDevelop]);
+  }, [index, photos.length, photo, onClose, onIndexChange, applyVerdict, openDevelop, deletePhotos]);
 
   // Tab stays in the Lightbox, and focus goes back to the grid on close.
   const rootRef = useRef<HTMLDivElement>(null);
