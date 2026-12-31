@@ -366,6 +366,8 @@ export default function Grid({
                       // A photo the computer has no thumbnail for yet, or one
                       // not fetched while offline, stays an empty tile.
                       onError={(e) => (e.currentTarget.style.visibility = "hidden")}
+                      // Its thumbnail made since, or another photo here now.
+                      onLoad={(e) => (e.currentTarget.style.visibility = "")}
                     />
                     {chosenAt?.(i) && (
                       <span className="pointer-events-none absolute inset-0 border-2 border-accent">

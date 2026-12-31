@@ -100,15 +100,18 @@ export default function Loupe({
   const [sharp, setSharp] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  // A new photo starts unzoomed, on its thumbnail.
+  // A new photo starts unzoomed, on its thumbnail. By its image: the same
+  // photo can move to another place in the list as others come and go.
   useEffect(() => {
-    setSharp(false);
-    setFailed(false);
     aspect.current = null;
     shown.current = { zoom: 1, pan: ORIGIN };
     setView(shown.current);
     setDrag(ORIGIN);
-  }, [index]);
+  }, [thumb]);
+  useEffect(() => {
+    setSharp(false);
+    setFailed(false);
+  }, [thumb, preview]);
 
   const go = (delta: number) => {
     const next = index + delta;

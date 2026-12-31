@@ -19,6 +19,7 @@ import Editor from "./Editor";
 import Grid from "./Grid";
 import { refusalText, SyncButton, syncedText, useLink, type Conn } from "./link";
 import Loupe, { type Verdict } from "./Loupe";
+import { useKeepOpen } from "./useKeepOpen";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, StatusDot, useScreen } from "./ui";
 
 /** The scroll test's size, when no computer is paired (thumbs.rs). */
@@ -247,6 +248,8 @@ export default function Library({
     if (!newestFirst && !found?.ranked) list = [...list].reverse();
     return list;
   }, [tiles, found, view, newestFirst, kept]);
+  const shownIds = useMemo(() => shown?.map((tile) => tile[0]) ?? null, [shown]);
+  useKeepOpen({ open: real ? open : null, ids: shownIds, moveTo: setOpen, letGo, paused: editing !== null });
   // How many photos each view has, for its menu.
   const viewCounts = useMemo(() => {
     const counts = Object.fromEntries(VIEWS.map((v) => [v, 0])) as Record<View, number>;

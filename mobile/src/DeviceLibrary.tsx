@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatNumber, t } from "../../src/i18n";
 import { Icon } from "../../src/lib/icons";
 import {
@@ -17,6 +17,7 @@ import Editor from "./Editor";
 import Grid from "./Grid";
 import { SyncButton, useLink } from "./link";
 import Loupe, { EditButton } from "./Loupe";
+import { useKeepOpen } from "./useKeepOpen";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, useScreen } from "./ui";
 
 /**
@@ -251,6 +252,15 @@ export default function DeviceLibrary({
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+
+  const photoIds = useMemo(() => photos?.map((p) => p[0]) ?? null, [photos]);
+  useKeepOpen({
+    open,
+    ids: photoIds,
+    moveTo: setOpen,
+    letGo: () => loupeAt.current !== null && backPast(loupeAt.current),
+    paused: editing !== null,
+  });
 
   const count = photos?.length ?? 0;
   // With a keyboard: the arrows step through the photos, and Esc closes.
