@@ -1580,6 +1580,34 @@ mod tests {
         assert_eq!(path_of(&conn, 2), b.to_string_lossy());
     }
 
+    /// While a scan is still adding photos they are in their folder already:
+    /// the menu offers to forget the ones in none.
+    #[test]
+    fn a_photo_is_in_its_library_folder_as_soon_as_it_is_added() {
+        let root = scratch("filed");
+        let mut conn = db::open_memory().unwrap();
+        let folder = root.join("Photos");
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = db::add_library_folder(&mut conn, &folder.to_string_lossy()).unwrap();
+        // Beside it, and not in it.
+        db::add_library_folder(&mut conn, &root.join("Pho").to_string_lossy()).unwrap();
+        image::RgbImage::new(64, 48)
+            .save(folder.join("a.png"))
+            .unwrap();
+        scan_library(
+            &mut conn,
+            &folder,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
+        let filed: Option<i32> = conn
+            .query_row("SELECT folder_id FROM photos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(filed, Some(id));
+    }
+
     /// The pinned hash is the one every catalogue already holds: the
     /// values below are what std's `DefaultHasher` gave for these inputs when
     /// the hash was pinned, so a stored `file_hash` still matches.

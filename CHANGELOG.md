@@ -580,6 +580,8 @@ and refuses to draft a release without one.
 - Duplicates and the culling suggestions open sooner in a library full of bursts.
 - Changing the keywords, places, captions or collections of thousands of photos
   at once no longer freezes the window.
+- The Library menu no longer says photos a scan is still adding are in no library
+  folder, with a button to forget them.
 
 ## [0.2.1] - 2026-10-02
 

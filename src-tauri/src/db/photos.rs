@@ -225,9 +225,15 @@ pub fn upsert_photo_keeping(
                              aperture, shutter, focal_length, width, height, orientation,
                              thumb_path, preview_path, sharpness, indexed_at, variant,
                              lat, lon, gps_read, brightness, file_size, file_mtime,
-                             colours_read)
+                             colours_read, folder_id)
+         -- In its library folder from the first: filed only once the scan
+         -- ended, the Library menu offered to forget the photos it was adding.
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,0,?18,?19,1,?20,
-                 ?21,?22,1)
+                 ?21,?22,1,
+                 (SELECT id FROM library_folders f
+                   WHERE substr(?1, 1, length(f.path)) = f.path
+                     AND (substr(?1, length(f.path) + 1, 1) IN ('\\', '/')
+                          OR substr(f.path, -1) IN ('\\', '/'))))
          ON CONFLICT(path, variant) DO UPDATE SET
             file_size = excluded.file_size,
             file_mtime = excluded.file_mtime,
