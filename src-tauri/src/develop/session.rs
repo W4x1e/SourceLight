@@ -1013,7 +1013,9 @@ impl DevelopState {
                 .render_to_pixels(&self.gpu, &open.session, &measurement, w, h)?;
         let mut target = current.clone();
         auto::auto_tone(&auto::stats_from_pixels(&pixels)).apply_to(&mut target);
-        auto::auto_wb(&auto::wb_stats_from_pixels(&pixels)).apply_to(&mut target);
+        if let Some(wb) = auto::auto_wb(&auto::wb_stats_from_pixels(&pixels)) {
+            wb.apply_to(&mut target);
+        }
         Ok(target)
     }
 
@@ -1139,7 +1141,9 @@ impl DevelopState {
                     .render_to_pixels(&self.gpu, &open.session, &measurement, w, h)?;
             let stats = auto::wb_stats_from_pixels(&pixels);
             let mut target = current.clone();
-            auto::auto_wb(&stats).apply_to(&mut target);
+            if let Some(wb) = auto::auto_wb(&stats) {
+                wb.apply_to(&mut target);
+            }
             target
         };
         self.apply("Auto WB", target)

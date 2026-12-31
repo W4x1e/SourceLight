@@ -563,6 +563,16 @@ and refuses to draft a release without one.
 - A backup file that isn't a SourceLight catalogue is refused before anything is
   replaced.
 - The phone app's key and its copy of the library stay out of Android backups.
+- On a flipped photo, Rotate and Straighten turn it the way they say. They ran
+  backwards.
+- A diagonal gradient mask stays put when a crop changes the photo's shape. It
+  swung round to another angle.
+- Auto and Auto white balance leave your own white balance alone on a photo with
+  nothing grey to judge by. They set it back to zero.
+- A logo watermark keeps its colours in Display P3 and Adobe RGB exports, and has
+  no dark line round its edge.
+- LUTs exported from DaVinci Resolve can be imported. A line it writes in them
+  was not understood.
 
 ## [0.2.1] - 2026-10-02
 

@@ -128,7 +128,9 @@ fn main() -> anyhow::Result<()> {
         let px = pipeline.render_to_pixels(&gpu, &session, &measurement, w, h)?;
         let mut base = EditStack::default();
         auto::auto_tone(&auto::stats_from_pixels(&px)).apply_to(&mut base);
-        auto::auto_wb(&auto::wb_stats_from_pixels(&px)).apply_to(&mut base);
+        if let Some(wb) = auto::auto_wb(&auto::wb_stats_from_pixels(&px)) {
+            wb.apply_to(&mut base);
+        }
 
         let bare = render(&base)?;
         for (sheet, (_, ids)) in sheets.iter().enumerate() {

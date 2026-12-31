@@ -545,7 +545,11 @@ pub async fn edit_auto(
         let mut target = stack;
         match kind {
             Auto::Tone => auto::auto_tone(&auto::stats_from_pixels(&pixels)).apply_to(&mut target),
-            Auto::Wb => auto::auto_wb(&auto::wb_stats_from_pixels(&pixels)).apply_to(&mut target),
+            Auto::Wb => {
+                if let Some(wb) = auto::auto_wb(&auto::wb_stats_from_pixels(&pixels)) {
+                    wb.apply_to(&mut target);
+                }
+            }
         }
         Ok(target)
     })

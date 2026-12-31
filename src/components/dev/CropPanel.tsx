@@ -1,5 +1,6 @@
 import { Icon, type IconName } from "../../lib/icons";
 import { t } from "../../i18n";
+import { seenAngle, turnedBy } from "../../lib/cropView";
 import { ASPECT_PRESETS, type Stack } from "../../types";
 import NumberSlider from "../NumberSlider";
 
@@ -101,10 +102,10 @@ export default function CropPanel({
       <div className="section-label px-0">{t("tools.crop.rotateFlip")}</div>
       <div className="mb-3 seg-group">
         {turn("rotate-left", t("tools.crop.rotateLeftTitle"), t("tools.crop.rotateLeft"), () =>
-          onGeometry({ quarterTurns: (geometry.quarterTurns + 3) % 4 }, t("tools.crop.history.rotateLeft")),
+          onGeometry({ quarterTurns: turnedBy(geometry, -1) }, t("tools.crop.history.rotateLeft")),
         )}
         {turn("rotate-right", t("tools.crop.rotateRightTitle"), t("tools.crop.rotateRight"), () =>
-          onGeometry({ quarterTurns: (geometry.quarterTurns + 1) % 4 }, t("tools.crop.history.rotateRight")),
+          onGeometry({ quarterTurns: turnedBy(geometry, 1) }, t("tools.crop.history.rotateRight")),
         )}
         {turn(
           "flip",
@@ -117,13 +118,13 @@ export default function CropPanel({
 
       <NumberSlider
         label={t("tools.crop.straighten")}
-        value={geometry.straighten}
+        value={seenAngle(geometry, geometry.straighten)}
         min={-15}
         max={15}
         step={0.1}
         precision={1}
         suffix="°"
-        onChange={onStraighten}
+        onChange={(v) => onStraighten(seenAngle(geometry, v))}
         onCommit={onStraightenCommit}
       />
 
