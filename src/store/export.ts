@@ -34,12 +34,11 @@ export interface ExportSlice {
   finishExportJob: (summary: string, outcome?: BatchOutcome) => void;
   dismissExportJob: () => void;
   cancelExportJob: () => Promise<void>;
-  /** Quick batch export of the current selection with sensible JPEG defaults —
-   *  the selection panel's Export action. Picks a destination folder, exports
-   *  each photo through its own saved edits, and drives the export queue. Deeper
-   *  options (format, size, watermark) still live in Develop's export dialog. */
+  /** Opens the export dialog for these photos, or without any for what is on
+   *  screen: Develop's photo (in its own dialog), the Lightbox's, Compare's,
+   *  Cull's, else the selection. */
   exportSelection: (ids?: number[]) => Promise<void>;
-  /** The export dialog for the selection, outside Develop. */
+  /** The export dialog outside Develop. */
   showExport: boolean;
   setShowExport: (v: boolean) => void;
   /** What that dialog exports, when it isn't the selection. */

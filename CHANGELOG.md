@@ -549,8 +549,8 @@ and refuses to draft a release without one.
   Mac shows its progress on the photo again.
 - The cross on a keyword takes it off all the selected photos, not just one.
 - People: a face in profile on a tilted head no longer helps decide who is who.
-- A panel that runs into an error, such as Settings or Export, closes by itself
-  instead of taking the window with it.
+- A panel that runs into an error, such as Settings or Export, says so and can
+  be closed, instead of taking the window with it.
 - Sharpening, texture and noise reduction work properly with lens corrections:
   no ghost outlines where distortion is corrected, and no corners brightened
   twice. Sharpening no longer brings back what a spot covered.
