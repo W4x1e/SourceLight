@@ -770,6 +770,56 @@ fn follow_names<'a>(
     Ok(moves.len())
 }
 
+/// Hands a photo that is a JPEG or HEIF to the raw that has turned up beside
+/// it, before the scan reads the raw as a new photo.
+///
+/// The JPEG is the raw's companion from then on and not listed
+/// ([`without_raw_partners`]), so its photo was marked missing with its file
+/// there, and its rating, edits and shoot stayed on it: the raws from a
+/// camera's second card, imported after the JPEGs from its first. Not when the
+/// raw is a photo already, or one that has moved here with work of its own.
+fn follow_raws(
+    conn: &mut Connection,
+    root: &Path,
+    files: &[PathBuf],
+    known: &std::collections::HashMap<String, (String, Option<db::FileStamp>)>,
+    unlisted: &dyn Fn(&str) -> bool,
+) -> Result<usize> {
+    let waiting: std::collections::HashMap<_, &String> = known
+        .keys()
+        .filter(|p| {
+            let path = Path::new(p.as_str());
+            path.starts_with(root) && is_partner(path) && unlisted(p) && path.is_file()
+        })
+        .map(|p| (frame_key(Path::new(p)), p))
+        .collect();
+    if waiting.is_empty() {
+        return Ok(0);
+    }
+    let mut taken = std::collections::HashSet::new();
+    let mut moves: Vec<(String, String)> = Vec::new();
+    for raw in files.iter().filter(|p| !crate::raster::is_raster(p)) {
+        let to = raw.to_string_lossy().to_string();
+        let Some(from) = waiting.get(&frame_key(raw)) else {
+            continue;
+        };
+        if known.contains_key(&to) || taken.contains(from) {
+            continue;
+        }
+        let Ok(hash) = quick_hash(raw) else {
+            continue;
+        };
+        if db::relink_candidate(conn, &to, &hash, unlisted)?.is_none() {
+            taken.insert(*from);
+            moves.push((from.to_string(), to));
+        }
+    }
+    if !moves.is_empty() {
+        db::rename_photos(conn, &[], &moves)?;
+    }
+    Ok(moves.len())
+}
+
 pub struct ScanCounts {
     pub added: usize,
     pub skipped: usize,
@@ -894,6 +944,11 @@ where
             known = db::known_files(conn)?;
         }
         Err(e) => eprintln!("could not follow photos whose names changed: {e:#}"),
+    }
+    match follow_raws(conn, root, &files, &known, &unlisted) {
+        Ok(0) => {}
+        Ok(_) => known = db::known_files(conn)?,
+        Err(e) => eprintln!("could not give JPEGs' photos to their raws: {e:#}"),
     }
     // Files earlier scans couldn't read.
     let attempts = db::scan_attempts(conn)?;
@@ -1355,6 +1410,35 @@ mod tests {
             )
             .unwrap();
         assert_eq!((w, h, o), (32, 64, 1));
+    }
+
+    /// JPEGs from one card, rated, then the raws from the camera's other card
+    /// beside them: one photo still, the raw, with the rating.
+    #[test]
+    fn a_raw_arriving_beside_a_known_jpeg_takes_over_its_photo() {
+        let root = scratch("raw-later");
+        let photos = root.join("day");
+        std::fs::create_dir_all(&photos).unwrap();
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 60]))
+            .save(photos.join("DSC00001.JPG"))
+            .unwrap();
+        let mut conn = db::open_memory().unwrap();
+        let cache = root.join("cache");
+        scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        conn.execute("UPDATE photos SET rating = 4", []).unwrap();
+
+        fake_raw(&photos.join("DSC00001.ARW"));
+        let counts =
+            scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        assert_eq!(counts.missing, 0);
+        let rows: Vec<(String, i64)> = conn
+            .prepare("SELECT filename, rating FROM photos")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows, [("DSC00001.ARW".to_string(), 4)]);
     }
 
     /// The commonest thing anyone does to a photo folder: rename it in

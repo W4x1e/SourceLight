@@ -694,6 +694,9 @@ and refuses to draft a release without one.
   all were, and that the card could be formatted.
 - Importing the JPEGs from a camera's second card after the raws from its first makes a
   shoot of those photos. It stayed empty, "still scanning", and Cull did nothing.
+- Raws imported after the JPEGs of the same shots, from a camera's other card, take over
+  their photos, with the ratings, edits and shoot. The JPEGs' photos were marked missing
+  with their files there, and the raws came in unrated.
 
 ## [0.2.1] - 2026-10-02
 
