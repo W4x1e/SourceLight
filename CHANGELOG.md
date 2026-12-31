@@ -589,6 +589,8 @@ and refuses to draft a release without one.
   the photos under it, while the computer is off.
 - The guided tour closes Develop first. Started from there, it pointed at controls
   hidden under it.
+- Quitting while a card is being imported says so when a model is also downloading.
+  It only mentioned the download.
 
 ## [0.2.1] - 2026-10-02
 

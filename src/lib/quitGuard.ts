@@ -27,8 +27,19 @@ export function unfinishedWork(s: ReturnType<typeof useStore.getState>): Confirm
       danger: true,
     };
   }
+  const importing = s.jobs["import"];
+  if (importing) {
+    return {
+      title: t("shell.quit.importTitle"),
+      message: t("shell.quit.importMessage", { current: importing.current, count: importing.total }),
+      confirmLabel: t("shell.quit.confirm"),
+      cancelLabel: t("shell.quit.keepImporting"),
+      danger: true,
+    };
+  }
   // A download starts again from the beginning next time: it used to
-  // be counted among the things that pick up where they stopped.
+  // be counted among the things that pick up where they stopped. Asked about
+  // last: photos left on a card matter more than one.
   const downloading = Object.entries(s.jobs).find(([id, j]) => isDownload(id) && !j.error)?.[1];
   if (downloading) {
     return {
@@ -39,16 +50,6 @@ export function unfinishedWork(s: ReturnType<typeof useStore.getState>): Confirm
       }),
       confirmLabel: t("shell.quit.confirm"),
       cancelLabel: t("shell.quit.keepDownloading"),
-      danger: true,
-    };
-  }
-  const importing = s.jobs["import"];
-  if (importing) {
-    return {
-      title: t("shell.quit.importTitle"),
-      message: t("shell.quit.importMessage", { current: importing.current, count: importing.total }),
-      confirmLabel: t("shell.quit.confirm"),
-      cancelLabel: t("shell.quit.keepImporting"),
       danger: true,
     };
   }
