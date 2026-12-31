@@ -707,17 +707,40 @@ fn our_regions(regions: &[Region]) -> Option<String> {
 /// catalog we do not have.
 const LABELS: [&str; 5] = ["Red", "Yellow", "Green", "Blue", "Purple"];
 
+/// The same five in the app's other languages: Lightroom writes a label
+/// in the language it runs in, so a German one's sidecars say "Rot".
+const LOCAL_LABELS: [&[&str]; 5] = [
+    &["rot", "rouge", "rojo", "レッド", "赤"],
+    &["gelb", "jaune", "amarillo", "イエロー", "黄"],
+    &["grün", "vert", "verde", "グリーン", "緑"],
+    &["blau", "bleu", "azul", "ブルー", "青"],
+    &[
+        "lila",
+        "violett",
+        "violet",
+        "pourpre",
+        "púrpura",
+        "morado",
+        "violeta",
+        "パープル",
+        "紫",
+    ],
+];
+
 /// Maps our colour-label integer to Adobe's string. 0 (or out of range) → none.
 pub fn label_to_string(label: i32) -> Option<&'static str> {
     LABELS.get((label - 1) as usize).copied()
 }
 
-/// Maps an Adobe label string to our integer, case-insensitively. Unknown
-/// strings (a renamed label) return `None` rather than guessing.
+/// Maps an Adobe label string to our integer, case-insensitively and in any of
+/// the app's languages. Unknown strings (a renamed label) return `None` rather
+/// than guessing.
 pub fn label_from_string(s: &str) -> Option<i32> {
+    let name = s.trim().to_lowercase();
     LABELS
         .iter()
-        .position(|l| l.eq_ignore_ascii_case(s.trim()))
+        .zip(LOCAL_LABELS)
+        .position(|(l, local)| l.eq_ignore_ascii_case(&name) || local.contains(&name.as_str()))
         .map(|i| i as i32 + 1)
 }
 
@@ -780,6 +803,9 @@ struct Scan {
     /// The `dc:subject` keywords as the file spells them — case kept, so a
     /// rewrite hands back "Holiday" rather than the "holiday" `meta` holds.
     keywords: Vec<String>,
+    /// The colour label as the file spells it, for a rewrite to hand back:
+    /// the Lightroom that wrote "Rot" doesn't know "Red".
+    label: Option<String>,
     synced: Synced,
     /// A fingerprint of every region the packet has — named or not, faces or
     /// not, which `meta.regions` leaves out — or `None` when it has none.
@@ -923,6 +949,7 @@ impl Scanner {
         } else if n.is(XMP_NS, "Label") {
             if let Some(l) = label_from_string(v) {
                 meta.color_label = Some(l);
+                self.out.label = Some(v.to_string());
             }
         } else if n.is(APP_NS, FLAG) {
             self.flag = flag_from_string(v);
@@ -1338,6 +1365,9 @@ struct Plan<'a> {
     meta: &'a XmpMeta,
     rating: Change<Option<i32>>,
     label: Change<Option<i32>>,
+    /// The label's name to write: the sidecar's own word for that colour if it
+    /// has one, else Adobe's.
+    label_name: Option<String>,
     /// The whole `dc:subject` list to write, or `Keep` to leave the bag alone;
     /// likewise the other lists.
     keywords: Change<Vec<String>>,
@@ -1502,6 +1532,11 @@ impl<'a> Plan<'a> {
             meta,
             rating: owned_change(rating, found.meta.rating, found.synced.rating),
             label: owned_change(label, found.meta.color_label, found.synced.label),
+            label_name: found
+                .label
+                .clone()
+                .filter(|l| label_from_string(l) == label)
+                .or_else(|| label.and_then(label_to_string).map(str::to_string)),
             keywords: merged_list(&found.keywords, &found.synced.keywords, &meta.keywords),
             hierarchy: merged_list(
                 &found.meta.hierarchy,
@@ -1847,10 +1882,8 @@ fn rewrite_description(
         if let Change::Replace(Some(r)) = &plan.rating {
             content.push_str(&format!("{ATTR_SEP}xmp:Rating=\"{}\"", (*r).clamp(0, 5)));
         }
-        if let Change::Replace(Some(l)) = &plan.label {
-            if let Some(l) = label_to_string(*l) {
-                content.push_str(&format!("{ATTR_SEP}xmp:Label=\"{l}\""));
-            }
+        if let (Change::Replace(Some(_)), Some(l)) = (&plan.label, &plan.label_name) {
+            content.push_str(&format!("{ATTR_SEP}xmp:Label=\"{}\"", escape(l)));
         }
         if let Some(f) = plan.meta.flag.and_then(flag_to_string) {
             content.push_str(&format!("{ATTR_SEP}{}=\"{f}\"", app(FLAG)));
@@ -2087,6 +2120,24 @@ pub(crate) mod tests {
              </rdf:RDF>
             </x:xmpmeta>"#;
         assert_eq!(parse(xml).unwrap(), XmpMeta::default());
+    }
+
+    /// A German Lightroom writes "Grün": the label is read, and a write that
+    /// doesn't change it hands the word back, since "Green" means nothing there.
+    #[test]
+    fn a_label_in_another_language_is_read_and_kept() {
+        let sidecar = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Grün"/></rdf:RDF></x:xmpmeta>"#;
+        assert_eq!(parse(sidecar).unwrap().color_label, Some(3));
+        let labelled = |label| XmpMeta {
+            rating: Some(4),
+            color_label: Some(label),
+            ..Default::default()
+        };
+        let same = merge(sidecar, &labelled(3)).unwrap();
+        assert!(same.contains(r#"xmp:Label="Grün""#), "{same}");
+        let changed = merge(sidecar, &labelled(1)).unwrap();
+        assert!(changed.contains(r#"xmp:Label="Red""#), "{changed}");
+        assert!(!changed.contains("Grün"), "{changed}");
     }
 
     /// An unrecognised (renamed) label is dropped rather than guessed.
