@@ -201,4 +201,5 @@ export default {
   "transfer.phone.send": "Enviar al móvil",
   "transfer.phone.sendTitle": "Exportar las fotos seleccionadas con estos ajustes a la galería del móvil",
   "transfer.phone.sent": { one: "{count} foto está lista para tu móvil. Llegará cuando el móvil se conecte.", other: "{count} fotos están listas para tu móvil. Llegarán cuando el móvil se conecte." },
+  "transfer.phone.tooLarge": { one: "{count} foto es demasiado grande para enviarla. Expórtala en JPEG o a menor tamaño.", other: "{count} fotos son demasiado grandes para enviarlas. Expórtalas en JPEG o a menor tamaño." },
 } satisfies Catalogue;

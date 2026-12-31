@@ -598,6 +598,9 @@ and refuses to draft a release without one.
   says which scale hues are on, and that a radial mask's angle is in radians.
 - Undoing pasted Develop settings leaves alone any photo edited again since, in
   Develop or on a phone. That newer edit was lost.
+- A photo over 256 MB sent to or added from a phone no longer stops everything after it
+  from syncing. Send to phone says which can't go, and the phone marks the photo
+  as not added.
 
 ## [0.2.1] - 2026-10-02
 

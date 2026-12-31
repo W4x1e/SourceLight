@@ -299,7 +299,14 @@ pub fn start_outbox_batch(data_dir: &Path) -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-/// Puts what a batch exported into `batch` on the list phones fetch from.
+/// The most one file sent to a phone may be: what the link carries in one
+/// answer. A bigger one ended every sync of the phone where it was asked for.
+const SEND_LIMIT: u64 = 256 * 1024 * 1024;
+#[cfg(feature = "phone-link")]
+const _: () = assert!(SEND_LIMIT == sl_link::MAX_BODY);
+
+/// Puts what a batch exported into `batch` on the list phones fetch from, and
+/// returns how many. A file over [`SEND_LIMIT`] is deleted instead.
 /// Only folders inside the outbox are accepted, so a page cannot offer any
 /// other file on the computer to a phone.
 pub fn queue_outbox_batch(conn: &Connection, data_dir: &Path, batch: &Path) -> Result<u32> {
@@ -323,6 +330,10 @@ pub fn queue_outbox_batch(conn: &Connection, data_dir: &Path, batch: &Path) -> R
             continue;
         }
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if size > SEND_LIMIT {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().into_owned();
         db::outbox_add(conn, &path.to_string_lossy(), &name, size as i64)?;
         queued += 1;
@@ -1766,6 +1777,9 @@ mod tests {
         std::fs::write(batch.join("b.jpg"), b"bb").unwrap();
         std::fs::write(batch.join("a.jpg"), b"a").unwrap();
         std::fs::write(batch.join("notes.txt"), b"not an image").unwrap();
+        // Sparse: only its length is large.
+        let big = std::fs::File::create(batch.join("big.tif")).unwrap();
+        big.set_len(SEND_LIMIT + 1).unwrap();
         assert_eq!(queue_outbox_batch(&conn, &data, &batch).unwrap(), 2);
         let rows = db::outbox(&conn).unwrap();
         let names: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();

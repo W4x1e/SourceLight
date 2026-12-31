@@ -484,10 +484,14 @@ impl Link {
         for photo in waiting {
             let file = dir.join(photo.to_string());
             let stored = app.photos().file(photo, &file).await;
-            let bytes = stored
-                .as_ref()
-                .map_err(|e| e.clone())
-                .and_then(|_| std::fs::read(&file).map_err(|e| e.to_string()));
+            let bytes = stored.as_ref().map_err(|e| e.clone()).and_then(|_| {
+                // The link would refuse it, and every sync would stop here.
+                let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+                if size > sl_link::MAX_BODY {
+                    return Err("This photo is too large to send.".into());
+                }
+                std::fs::read(&file).map_err(|e| e.to_string())
+            });
             let _ = std::fs::remove_file(&file);
             let (stored, bytes) = match (stored, bytes) {
                 (Ok(stored), Ok(bytes)) => (stored, bytes),
@@ -553,6 +557,11 @@ impl Link {
         std::fs::create_dir_all(&incoming).map_err(|e| e.to_string())?;
         let mut saved = 0;
         for file in files {
+            // More than the link carries, from a desktop that still listed it:
+            // asking would end every sync here.
+            if file.size > sl_link::MAX_BODY {
+                continue;
+            }
             let name = file_name(&file.name);
             // Not a photo the gallery takes: nothing to fetch, but off the list.
             if tauri_plugin_gallery::mime_type(&name).is_some() {

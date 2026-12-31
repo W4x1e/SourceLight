@@ -201,4 +201,5 @@ export default {
   "transfer.phone.send": "Ans Handy senden",
   "transfer.phone.sendTitle": "Die ausgewählten Fotos mit diesen Einstellungen in die Galerie Ihres Handys exportieren",
   "transfer.phone.sent": { one: "{count} Foto ist für Ihr Handy bereit. Es kommt an, sobald sich das Handy das nächste Mal verbindet.", other: "{count} Fotos sind für Ihr Handy bereit. Sie kommen an, sobald sich das Handy das nächste Mal verbindet." },
+  "transfer.phone.tooLarge": { one: "{count} Foto ist zu groß zum Senden. Exportieren Sie es als JPEG oder in kleinerer Größe.", other: "{count} Fotos sind zu groß zum Senden. Exportieren Sie sie als JPEG oder in kleinerer Größe." },
 } satisfies Catalogue;
