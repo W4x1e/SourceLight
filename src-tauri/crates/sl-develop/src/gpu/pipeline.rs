@@ -155,6 +155,17 @@ pub struct Pipeline {
     /// (identity) and rewritten only when an active LUT is rendered.
     lut_3d: wgpu::Texture,
     lut_3d_view: wgpu::TextureView,
+    /// The brush and AI masks last drawn, kept for the next render: most
+    /// change only a slider, and drawing thousands of dabs again for each
+    /// step of one is what made it drag on a painted photo.
+    coverage: std::sync::Mutex<Option<Coverage>>,
+}
+
+/// Mask coverage on the GPU, and what it was drawn from.
+struct Coverage {
+    shapes: Vec<crate::develop::mask::MaskShape>,
+    size: (u32, u32),
+    view: wgpu::TextureView,
 }
 
 /// One photo, demosaiced and resident on the GPU.
@@ -1003,6 +1014,7 @@ impl Pipeline {
             channel_lut_view,
             lut_3d,
             lut_3d_view,
+            coverage: std::sync::Mutex::new(None),
         };
         pipeline.upload_lut_3d(
             gpu,
@@ -1982,72 +1994,7 @@ impl Pipeline {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        // Coverage texture array: one layer per brush *or AI* component. Brush
-        // layers are rasterised on the CPU from strokes; AI layers are decoded
-        // from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
-        // layers so the binding matches the shader's indexing; 1x1 when there are
-        // none, so the common case allocates almost nothing. Sized to the frame
-        // aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
-        let coverage_layers = crate::develop::mask::coverage_layers(&stack.masks);
-        let (cw, ch) = if coverage_layers.is_empty() {
-            (1, 1)
-        } else {
-            let (fw, fh) = session.framed_size(stack);
-            fit_within(fw, fh, MASK_COVERAGE_EDGE)
-        };
-        let coverage = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mask coverage"),
-            size: wgpu::Extent3d {
-                width: cw,
-                height: ch,
-                depth_or_array_layers: crate::develop::mask::MAX_COMPONENTS as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (layer, source) in &coverage_layers {
-            let bytes = match source {
-                crate::develop::mask::CoverageSource::Brush(strokes) => {
-                    crate::develop::mask::rasterize(strokes, cw, ch)
-                }
-                crate::develop::mask::CoverageSource::Ai {
-                    data,
-                    width,
-                    height,
-                } => crate::develop::mask::resize_coverage(data, *width, *height, cw, ch),
-            };
-            gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &coverage,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: *layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(cw),
-                    rows_per_image: Some(ch),
-                },
-                wgpu::Extent3d {
-                    width: cw,
-                    height: ch,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        let coverage_view = coverage.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+        let coverage_view = self.coverage_view(gpu, stack, session.framed_size(stack));
 
         // Spot / heal / clone patches, packed with the same framed-UV mapping as
         // the masks so a spot stays pinned to the photo under a zoom.
@@ -2110,6 +2057,85 @@ impl Pipeline {
         });
 
         bind_group
+    }
+
+    /// Coverage texture array: one layer per brush *or AI* component. Brush
+    /// layers are rasterised on the CPU from strokes; AI layers are decoded
+    /// from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
+    /// layers so the binding matches the shader's indexing; 1x1 when there are
+    /// none, so the common case allocates almost nothing. Sized to the frame
+    /// aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
+    fn coverage_view(
+        &self,
+        gpu: &Gpu,
+        stack: &EditStack,
+        (fw, fh): (u32, u32),
+    ) -> wgpu::TextureView {
+        let shapes = crate::develop::mask::coverage_shapes(&stack.masks);
+        let (cw, ch) = if shapes.is_empty() {
+            (1, 1)
+        } else {
+            fit_within(fw, fh, MASK_COVERAGE_EDGE)
+        };
+        let mut kept = self.coverage.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = kept.as_ref() {
+            if c.size == (cw, ch) && c.shapes.iter().eq(shapes.iter().copied()) {
+                return c.view.clone();
+            }
+        }
+        let coverage = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mask coverage"),
+            size: wgpu::Extent3d {
+                width: cw,
+                height: ch,
+                depth_or_array_layers: crate::develop::mask::MAX_COMPONENTS as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (layer, shape) in shapes.iter().enumerate() {
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &coverage,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &crate::develop::mask::coverage_of(shape, cw, ch),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(cw),
+                    rows_per_image: Some(ch),
+                },
+                wgpu::Extent3d {
+                    width: cw,
+                    height: ch,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = coverage.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        // An unmasked photo's is next to nothing to make, and keeping it would
+        // push out the masked one the split view draws beside it.
+        if !shapes.is_empty() {
+            *kept = Some(Coverage {
+                shapes: shapes.into_iter().cloned().collect(),
+                size: (cw, ch),
+                view: view.clone(),
+            });
+        }
+        view
     }
 
     /// A develop pipeline targeting `format`.
