@@ -656,6 +656,35 @@ band is the colour it is named for and each slider moves only hue, chroma or
 lightness; the camera's look profile keeps its own row in the HSV hue it was
 measured in.
 
+### An edit keeps its picture: versions
+
+A saved edit has a `version` (`stack.rs`, `CURRENT_VERSION`), raised when a
+setting comes to mean something else. The renderer reads it, so an edit made
+before a change looks as it did, on the desktop and the phone, and a setting
+pasted from one edit to another brings its own meaning along
+(`EditStack::take_groups`). The list of versions is beside the constant. A
+phone refuses an edit from a version it doesn't know and asks to be updated.
+
+Version 5 is about distortion. Correcting it reads the photo along a curve,
+which for a barrel-shaped photo runs past the edge, and the edge pixels used to
+be stretched over what was missing: up to a quarter of the way out, in the
+corners. Now the picture is scaled so that it just fills the frame with the
+photo's own pixels (`lens::fill_scale`), about the centre, whatever the crop.
+
+What an older edit does when its distortion slider is moved:
+
+- **It had no correction** (version 4, distortion at 0): it fills the frame, as
+  a new edit does. At 0 the two versions show the same picture, so nothing
+  jumps.
+- **It had one:** it goes on as it was, stretched edges and all, so a nudge of
+  the slider never rescales a finished photo. Taking distortion back to 0, or
+  resetting Optics, makes it a new correction from there.
+- **It is from version 1, 2 or 3:** it stays as it was, like everything else in
+  such an edit. Resetting the whole edit on the computer starts a new one.
+
+Masks and spots stay where they are in the frame while distortion moves the
+photo under them, as before, so correct the lens first.
+
 ### One load-bearing detail: uniform alignment
 
 The shader reads its settings from a `Params` **uniform**, a read-only struct

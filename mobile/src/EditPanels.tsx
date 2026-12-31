@@ -16,6 +16,7 @@ import {
   ASPECT_PRESETS,
   BAND_NAMES,
   DEFAULT_STACK,
+  lensPatch,
   GRADE_RANGES,
   type Band8,
   type CurvePt,
@@ -81,7 +82,7 @@ export function restOf(tool: Tool, stack: Stack): Partial<Stack> {
     case "effects":
       return { detail: { ...stack.detail, texture: 0, clarity: 0, dehaze: 0 }, effects: D.effects };
     case "optics":
-      return { lens: D.lens };
+      return lensPatch(stack, D.lens);
     case "crop":
       return { geometry: D.geometry };
     case "presets": {
@@ -445,7 +446,7 @@ export function OpticsPanel({ stack, set }: PanelProps) {
           ["chromatic", "develop.optics.fringing"],
         ] as const
       ).map(([k, label]) => (
-        <Slider key={k} label={t(label)} value={l[k]} min={-1} max={1} step={0.01} format={percent} onChange={(v, now) => set({ lens: { ...l, [k]: v } }, now)} />
+        <Slider key={k} label={t(label)} value={l[k]} min={-1} max={1} step={0.01} format={percent} onChange={(v, now) => set(lensPatch(stack, { ...l, [k]: v }), now)} />
       ))}
     </>
   );

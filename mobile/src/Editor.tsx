@@ -569,7 +569,7 @@ export default function Editor({
    *  lines up with the edit, zoomed or not. */
   const original = () => {
     const s = current();
-    return s ? { version: s.version, geometry: s.geometry } : {};
+    return s ? { version: s.version, geometry: s.geometry, lens: s.lens } : {};
   };
   const compareOn = () => {
     if (!stack || comparing) return;
