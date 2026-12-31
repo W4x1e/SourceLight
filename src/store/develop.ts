@@ -3,7 +3,7 @@ import { errorText } from "../lib/aiReady";
 import type { Group } from "../bindings";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
-import type { DevelopInfo, EditStack, Photo } from "../types";
+import { maskComponents, type DevelopInfo, type EditStack, type Mask, type Photo } from "../types";
 import type { Slice, State } from "./types";
 
 /**
@@ -76,6 +76,22 @@ export function changedFields<T extends Partial<EditStack>>(was: Partial<EditSta
   ) as Partial<T>;
 }
 
+/**
+ * `edited`, a change to the masks `was`, made on `now`: the same masks, carried
+ * to a new framing by an answer that came after the change was begun. One whose
+ * shape the change left alone takes the shape it has now. A turn of the photo
+ * and a mask's slider straight after put every mask back where it was before
+ * the turn.
+ */
+export function masksOnto(edited: Mask[], was: Mask[], now: Mask[]): Mask[] {
+  const rest = (m: Mask) => ({ ...m, components: null });
+  if (same(was, now) || was.length !== now.length || !was.every((m, i) => same(rest(m), rest(now[i]!)))) return edited;
+  return edited.map((m) => {
+    const i = was.findIndex((w) => same(maskComponents(w), maskComponents(m)));
+    return i < 0 ? m : { ...m, components: now[i]!.components };
+  });
+}
+
 /** The photos Develop steps through and shows along its foot: the set it was
  *  opened from — a person or a place in the Lightbox, look-alikes, else the
  *  grid's. */
@@ -133,6 +149,9 @@ export interface DevelopSlice {
    *  or older than what is here: erase and noise reduction answer minutes
    *  after they were asked. */
   setDevelopInfo: (info: DevelopInfo) => void;
+  /** The core has no photo open though one is on screen: its graphics device
+   *  was lost and it began afresh. Opens the photo again. */
+  developLost: () => void;
   /** The photo Develop was last asked to open, which may not be open yet:
    *  stepping goes on from it, and a slower answer for another is dropped. */
   developWanted: number | null;
@@ -211,6 +230,35 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     }
   };
 
+  /** The photo being opened again after the core let go of it. */
+  let reopening: Promise<void> | null = null;
+  const reopen = (photoId: number): Promise<void> => {
+    reopening ??= api
+      .openDevelop(photoId)
+      .then((info) => get().setDevelopInfo(info))
+      .finally(() => (reopening = null));
+    return reopening;
+  };
+
+  /** Whether the page is on `photoId` and going nowhere else. */
+  const staying = (photoId: number) => {
+    const { develop, developWanted } = get();
+    return opening === null && develop?.photoId === photoId && developWanted === photoId;
+  };
+
+  /** Runs a change on `photoId`. Refused for a photo that is on screen and
+   *  staying there, the core has none open: its graphics device was lost and
+   *  it began afresh. The photo is opened again and the change sent again. */
+  const onPhoto = async <T,>(photoId: number, send: () => Promise<T>): Promise<T> => {
+    try {
+      return await send();
+    } catch (e) {
+      if (!isOtherPhoto(e) || !staying(photoId)) throw e;
+      await reopen(photoId);
+      return send();
+    }
+  };
+
   const open = async (photoId: number) => {
     // The photo asked for last wins: stepping fast asks for several
     // before the first is open, and an answer for one since passed over
@@ -240,6 +288,8 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       developTouched.add(photoId);
       const previous = lastOpened !== null && lastOpened !== photoId ? { previousDevelopId: lastOpened } : {};
       lastOpened = photoId;
+      // Its sliders show the edit as saved, not a change that failed before.
+      unsaved = null;
       set({ develop: opened, lightboxIndex: null, ...previous });
     } catch (e) {
       if (get().developWanted !== photoId || String(e).includes("superseded by a later open")) return;
@@ -275,6 +325,14 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       set({ develop: info });
     },
 
+    developLost: () => {
+      const photoId = get().develop?.photoId;
+      if (photoId === undefined || !staying(photoId)) return;
+      reopen(photoId).catch((e) => {
+        if (staying(photoId)) set({ developError: errorText(e) });
+      });
+    },
+
     developWanted: null,
     openDevelop: (photoId) => {
       const mine = open(photoId);
@@ -286,8 +344,15 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     },
 
     closeDevelop: async () => {
-      const left = get().develop?.photoId;
+      const { develop, searchResults, photos, selected } = get();
+      const left = develop?.photoId;
+      // The grid goes to the photo that was on screen, not the one Develop was
+      // opened on: the next key was for that one, screens away. Several
+      // selected stay so.
+      const here = left != null && (searchResults ?? photos).some((p) => p.id === left);
       set({
+        ...(here ? { focusId: left } : {}),
+        ...(here && selected.size === 1 ? { selected: new Set([left]), anchorId: left } : {}),
         develop: null,
         developError: null,
         developWanted: null,
@@ -320,6 +385,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
             const now =
               shown?.photoId === photoId ? shown.stack : answered?.photoId === photoId ? answered.stack : from.stack;
             const next = { ...now, ...(unsaved?.photoId === photoId ? unsaved.fields : {}), ...changed };
+            if (changed.masks) next.masks = masksOnto(changed.masks, (base ?? from.stack).masks ?? [], now.masks ?? []);
             // A new framing, with the masks and spots as they were: they are
             // carried along with the content. They used to stay put in the
             // frame while the photo moved under them.
@@ -328,7 +394,9 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
               ((next.masks?.length ?? 0) > 0 || (next.spots?.length ?? 0) > 0) &&
               same(next.masks, now.masks) &&
               same(next.spots, now.spots);
-            return reframed ? api.reframeDevelop(photoId, label, next) : api.setDevelopStack(photoId, label, next);
+            return onPhoto(photoId, () =>
+              reframed ? api.reframeDevelop(photoId, label, next) : api.setDevelopStack(photoId, label, next),
+            );
           },
           (info) => show(photoId, info),
         );
@@ -345,7 +413,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       if (photoId === null) return;
       try {
         await inTurn(
-          () => send(photoId),
+          () => onPhoto(photoId, () => send(photoId)),
           (info) => show(photoId, info),
         );
       } catch (e) {
@@ -378,12 +446,12 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
               const dst = restored as Record<string, number>;
               const src = active.before as unknown as Record<string, number>;
               for (const f of AUTO_FIELDS) dst[f] = src[f]!;
-              return api.setDevelopStack(photoId, "Auto off", restored);
+              return onPhoto(photoId, () => api.setDevelopStack(photoId, "Auto off", restored));
             }
             // Otherwise apply (fresh, snapshotting whatever's current — so a manual
             // edit since the last Auto is never discarded, just re-based).
             before = dev.stack;
-            return api.autoAllDevelop(photoId);
+            return onPhoto(photoId, () => api.autoAllDevelop(photoId));
           },
           (info) => {
             if (!info) return;
@@ -423,7 +491,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       try {
         let copy!: DevelopInfo;
         await inTurn(
-          () => api.saveDevelopAsCopy(original, name),
+          () => onPhoto(original, () => api.saveDevelopAsCopy(original, name)),
           (info) => {
             copy = info;
             // The session now follows the copy, so the info that comes back is

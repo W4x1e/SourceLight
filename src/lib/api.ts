@@ -484,8 +484,8 @@ export const api = {
     unwrap(commands.saveDevelopAsCopy(photoId, name)),
   closeDevelop: () => unwrap(commands.closeDevelop()),
   /** Renders at full resolution and writes the file. Returns bytes written. */
-  exportDevelop: (path: string, options: Parameters<typeof commands.exportDevelop>[1]) =>
-    unwrap(commands.exportDevelop(path, options)),
+  exportDevelop: (photoId: number, path: string, options: Parameters<typeof commands.exportDevelop>[2]) =>
+    unwrap(commands.exportDevelop(photoId, path, options)),
   /** The creator and copyright lines every export's metadata carries. */
   getExportRights: () => unwrap(commands.getExportRights()),
   setExportRights: (rights: Parameters<typeof commands.setExportRights>[0]) =>
@@ -517,7 +517,8 @@ export const api = {
   renderDirect: (frame: DirectFrame) => unwrap(commands.renderDirect(frame)),
 
   listPresets: () => unwrap(commands.listPresets()),
-  savePreset: (name: string, groups: Group[]) => unwrap(commands.savePreset(name, groups)),
+  savePreset: (photoId: number, name: string, groups: Group[]) =>
+    unwrap(commands.savePreset(photoId, name, groups)),
   /** The installed creative LUTs (.cube files). */
   listLuts: () => unwrap(commands.listLuts()),
   /** Imports a .cube from a path into the LUTs folder; returns the stored entry.

@@ -2,7 +2,7 @@
 
 use tauri::State;
 
-use super::common::{count, edit_open, ensure_luts_dir, err, luts_dir, with_develop};
+use super::common::{check_open, count, edit_open, ensure_luts_dir, err, luts_dir, with_develop};
 use crate::{db, develop, fsutil, AppState};
 
 /// One installed LUT, as the picker lists it.
@@ -153,6 +153,8 @@ pub(crate) fn import_lut(
         }
     };
 
+    forget_lut(&state, &name);
+
     // File it as it lands. Asking where a LUT belongs at import time is the
     // only moment the user still remembers which pack it came out of.
     let conn = state.conn()?;
@@ -232,7 +234,19 @@ pub(crate) fn delete_lut(state: State<'_, AppState>, name: String) -> Result<(),
     if path.exists() {
         std::fs::remove_file(&path).map_err(err)?;
     }
+    forget_lut(&state, &name);
     Ok(())
+}
+
+/// Has Develop, if it has started, read LUT `name` again. It kept the first
+/// answer for the session, so a new version of a LUT, deleted and imported
+/// again under its name, showed the old one there and exported as the new.
+fn forget_lut(state: &AppState, name: &str) {
+    if let Ok(mut develop) = state.develop.lock() {
+        if let Some(dev) = develop.as_mut() {
+            dev.forget_lut(name);
+        }
+    }
 }
 
 #[tauri::command]
@@ -248,10 +262,14 @@ pub(crate) fn list_presets(state: State<'_, AppState>) -> Result<Vec<db::Preset>
 #[specta::specta]
 pub(crate) fn save_preset(
     state: State<'_, AppState>,
+    photo_id: i32,
     name: String,
     groups: Vec<develop::stack::Group>,
 ) -> Result<i32, String> {
-    let stack = with_develop(&state, |dev| dev.current_stack().map_err(err))?;
+    let stack = with_develop(&state, |dev| {
+        check_open(dev.open_photo_id(), photo_id)?;
+        dev.current_stack().map_err(err)
+    })?;
     let conn = state.conn()?;
     let groups = (!groups.is_empty()).then_some(groups.as_slice());
     db::save_preset(&conn, &name, &stack, groups).map_err(err)

@@ -86,6 +86,12 @@ export function Wheel({
     latest.current = g;
     onChange(g);
   };
+  const release = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    setLive(false);
+    onCommit(latest.current);
+  };
 
   const angle = (grade.hue * Math.PI) / 180;
   const kx = 50 + Math.cos(angle) * grade.saturation * 50;
@@ -140,22 +146,16 @@ export function Wheel({
         onReset(g);
       }}
       onPointerDown={(e) => {
+        // A right-click tinted the photo.
+        if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         dragging.current = true;
         setLive(true);
         emit(fromEvent(e));
       }}
       onPointerMove={(e) => dragging.current && emit(fromEvent(e))}
-      onPointerUp={() => {
-        if (!dragging.current) return;
-        dragging.current = false;
-        setLive(false);
-        onCommit(latest.current);
-      }}
-      onPointerCancel={() => {
-        dragging.current = false;
-        setLive(false);
-      }}
+      onPointerUp={release}
+      onPointerCancel={release}
     >
       {/* A small soft neutral eye at dead centre (zero saturation) — just enough
           to cover where every hue converges, not a grey disc over the wheel. */}

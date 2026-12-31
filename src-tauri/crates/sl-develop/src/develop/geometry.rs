@@ -152,11 +152,15 @@ impl ViewPort {
             (self.width as f32 / zoom / framed.0.max(1) as f32).min(1.0),
             (self.height as f32 / zoom / framed.1.max(1) as f32).min(1.0),
         ];
-        let centre = [
-            self.centre[0].clamp(extent[0] / 2.0, 1.0 - extent[0] / 2.0),
-            self.centre[1].clamp(extent[1] / 2.0, 1.0 - extent[1] / 2.0),
-        ];
-        (extent, centre)
+        // Panned by whole screen pixels: at 100% a view a fraction of a pixel
+        // off drew every pixel as a mix of two, and looked soft.
+        let centre = |axis: usize, frame: u32| {
+            let half = extent[axis] / 2.0;
+            let drawn = frame.max(1) as f32 * zoom;
+            let edge = ((self.centre[axis] - half) * drawn).round() / drawn;
+            (edge + half).clamp(half, 1.0 - half)
+        };
+        (extent, [centre(0, framed.0), centre(1, framed.1)])
     }
 }
 
@@ -187,6 +191,11 @@ impl CropTransform {
     }
 }
 
+/// `part` of a side `size` pixels long, in whole pixels.
+fn whole(part: f32, size: u32) -> u32 {
+    ((size as f32 * part).round() as u32).max(1)
+}
+
 impl Geometry {
     pub fn is_identity(&self) -> bool {
         *self == Self::default()
@@ -205,12 +214,38 @@ impl Geometry {
     /// be adjusted without the framing jumping around underneath it.
     pub fn output_size(&self, width: u32, height: u32) -> (u32, u32) {
         let crop = self.crop.sanitised();
-        let w = ((width as f32 * crop.width).round() as u32).max(1);
-        let h = ((height as f32 * crop.height).round() as u32).max(1);
+        let w = whole(crop.width, width);
+        let h = whole(crop.height, height);
         if self.turns() % 2 == 1 {
             (h, w)
         } else {
             (w, h)
+        }
+    }
+
+    /// The crop moved onto whole pixels of the photo, the size
+    /// [`Self::output_size`] gives it, so each pixel kept is one of the photo's
+    /// own. A crop drawn by hand starts part-way into a pixel, and every one
+    /// kept came out as a mix of its neighbours. Left as drawn once
+    /// straightened, which resamples the photo anyway.
+    fn on_pixels(&self, width: u32, height: u32) -> CropRect {
+        let crop = self.crop.sanitised();
+        if self.straighten != 0.0 {
+            return crop;
+        }
+        let axis = |start: f32, extent: f32, size: u32| {
+            let size = size.max(1);
+            let kept = whole(extent, size);
+            let from = ((start * size as f32).round() as u32).min(size.saturating_sub(kept));
+            (from as f32 / size as f32, kept as f32 / size as f32)
+        };
+        let (x, w) = axis(crop.x, crop.width, width);
+        let (y, h) = axis(crop.y, crop.height, height);
+        CropRect {
+            x,
+            y,
+            width: w,
+            height: h,
         }
     }
 
@@ -220,7 +255,7 @@ impl Geometry {
     /// rotation in normalised coordinates shears unless the aspect ratio is
     /// undone first and reapplied after.
     pub fn transform(&self, width: u32, height: u32) -> CropTransform {
-        let crop = self.crop.sanitised();
+        let crop = self.on_pixels(width, height);
         let (w, h) = (width.max(1) as f32, height.max(1) as f32);
 
         // Output extent in oriented-frame *pixels*, before rotation. An odd

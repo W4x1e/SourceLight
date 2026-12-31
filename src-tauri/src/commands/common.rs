@@ -133,6 +133,7 @@ pub(crate) fn with_develop<T>(
     // Develop call then failed until a restart. The state it left is
     // dropped — outside the lock, since dropping a direct surface waits on
     // the GPU — and made afresh below: the edits are in the catalogue.
+    let mut histories = Vec::new();
     let mut guard = match state.develop.lock() {
         Ok(guard) => guard,
         Err(poisoned) => {
@@ -150,7 +151,13 @@ pub(crate) fn with_develop<T>(
     // draw again either: made afresh too, on a new device.
     if guard.as_ref().is_some_and(|dev| dev.gpu().is_lost()) {
         eprintln!("develop: the graphics device was lost; starting the editor afresh");
-        let broken = guard.take();
+        let mut broken = guard.take();
+        // The page opens its photo again when it finds none open, and Undo
+        // still has its steps.
+        histories = broken
+            .as_mut()
+            .map(|dev| dev.take_histories())
+            .unwrap_or_default();
         drop(guard);
         drop(broken);
         guard = state.develop.lock().map_err(|_| "develop state poisoned")?;
@@ -160,6 +167,7 @@ pub(crate) fn with_develop<T>(
         let mut created = develop::DevelopState::new(presenter).map_err(err)?;
         created.set_luts_dir(ensure_luts_dir(state));
         created.set_fills_dir(fills_dir(state));
+        created.set_histories(histories);
         eprintln!("develop: {}", created.describe());
         *guard = Some(created);
     }

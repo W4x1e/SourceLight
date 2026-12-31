@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use super::common::{count, data_dir, err, fills_dir, luts_dir, with_develop};
+use super::common::{check_open, count, data_dir, err, fills_dir, luts_dir, with_develop};
 #[cfg(feature = "ai")]
 use super::masks::denoise_engine;
 use super::masks::ensure_denoised;
@@ -78,6 +78,9 @@ pub(crate) async fn drag_photos_out(
 }
 
 /// Renders the open photo at full resolution and writes it to `path`.
+/// Refused unless that is `photo_id`, the one the page named the file for: the
+/// next photo can finish opening while the save dialog is up, and was then
+/// written under the last one's name.
 ///
 /// Runs on a blocking thread: a full-resolution render plus encode takes
 /// hundreds of milliseconds to seconds, and holding the async runtime for that
@@ -86,6 +89,7 @@ pub(crate) async fn drag_photos_out(
 #[specta::specta]
 pub(crate) async fn export_develop(
     app: AppHandle,
+    photo_id: i32,
     path: String,
     options: export::ExportOptions,
 ) -> Result<u32, String> {
@@ -99,16 +103,13 @@ pub(crate) async fn export_develop(
             ..options
         };
 
+        ensure_denoised(&app, &state, photo_id)?;
         // Read before the develop lock is taken, so the two are never held
         // together.
-        let photo_id = with_develop(&state, |dev| Ok(dev.open_photo_id()))?;
-        ensure_denoised(&app, &state)?;
-        let metadata = match photo_id {
-            Some(id) => export::exif::ExportMetadata::load(&state.conn()?, id).map_err(err)?,
-            None => None,
-        };
-        refuse_photo_target(&state.conn()?, &target, photo_id)?;
+        let metadata = export::exif::ExportMetadata::load(&state.conn()?, photo_id).map_err(err)?;
+        refuse_photo_target(&state.conn()?, &target, Some(photo_id))?;
         let bytes = with_develop(&state, |dev| {
+            check_open(dev.open_photo_id(), photo_id)?;
             dev.export(&options, metadata.as_ref()).map_err(err)
         })?;
         // The save dialog has already asked about replacing a file that is
@@ -118,10 +119,8 @@ pub(crate) async fn export_develop(
         })?;
         // A shoot counts its exported picks. A record, not the export:
         // failing to write it doesn't undo the file.
-        if let Some(id) = photo_id {
-            if let Ok(conn) = state.conn() {
-                let _ = db::record_exports(&conn, &[id]);
-            }
+        if let Ok(conn) = state.conn() {
+            let _ = db::record_exports(&conn, &[photo_id]);
         }
         Ok(count(bytes.len()))
     })

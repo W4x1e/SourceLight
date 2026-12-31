@@ -87,12 +87,15 @@ export default function MaskOverlay({
     if (s.type === "radial") {
       const cx = s.cx ?? 0.5;
       const cy = s.cy ?? 0.5;
+      // Along the ellipse's own axes, which a turn or a straighten tilts.
+      const [cos, sin] = [Math.cos(s.angle ?? 0), Math.sin(s.angle ?? 0)];
+      const [dx, dy] = [p.x - cx, p.y - cy];
       if (h === "move") {
         emit({ ...c, shape: { ...s, cx: p.x, cy: p.y } });
       } else if (h === "rx") {
-        emit({ ...c, shape: { ...s, radiusX: Math.max(0.02, Math.abs(p.x - cx)) } });
+        emit({ ...c, shape: { ...s, radiusX: Math.max(0.02, Math.abs(dx * cos + dy * sin)) } });
       } else if (h === "ry") {
-        emit({ ...c, shape: { ...s, radiusY: Math.max(0.02, Math.abs(p.y - cy)) } });
+        emit({ ...c, shape: { ...s, radiusY: Math.max(0.02, Math.abs(dy * cos - dx * sin)) } });
       }
     } else if (s.type === "linear") {
       if (h === "p1") emit({ ...c, shape: { ...s, x1: p.x, y1: p.y } });
@@ -241,7 +244,9 @@ export default function MaskOverlay({
               className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
             >
               {s.type === "radial" ? (
-                <>
+                // Tilted as the render has it. Drawn upright, the outline of a
+                // mask on a photo since turned lay across the mask itself.
+                <g transform={`rotate(${((s.angle ?? 0) * 180) / Math.PI} ${(s.cx ?? 0.5) * 100} ${(s.cy ?? 0.5) * 100})`}>
                   <ellipse
                     cx={(s.cx ?? 0.5) * 100}
                     cy={(s.cy ?? 0.5) * 100}
@@ -263,7 +268,7 @@ export default function MaskOverlay({
                     strokeDasharray="2 2"
                     vectorEffect="non-scaling-stroke"
                   />
-                </>
+                </g>
               ) : (
                 <line
                   x1={(s.x1 ?? 0.2) * 100}
@@ -282,8 +287,16 @@ export default function MaskOverlay({
             {s.type === "radial" ? (
               <>
                 <Grip left={pct(s.cx ?? 0.5)} top={pct(s.cy ?? 0.5)} onDown={(e) => begin(e, "move")} filled />
-                <Grip left={pct((s.cx ?? 0.5) + (s.radiusX ?? 0.25))} top={pct(s.cy ?? 0.5)} onDown={(e) => begin(e, "rx")} />
-                <Grip left={pct(s.cx ?? 0.5)} top={pct((s.cy ?? 0.5) + (s.radiusY ?? 0.25))} onDown={(e) => begin(e, "ry")} />
+                <Grip
+                  left={pct((s.cx ?? 0.5) + (s.radiusX ?? 0.25) * Math.cos(s.angle ?? 0))}
+                  top={pct((s.cy ?? 0.5) + (s.radiusX ?? 0.25) * Math.sin(s.angle ?? 0))}
+                  onDown={(e) => begin(e, "rx")}
+                />
+                <Grip
+                  left={pct((s.cx ?? 0.5) - (s.radiusY ?? 0.25) * Math.sin(s.angle ?? 0))}
+                  top={pct((s.cy ?? 0.5) + (s.radiusY ?? 0.25) * Math.cos(s.angle ?? 0))}
+                  onDown={(e) => begin(e, "ry")}
+                />
               </>
             ) : (
               <>

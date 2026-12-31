@@ -37,6 +37,7 @@ export {
   developSubject,
   editsPending,
   editsSettled,
+  masksOnto,
 } from "./store/develop";
 export { EXTRA_SECTIONS, PAGE, extraGroups, keepingVerdicts } from "./store/library";
 export { SIMILAR_THRESHOLD } from "./store/search";

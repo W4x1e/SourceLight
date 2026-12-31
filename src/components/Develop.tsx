@@ -29,6 +29,7 @@ import {
   developSubject,
   editsPending,
   editsSettled,
+  masksOnto,
 } from "../store";
 import { t, formatList } from "../i18n";
 import type {
@@ -111,6 +112,7 @@ export default function Develop() {
   const commitEdit = useStore((s) => s.adjust);
   const changeEdit = useStore((s) => s.changeEdit);
   const close = useStore((s) => s.closeDevelop);
+  const developLost = useStore((s) => s.developLost);
   const undo = useStore((s) => s.undoDevelop);
   const redo = useStore((s) => s.redoDevelop);
   const toggleAuto = useStore((s) => s.toggleAuto);
@@ -445,6 +447,9 @@ export default function Develop() {
   };
 
   const storePreset = async () => {
+    // The edit on screen now, whatever opens while the preset is named.
+    const photoId = develop?.photoId;
+    if (photoId === undefined) return;
     const answer = await askGroups({
       title: t("develop.preset.saveTitle"),
       message: t("develop.preset.saveMessage"),
@@ -453,7 +458,7 @@ export default function Develop() {
     });
     if (!answer) return;
     await editsSettled();
-    if (!(await attempt(() => api.savePreset(answer.name, answer.groups)))) return;
+    if (!(await attempt(() => api.savePreset(photoId, answer.name, answer.groups)))) return;
     refreshPresets();
     void loadPresetPreviews(); // the list changed — refresh its thumbnails
   };
@@ -891,7 +896,7 @@ export default function Develop() {
   // The direct surface (lib/directCanvas): the photo drawn straight onto the
   // GPU beneath a transparent page, where the platform has it — the split
   // view too, both halves in one frame.
-  const directUp = useDirectSurface(useStore((s) => s.directCanvas));
+  const [directUp, directAgain] = useDirectSurface(useStore((s) => s.directCanvas));
   // Only over a photo: Develop can be up before one has loaded, and a
   // transparent page with nothing drawn beneath it is an empty window.
   const direct = directUp && develop !== null;
@@ -982,6 +987,7 @@ export default function Develop() {
           ? null
           : { zoom: f.zoom, cx: f.cx ?? 0.5, cy: f.cy ?? 0.5, width: f.width, height: f.height },
       ),
+    directAgain,
   );
 
   /** Zooming also re-clamps the pan, since zooming out narrows the legal range. */
@@ -1037,6 +1043,7 @@ export default function Develop() {
     // A slider moved, or a dab painted, since the last commit goes on top. It
     // was thrown away, and letting go then committed the old value.
     const moved = here ? changedFields(draftBase.current, draftRef.current) : {};
+    if (moved.masks) moved.masks = masksOnto(moved.masks, draftBase.current.masks, committed.masks);
     draftPhoto.current = develop.photoId;
     draftBase.current = committed;
     committedDraft.current = committed;
@@ -1597,6 +1604,10 @@ export default function Develop() {
     (k) => k !== "version" && !same(draft[k], DEFAULT_STACK[k]),
   );
 
+  // A turn or crop not answered yet: the masks and spots are not where the
+  // photo will have them, so there is nothing to take hold of until they are.
+  const reframing = editsPending() && !same(draft.geometry, develop.stack.geometry);
+
   // Per-group "modified" flags, for the header dots.
   const nz = (...v: number[]) => v.some((x) => x !== 0);
   const mod = {
@@ -1802,7 +1813,7 @@ export default function Develop() {
               />
             )}
 
-            {masking && selMask && selComp && (
+            {masking && selMask && selComp && !reframing && (
               <MaskOverlay
                 // Masks live in the cropped output's UV; the overlay places that
                 // frame using the live view, so handles track zoom and pan.
@@ -1922,7 +1933,7 @@ export default function Develop() {
               </div>
             )}
 
-            {spotting && !erasing && (
+            {spotting && !erasing && !reframing && (
               <SpotOverlay
                 frameAspect={develop.width / develop.height}
                 spots={spots}
@@ -1983,7 +1994,11 @@ export default function Develop() {
           className="flex shrink-0 flex-col border-l border-line bg-panel"
         >
           <>
-          <Histogram frame={develop.frame} draft={draft === committedDraft.current ? null : draft} />
+          <Histogram
+            frame={develop.frame}
+            draft={draft === committedDraft.current ? null : draft}
+            onNoPhoto={developLost}
+          />
           {/* A JPEG, PNG or TIFF: the camera has already rendered it,
               so blown highlights and blocked shadows are gone for good. */}
           {!develop.fromRaw && (

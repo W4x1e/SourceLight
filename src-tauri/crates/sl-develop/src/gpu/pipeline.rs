@@ -155,6 +155,17 @@ pub struct Pipeline {
     /// (identity) and rewritten only when an active LUT is rendered.
     lut_3d: wgpu::Texture,
     lut_3d_view: wgpu::TextureView,
+    /// The brush and AI masks last drawn, kept for the next render: most
+    /// change only a slider, and drawing thousands of dabs again for each
+    /// step of one is what made it drag on a painted photo.
+    coverage: std::sync::Mutex<Option<Coverage>>,
+}
+
+/// Mask coverage on the GPU, and what it was drawn from.
+struct Coverage {
+    shapes: Vec<crate::develop::mask::MaskShape>,
+    size: (u32, u32),
+    view: wgpu::TextureView,
 }
 
 /// One photo, demosaiced and resident on the GPU.
@@ -1003,6 +1014,7 @@ impl Pipeline {
             channel_lut_view,
             lut_3d,
             lut_3d_view,
+            coverage: std::sync::Mutex::new(None),
         };
         pipeline.upload_lut_3d(
             gpu,
@@ -1852,11 +1864,13 @@ impl Pipeline {
         self.upload_grade_lut(gpu, &stack.grading);
         self.upload_channel_lut(gpu, &stack.channel_lut());
 
-        // Creative look LUT: active only when one is resolved *and* the intensity
-        // is non-zero. Upload its cube when active; otherwise leave the texture as
+        // Creative look LUT: active only when this stack names one, it is
+        // resolved, *and* the intensity is non-zero. The name because the session
+        // keeps the current edit's, and "Before" and Auto's measurement render
+        // other stacks: with none of their own, they came out through it. Upload its cube when active; otherwise leave the texture as
         // it is and pass intensity 0, which makes the shader stage an exact no-op.
         let lut_intensity = match &session.lut_texels {
-            Some(texels) if stack.lut.intensity > 0.0 => {
+            Some(texels) if !stack.lut.name.is_empty() && stack.lut.intensity > 0.0 => {
                 self.upload_lut_3d(gpu, texels);
                 stack.lut.intensity.min(1.0)
             }
@@ -1982,72 +1996,7 @@ impl Pipeline {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        // Coverage texture array: one layer per brush *or AI* component. Brush
-        // layers are rasterised on the CPU from strokes; AI layers are decoded
-        // from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
-        // layers so the binding matches the shader's indexing; 1x1 when there are
-        // none, so the common case allocates almost nothing. Sized to the frame
-        // aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
-        let coverage_layers = crate::develop::mask::coverage_layers(&stack.masks);
-        let (cw, ch) = if coverage_layers.is_empty() {
-            (1, 1)
-        } else {
-            let (fw, fh) = session.framed_size(stack);
-            fit_within(fw, fh, MASK_COVERAGE_EDGE)
-        };
-        let coverage = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mask coverage"),
-            size: wgpu::Extent3d {
-                width: cw,
-                height: ch,
-                depth_or_array_layers: crate::develop::mask::MAX_COMPONENTS as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (layer, source) in &coverage_layers {
-            let bytes = match source {
-                crate::develop::mask::CoverageSource::Brush(strokes) => {
-                    crate::develop::mask::rasterize(strokes, cw, ch)
-                }
-                crate::develop::mask::CoverageSource::Ai {
-                    data,
-                    width,
-                    height,
-                } => crate::develop::mask::resize_coverage(data, *width, *height, cw, ch),
-            };
-            gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &coverage,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: *layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(cw),
-                    rows_per_image: Some(ch),
-                },
-                wgpu::Extent3d {
-                    width: cw,
-                    height: ch,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        let coverage_view = coverage.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+        let coverage_view = self.coverage_view(gpu, stack, session.framed_size(stack));
 
         // Spot / heal / clone patches, packed with the same framed-UV mapping as
         // the masks so a spot stays pinned to the photo under a zoom.
@@ -2110,6 +2059,85 @@ impl Pipeline {
         });
 
         bind_group
+    }
+
+    /// Coverage texture array: one layer per brush *or AI* component. Brush
+    /// layers are rasterised on the CPU from strokes; AI layers are decoded
+    /// from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
+    /// layers so the binding matches the shader's indexing; 1x1 when there are
+    /// none, so the common case allocates almost nothing. Sized to the frame
+    /// aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
+    fn coverage_view(
+        &self,
+        gpu: &Gpu,
+        stack: &EditStack,
+        (fw, fh): (u32, u32),
+    ) -> wgpu::TextureView {
+        let shapes = crate::develop::mask::coverage_shapes(&stack.masks);
+        let (cw, ch) = if shapes.is_empty() {
+            (1, 1)
+        } else {
+            fit_within(fw, fh, MASK_COVERAGE_EDGE)
+        };
+        let mut kept = self.coverage.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = kept.as_ref() {
+            if c.size == (cw, ch) && c.shapes.iter().eq(shapes.iter().copied()) {
+                return c.view.clone();
+            }
+        }
+        let coverage = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mask coverage"),
+            size: wgpu::Extent3d {
+                width: cw,
+                height: ch,
+                depth_or_array_layers: crate::develop::mask::MAX_COMPONENTS as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (layer, shape) in shapes.iter().enumerate() {
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &coverage,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &crate::develop::mask::coverage_of(shape, cw, ch),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(cw),
+                    rows_per_image: Some(ch),
+                },
+                wgpu::Extent3d {
+                    width: cw,
+                    height: ch,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = coverage.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        // An unmasked photo's is next to nothing to make, and keeping it would
+        // push out the masked one the split view draws beside it.
+        if !shapes.is_empty() {
+            *kept = Some(Coverage {
+                shapes: shapes.into_iter().cloned().collect(),
+                size: (cw, ch),
+                view: view.clone(),
+            });
+        }
+        view
     }
 
     /// A develop pipeline targeting `format`.
@@ -4845,6 +4873,127 @@ mod tests {
             1,
             None,
         ))
+    }
+
+    /// At full size every pixel is the photo's own, whole or cropped by hand,
+    /// and panned anywhere at 100%. One-pixel columns are the hardest case: any
+    /// mixing with a neighbour greys both.
+    #[test]
+    fn a_full_size_render_keeps_single_pixels() {
+        use crate::develop::geometry::{CropRect, Geometry};
+        use crate::raster::{Pixels, RenderedImage, Source};
+        let Some(gpu) = gpu() else { return };
+        let (w, h) = (601u32, 401u32);
+        let column = |x: u32| if x % 2 == 0 { 40u8 } else { 200 };
+        let source = Source::Rendered(RenderedImage::new(
+            Pixels::Eight(image::ImageBuffer::from_fn(w, h, |x, _| {
+                image::Rgb([column(x); 3])
+            })),
+            1,
+            None,
+        ));
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline.prepare_source(gpu, &source).expect("prepare");
+        let cropped = EditStack {
+            geometry: Geometry {
+                crop: CropRect {
+                    x: 0.103_7,
+                    y: 0.077_1,
+                    width: 0.613_3,
+                    height: 0.541_9,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let view = ViewPort {
+            zoom: 1.0,
+            centre: [0.432_1, 0.567_8],
+            width: 250,
+            height: 200,
+        };
+        for (name, stack, view) in [
+            ("whole", EditStack::default(), None),
+            ("cropped", cropped, None),
+            ("panned", EditStack::default(), Some(view)),
+        ] {
+            let (fw, fh) = match &view {
+                Some(v) => (v.width, v.height),
+                None => session.framed_size(&stack),
+            };
+            let px = pipeline
+                .render_view(gpu, &session, &stack, fw, fh, view.as_ref(), false)
+                .expect("render");
+            let at = |x: u32| px[(((fh / 2) * fw + x) * 4) as usize];
+            // Which column of the photo the frame starts on does not matter here.
+            let first = u32::from(at(0) > 120);
+            for x in 0..fw {
+                let want = column(x + first);
+                assert!(at(x).abs_diff(want) <= 1, "{name}, column {x}: {}", at(x));
+            }
+        }
+    }
+
+    /// Sharpening in a fitted view adds about what it adds to the full-size
+    /// photo scaled down to it. It was added in full at any size.
+    #[test]
+    fn a_fitted_view_is_no_sharper_than_the_photo_scaled_down() {
+        use crate::raster::{Pixels, RenderedImage, Source};
+        let Some(gpu) = gpu() else { return };
+        let (w, h) = (960u32, 640u32);
+        // Detail at every scale from three pixels up.
+        let source = Source::Rendered(RenderedImage::new(
+            Pixels::Eight(image::ImageBuffer::from_fn(w, h, |x, y| {
+                let waves: f32 = [3.0f32, 7.0, 13.0, 29.0, 61.0]
+                    .iter()
+                    .map(|p| {
+                        let turn = std::f32::consts::TAU / p;
+                        (x as f32 * turn + p).sin() * (y as f32 * turn).cos()
+                    })
+                    .sum();
+                image::Rgb([(110.0 + 14.0 * waves) as u8; 3])
+            })),
+            1,
+            None,
+        ));
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline.prepare_source(gpu, &source).expect("prepare");
+        let render = |sharpen: f32, w: u32, h: u32| {
+            let stack = EditStack {
+                detail: crate::develop::Detail {
+                    sharpen,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            pipeline
+                .render_to_pixels(gpu, &session, &stack, w, h)
+                .expect("render")
+        };
+        let spread = |v: Vec<f64>| {
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            (v.iter().map(|a| (a - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+        };
+        for by in [3u32, 8] {
+            let (fw, fh) = (w / by, h / by);
+            let fitted = |sharpen: f32| {
+                let px = render(sharpen, fw, fh);
+                spread(px.chunks_exact(4).map(|p| p[0] as f64).collect())
+            };
+            let scaled = |sharpen: f32| {
+                let px = render(sharpen, w, h);
+                let mut sums = vec![0.0; (fw * fh) as usize];
+                for y in 0..fh * by {
+                    for x in 0..fw * by {
+                        sums[(y / by * fw + x / by) as usize] +=
+                            px[((y * w + x) * 4) as usize] as f64;
+                    }
+                }
+                spread(sums.iter().map(|s| s / (by * by) as f64).collect())
+            };
+            let gains = (fitted(0.8) / fitted(0.0), scaled(0.8) / scaled(0.0));
+            assert!((gains.0 - gains.1).abs() < 0.08, "at 1/{by}: {gains:?}");
+        }
     }
 
     /// Film grain is as rough across a 3:2 frame as down it. Grain on a

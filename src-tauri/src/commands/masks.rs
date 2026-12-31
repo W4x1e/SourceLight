@@ -6,9 +6,9 @@ use tauri::{AppHandle, Emitter, State};
 
 #[cfg(feature = "ai")]
 use super::common::count;
-use super::common::{ai_models_dir, edit_open, err, with_develop};
 #[cfg(feature = "ai")]
-use super::common::{check_open, persist_develop};
+use super::common::persist_develop;
+use super::common::{ai_models_dir, check_open, edit_open, err, with_develop};
 #[cfg(feature = "ai")]
 use crate::models::ScanProgress;
 #[cfg(feature = "ai")]
@@ -448,11 +448,18 @@ fn run_denoise(
     })
 }
 
-/// Runs AI noise reduction before an export from Develop if the edit asks for
+/// Runs AI noise reduction before an export of `photo_id` from Develop if the edit asks for
 /// it and it has not run this session, so the file matches what the edit says
 /// rather than the undenoised image a reopened photo shows until it is run.
-pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let info = with_develop(state, |dev| dev.info().map_err(err))?;
+pub(crate) fn ensure_denoised(
+    app: &AppHandle,
+    state: &AppState,
+    photo_id: i32,
+) -> Result<(), String> {
+    let info = with_develop(state, |dev| {
+        check_open(dev.open_photo_id(), photo_id)?;
+        dev.info().map_err(err)
+    })?;
     if info.stack.detail.ai_denoise <= 0.0 || info.denoise_ready {
         return Ok(());
     }
@@ -460,7 +467,9 @@ pub(crate) fn ensure_denoised(app: &AppHandle, state: &AppState) -> Result<(), S
     {
         // Develop hears of it, or its panel would still offer "Run now" over
         // a result the export just made.
-        let info = run_denoise(app, state, None, None, false, &|_| Ok(()))?;
+        let info = run_denoise(app, state, None, None, false, &|open| {
+            check_open(open, photo_id)
+        })?;
         let _ = app.emit("develop-updated", info);
         Ok(())
     }

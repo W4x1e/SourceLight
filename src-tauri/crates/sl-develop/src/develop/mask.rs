@@ -690,55 +690,34 @@ pub fn pack_showing(masks: &[Mask], view: [f32; 4], show: Option<u32>) -> MaskUn
     out
 }
 
-/// Where a coverage-texture layer's pixels come from — a rasterised brush, or a
-/// decoded AI bitmap to be resized to the layer's size.
-pub enum CoverageSource<'a> {
-    Brush(&'a [Stroke]),
-    /// Decoded R8 coverage at its own `width`×`height`, to be resized on upload.
-    Ai {
-        data: Vec<u8>,
-        width: u32,
-        height: u32,
-    },
+/// The shapes drawn from a coverage texture (brush + AI), **in the order `pack`
+/// numbers their layers** — so the uniform's layer index and the uploaded
+/// texture layer always agree.
+pub fn coverage_shapes(masks: &[Mask]) -> Vec<&MaskShape> {
+    masks
+        .iter()
+        .take(MAX_MASKS)
+        .flat_map(|m| &m.components)
+        .take(MAX_COMPONENTS)
+        .map(|c| &c.shape)
+        .filter(|s| matches!(s, MaskShape::Brush { .. } | MaskShape::Ai { .. }))
+        .collect()
 }
 
-/// Coverage components (brush + AI) paired with the texture-array layer they were
-/// assigned, **in the same order `pack` assigns layers** — so the uniform's layer
-/// index and the uploaded texture layer always agree. The pipeline turns each
-/// source into an R8 buffer and uploads it.
-pub fn coverage_layers(masks: &[Mask]) -> Vec<(u32, CoverageSource<'_>)> {
-    let mut ci = 0usize;
-    let mut layer = 0u32;
-    let mut out = Vec::new();
-    for m in masks.iter().take(MAX_MASKS) {
-        for comp in &m.components {
-            if ci >= MAX_COMPONENTS {
-                return out;
-            }
-            match &comp.shape {
-                MaskShape::Brush { strokes } => {
-                    out.push((layer, CoverageSource::Brush(strokes.as_slice())));
-                    layer += 1;
-                }
-                MaskShape::Ai {
-                    width, height, rle, ..
-                } => {
-                    out.push((
-                        layer,
-                        CoverageSource::Ai {
-                            data: decode_ai_sized(rle, *width, *height),
-                            width: *width,
-                            height: *height,
-                        },
-                    ));
-                    layer += 1;
-                }
-                _ => {}
-            }
-            ci += 1;
-        }
+/// A shape's coverage at `width`×`height`, R8: a brush's strokes rasterised, an
+/// AI mask's bitmap decoded and resized. Empty for the shapes the shader works
+/// out for itself.
+pub fn coverage_of(shape: &MaskShape, width: u32, height: u32) -> Vec<u8> {
+    match shape {
+        MaskShape::Brush { strokes } => rasterize(strokes, width, height),
+        MaskShape::Ai {
+            width: w,
+            height: h,
+            rle,
+            ..
+        } => resize_coverage(&decode_ai_sized(rle, *w, *h), *w, *h, width, height),
+        _ => Vec::new(),
     }
-    out
 }
 
 /// Run-length encodes an 8-bit coverage buffer: pairs of `[run(1..=255), value]`.
@@ -1000,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn coverage_layers_are_assigned_in_component_order() {
+    fn coverage_shapes_are_listed_in_component_order() {
         let brush = |x: f32| {
             Mask::single(MaskShape::Brush {
                 strokes: vec![Stroke {
@@ -1021,15 +1000,9 @@ mod tests {
         // A radial between coverage components must not consume a layer; brush and
         // AI share the layer counter in component order.
         let masks = vec![brush(0.2), Mask::single(radial()), ai, brush(0.8)];
-        let layers = coverage_layers(&masks);
-        assert_eq!(layers.len(), 3);
-        assert_eq!(layers[0].0, 0, "first brush is layer 0");
-        assert_eq!(layers[1].0, 1, "the AI mask is layer 1, not the radial");
-        assert_eq!(layers[2].0, 2, "second brush is layer 2");
-        assert!(
-            matches!(layers[1].1, CoverageSource::Ai { .. }),
-            "layer 1 is the AI source"
-        );
+        let shapes = coverage_shapes(&masks);
+        let want: Vec<_> = [0, 2, 3].map(|i| &masks[i].components[0].shape).into();
+        assert_eq!(shapes, want);
     }
 
     #[test]
@@ -1275,7 +1248,7 @@ mod tests {
         );
         // A luminance mask claims no coverage layer.
         assert!(
-            coverage_layers(&[Mask::single(MaskShape::Luminance {
+            coverage_shapes(&[Mask::single(MaskShape::Luminance {
                 low: 0.0,
                 high: 1.0,
                 feather: 0.1
@@ -1352,7 +1325,7 @@ mod tests {
             m.components[0].hue_coverage(0.33, 0.8).unwrap() < 1e-4,
             "inverted on-hue is empty"
         );
-        assert!(coverage_layers(std::slice::from_ref(&m)).is_empty());
+        assert!(coverage_shapes(std::slice::from_ref(&m)).is_empty());
     }
 
     #[test]

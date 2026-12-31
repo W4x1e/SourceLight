@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const exportDevelop = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: () => Promise.resolve("/out/a.jpg") }));
+const save = vi.hoisted(() => vi.fn(() => Promise.resolve("/out/a.jpg")));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save }));
 vi.mock("../lib/api", () => ({
   fileUrl: () => "",
   api: { phoneLinkStatus: () => Promise.reject(new Error("none")), exportDevelop },
@@ -27,7 +28,7 @@ const size = () => useStore.getState().exportSettings.size;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useStore.setState({ selected: new Set(), develop: null });
+  useStore.setState({ selected: new Set(), develop: { photoId: 1, width: 600, height: 400 } as never });
 });
 
 describe("the typed long edge", () => {
@@ -58,6 +59,18 @@ it("holds the export while a watermark has no font, instead of leaving it off", 
   expect(screen.getByText(/The watermark needs a font/)).toBeTruthy();
   act(() => useStore.getState().setExportSettings({ wmMode: "none" }));
   expect(button().disabled).toBe(false);
+});
+
+it("exports the photo the file was named for, though the next opens under the save dialog", async () => {
+  save.mockImplementationOnce(async () => {
+    useStore.setState({ develop: { photoId: 2, width: 600, height: 400 } as never });
+    return "/out/a.jpg";
+  });
+  exportDevelop.mockRejectedValueOnce(new Error("another photo is open in Develop now"));
+  await show();
+  fireEvent.click(button());
+  await settle();
+  expect(exportDevelop.mock.lastCall?.[0]).toBe(1);
 });
 
 describe("a failed export", () => {
