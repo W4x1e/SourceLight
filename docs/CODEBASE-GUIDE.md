@@ -678,7 +678,7 @@ What an older edit does when its distortion slider is moved:
   the slider never rescales a finished photo. Taking distortion back to 0, or
   resetting Optics, makes it a new correction from there.
 - **It is from version 1, 2 or 3:** it stays as it was, like everything else in
-  such an edit. Resetting the whole edit starts a new one.
+  such an edit. Resetting the whole edit on the computer starts a new one.
 
 Masks and spots stay where they are in the frame while distortion moves the
 photo under them, as before, so correct the lens first.
