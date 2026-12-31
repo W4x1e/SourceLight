@@ -157,18 +157,22 @@ fn without_the_model(
     Ok(Vec::new())
 }
 
-/// The photos that match a content query by how they look, best first:
-/// ranked within `scope` when there is one, so the relevance cut is relative
-/// to the photos that could be shown, not the whole library. Only what
-/// matches, not the nearest 1,000 whatever they are.
+/// The photos that match a content query by how they look, best first. Only
+/// what matches, not the nearest 1,000 whatever they are.
+///
+/// Within `scope`, a photo matches if it stands out from the photos that could
+/// be shown or from the whole library. By the first alone, a folder that is
+/// all beaches had none that stood out, and "beach" showed one in six of them.
 fn relevant_within(
     mut scores: Vec<(i64, f32)>,
     scope: Option<&std::collections::HashSet<i32>>,
 ) -> Vec<i64> {
+    let mut cut = search::relevance_cut(&scores);
     if let Some(s) = scope {
         scores.retain(|&(id, _)| s.contains(&(id as i32)));
+        cut = cut.min(search::relevance_cut(&scores));
     }
-    search::relevant(scores, SEMANTIC_CANDIDATES)
+    search::best(scores, SEMANTIC_CANDIDATES, cut)
         .into_iter()
         .map(|(id, _)| id)
         .collect()
@@ -675,5 +679,15 @@ mod tests {
         let annas: std::collections::HashSet<i32> = [2001, 2002, 2003, 2004].into();
         let within = relevant_within(scores, Some(&annas));
         assert_eq!(within, vec![2001]);
+    }
+
+    /// A folder that is all beaches shows all of them for "beach".
+    #[test]
+    fn a_filter_of_nothing_but_matches_shows_them_all() {
+        let mut scores: Vec<(i64, f32)> =
+            (1..=60).map(|id| (id, 0.12 + id as f32 * 0.001)).collect();
+        scores.extend((61..=1000).map(|id| (id, 0.02)));
+        let beaches: std::collections::HashSet<i32> = (1..=60).collect();
+        assert_eq!(relevant_within(scores, Some(&beaches)).len(), 60);
     }
 }
