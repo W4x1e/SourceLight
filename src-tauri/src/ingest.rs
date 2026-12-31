@@ -815,12 +815,13 @@ pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64> {
 #[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportOutcome {
-    /// Raw files copied into the library (companions not counted).
+    /// Raw files copied into the library (companions not counted), with all
+    /// that goes with them.
     pub copied: u32,
     /// Raw files skipped because the library already has them.
     pub skipped: u32,
     /// Photos not copied into the library: the card could not be read, or the
-    /// copy failed its check.
+    /// copy failed its check. Or copied, but not the JPEG or sidecar beside it.
     pub failed: Vec<ImportProblem>,
     /// Photos in the library whose backup copy failed.
     pub not_backed_up: Vec<ImportProblem>,
@@ -899,14 +900,21 @@ pub fn run(
             i + 1
         };
         match place(opts, f, seq, &roots[0]) {
-            Ok(dst) => {
+            Ok((dst, companions)) => {
                 if let Some(parent) = dst.parent() {
                     folders.insert(parent.to_string_lossy().to_string());
                 }
                 out.copied_paths.push(dst.to_string_lossy().to_string());
-                out.copied += 1;
+                // Named as failed while its JPEG or sidecar is only on the
+                // card, and in the shoot and on the backup like any other.
+                match companions {
+                    Ok(()) => out.copied += 1,
+                    Err(e) => out
+                        .failed
+                        .push(ImportProblem::new(&f.src, format!("{e:#}"))),
+                }
                 for root in &roots[1..] {
-                    if let Err(e) = place(opts, f, seq, root) {
+                    if let Err(e) = place(opts, f, seq, root).and_then(|(_, c)| c) {
                         out.not_backed_up
                             .push(ImportProblem::new(&f.src, format!("{e:#}")));
                     }
@@ -918,14 +926,37 @@ pub fn run(
         }
         on_progress(i + 1, todo.len());
     }
+    // A photo tried again may be in the library with its JPEG or sidecar still
+    // only on the card. Only then: a JPEG the user deleted from beside its raw
+    // isn't put back by the next import.
+    if only.is_some() {
+        let mut held: std::collections::HashMap<PathBuf, HeldFiles> = Default::default();
+        for f in have.iter().filter(|f| !f.companions.is_empty()) {
+            let dir = target_for(opts, f, 0, &roots[0])
+                .parent()
+                .map_or_else(|| roots[0].clone(), Path::to_path_buf);
+            let there = held
+                .entry(dir)
+                .or_insert_with_key(|dir| quick_hashes_in(dir));
+            let Some(dst) = copy_among(f, there) else {
+                continue;
+            };
+            out.skipped -= 1;
+            match place_companions(f, dst) {
+                Ok(()) => out.copied += 1,
+                Err(e) => out
+                    .failed
+                    .push(ImportProblem::new(&f.src, format!("{e:#}"))),
+            }
+        }
+    }
     // What the library already has goes to the backup too: the report calls
     // a photo safe to format once it is in both, and these were never copied
     // there. One its backup folder already holds — an earlier run's copy,
     // under whatever number it got — is not copied again.
     if roots.len() > 1 {
         let mut backup_numbering = Numbering::default();
-        let mut held: std::collections::HashMap<PathBuf, std::collections::HashSet<String>> =
-            std::collections::HashMap::new();
+        let mut held: std::collections::HashMap<PathBuf, HeldFiles> = Default::default();
         for (i, f) in have.iter().enumerate() {
             if out.stopped || cancel.is_cancelled() {
                 out.stopped = true;
@@ -946,7 +977,11 @@ pub fn run(
                     .or_insert_with(|| quick_hashes_in(&dir));
                 // By the clock as it was too, or every photo went on the
                 // backup a second time after daylight saving began or ended.
-                if already_have(f, &|h| there.contains(h)) {
+                if let Some(dst) = copy_among(f, there) {
+                    if let Err(e) = place_companions(f, dst) {
+                        out.not_backed_up
+                            .push(ImportProblem::new(&f.src, format!("{e:#}")));
+                    }
                     continue;
                 }
                 let seq = if opts.rename.contains("{seq}") {
@@ -954,10 +989,12 @@ pub fn run(
                 } else {
                     0
                 };
-                match place(opts, f, seq, root) {
-                    Ok(_) => {
-                        there.insert(f.hash.clone());
-                    }
+                let placed = place(opts, f, seq, root).and_then(|(dst, companions)| {
+                    there.insert(f.hash.clone(), dst);
+                    companions
+                });
+                match placed {
+                    Ok(()) => {}
                     Err(e) => out
                         .not_backed_up
                         .push(ImportProblem::new(&f.src, format!("{e:#}"))),
@@ -969,26 +1006,64 @@ pub fn run(
     Ok(out)
 }
 
-/// The quick hashes of the files in `dir`, none if it can't be read.
-fn quick_hashes_in(dir: &Path) -> std::collections::HashSet<String> {
+/// The files in `dir` by quick hash, none if it can't be read.
+fn quick_hashes_in(dir: &Path) -> HeldFiles {
     std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .flatten()
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                .filter_map(|e| crate::scan::quick_hash(&e.path()).ok())
+                .filter_map(|e| Some((crate::scan::quick_hash(&e.path()).ok()?, e.path())))
                 .collect()
         })
         .unwrap_or_default()
 }
 
+/// Files in a folder, by quick hash.
+type HeldFiles = std::collections::HashMap<String, PathBuf>;
+
+/// The copy of `f` among `held`, by the clock as it was too, as
+/// [`already_have`] looks for it.
+fn copy_among<'a>(f: &PlannedFile, held: &'a HeldFiles) -> Option<&'a PathBuf> {
+    let found = std::cell::Cell::new(None);
+    already_have(f, &|h| {
+        let at = held.get(h);
+        if at.is_some() {
+            found.set(at);
+        }
+        at.is_some()
+    });
+    found.get()
+}
+
+/// Copies the companions of `f` that aren't beside its copy at `dst` yet.
+/// One that fails doesn't keep the others from being copied.
+fn place_companions(f: &PlannedFile, dst: &Path) -> Result<()> {
+    let mut failed = None;
+    for c in &f.companions {
+        let to = companion_target(&f.src, dst, c);
+        if !to.exists() {
+            if let Err(e) = copy_verified(c, &to) {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
 /// Copies one planned file and its companions under `root`, verified, and
-/// returns where the file landed.
+/// returns where the file landed, and how its companions went: a photo whose
+/// JPEG or sidecar can't be copied is there all the same.
 ///
 /// A file already at its target with the same quick hash is taken as copied
 /// rather than copied again beside itself as `-1`: that is what a
 /// stopped or crashed import leaves, and what a backup finished later finds.
-fn place(opts: &ImportOptions, f: &PlannedFile, seq: usize, root: &Path) -> Result<PathBuf> {
+fn place(
+    opts: &ImportOptions,
+    f: &PlannedFile,
+    seq: usize,
+    root: &Path,
+) -> Result<(PathBuf, Result<()>)> {
     let target = target_for(opts, f, seq, root);
     anyhow::ensure!(
         target.starts_with(root),
@@ -997,20 +1072,17 @@ fn place(opts: &ImportOptions, f: &PlannedFile, seq: usize, root: &Path) -> Resu
         root.display()
     );
     if target.is_file() && crate::scan::quick_hash(&target).ok().as_deref() == Some(&f.hash) {
-        for c in &f.companions {
-            let to = companion_target(&f.src, &target, c);
-            if !to.exists() {
-                copy_verified(c, &to)?;
-            }
-        }
-        return Ok(target);
+        let companions = place_companions(f, &target);
+        return Ok((target, companions));
     }
     let dst = free_path(&target);
     copy_verified(&f.src, &dst)?;
+    let mut companions = Ok(());
     for c in &f.companions {
-        copy_verified(c, &free_path(&companion_target(&f.src, &dst, c)))?;
+        let copied = copy_verified(c, &free_path(&companion_target(&f.src, &dst, c)));
+        companions = companions.and(copied.map(|_| ()));
     }
-    Ok(dst)
+    Ok((dst, companions))
 }
 
 /// What finishing a backup did.
@@ -1565,6 +1637,43 @@ mod tests {
         let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
         assert_eq!((out.copied, out.skipped), (1, 0));
         assert!(out.copied_paths[0].ends_with("DSC00002.ARW"));
+    }
+
+    /// A raw whose JPEG can't be copied is in the library, the shoot and on
+    /// the backup, and named as failed; tried again once the library has it,
+    /// the JPEG goes beside it in both, whatever the raw was renamed to.
+    #[test]
+    fn a_raw_whose_jpeg_failed_gets_it_on_a_retry() {
+        let dir = scratch("companion");
+        let dcim = card(&dir);
+        let (lib, backup) = (dir.join("lib"), dir.join("backup"));
+        let mut o = opts(&dcim, &lib);
+        o.rename = "shoot_{seq}".into();
+        o.backup = Some(backup.to_string_lossy().to_string());
+        let plan = plan(&dcim).unwrap();
+        let jpeg = dcim.join("100MSDCF").join("DSC00001.JPG");
+        std::fs::remove_file(&jpeg).unwrap();
+        let first = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+        assert_eq!((first.copied, first.failed.len()), (2, 1));
+        assert_eq!(first.copied_paths.len(), 3);
+        assert_eq!(
+            (files_under(&lib).len(), files_under(&backup).len()),
+            (4, 4)
+        );
+
+        let known = |_: &str| true;
+        o.only = Some(vec![first.failed[0].path.clone()]);
+        let still = run(&o, &plan, &known, &token(), |_, _| {}).unwrap();
+        assert_eq!((still.failed.len(), still.not_backed_up.len()), (1, 1));
+
+        std::fs::write(&jpeg, "jpeg").unwrap();
+        let again = run(&o, &plan, &known, &token(), |_, _| {}).unwrap();
+        assert_eq!((again.copied, again.skipped, again.failed.len()), (1, 0, 0));
+        for root in [&lib, &backup] {
+            let files = files_under(root);
+            assert_eq!(files.len(), 5, "{files:?}");
+            assert!(files.iter().any(|f| f.ends_with("shoot_0001.JPG")));
+        }
     }
 
     /// A card whose times moved by an hour — a clock change, a laptop in

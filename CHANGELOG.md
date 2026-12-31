@@ -588,6 +588,9 @@ and refuses to draft a release without one.
   analysis.
 - Deleting a photo while its faces are being found no longer leaves them behind
   in People.
+- When an import can't copy the JPEG or sidecar beside a raw, the raw joins the
+  shoot and the backup, and trying again copies what is missing. It called the
+  card safe to format with the JPEG still only there.
 
 ## [0.2.1] - 2026-10-02
 

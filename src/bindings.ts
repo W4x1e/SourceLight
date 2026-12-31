@@ -2404,13 +2404,16 @@ export type ImportOptions = {
  *  `not_reached` ones were never tried because the import was stopped.
  */
 export type ImportOutcome = {
-	/**  Raw files copied into the library (companions not counted). */
+	/**
+	 *  Raw files copied into the library (companions not counted), with all
+	 *  that goes with them.
+	 */
 	copied: number,
 	/**  Raw files skipped because the library already has them. */
 	skipped: number,
 	/**
 	 *  Photos not copied into the library: the card could not be read, or the
-	 *  copy failed its check.
+	 *  copy failed its check. Or copied, but not the JPEG or sidecar beside it.
 	 */
 	failed: ImportProblem[],
 	/**  Photos in the library whose backup copy failed. */
