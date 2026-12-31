@@ -41,19 +41,23 @@ impl LibraryCopies {
         Ok(Self(copies))
     }
 
-    /// Whether a photo with this quick hash is on a drive now, whole. Asked of
+    /// The photo with this quick hash that is on a drive now, whole. Asked of
     /// the drive, not the catalogue: its missing marks are as old as the last
     /// scan, and a folder deleted or a drive unplugged since still read as a
     /// copy, on which the report said the card could be formatted.
-    fn has(&self, hash: &str) -> bool {
-        self.0.get(hash).is_some_and(|copies| {
-            copies.iter().any(|(path, size)| {
-                std::fs::metadata(path).is_ok_and(|md| {
-                    // A size below zero is a mark, not a size (`db::REDERIVE`).
-                    md.is_file() && size.is_none_or(|s| s < 0 || s as u64 == md.len())
-                })
+    fn find(&self, hash: &str) -> Option<PathBuf> {
+        let there = |(path, size): &&(PathBuf, Option<i64>)| {
+            std::fs::metadata(path).is_ok_and(|md| {
+                // A size below zero is a mark, not a size (`db::REDERIVE`).
+                md.is_file() && size.is_none_or(|s| s < 0 || s as u64 == md.len())
             })
-        })
+        };
+        let copies = self.0.get(hash)?;
+        copies.iter().find(there).map(|(path, _)| path.clone())
+    }
+
+    fn has(&self, hash: &str) -> bool {
+        self.find(hash).is_some()
     }
 }
 
@@ -129,7 +133,7 @@ pub(crate) async fn import_run(
         let out = ingest::run(
             &options,
             &plan,
-            &|h| known.has(h),
+            &|h| known.find(h),
             &cancel,
             |done, total| {
                 let _ = emitter.emit(
@@ -152,52 +156,15 @@ pub(crate) async fn import_run(
                 message: String::new(),
             },
         );
-        // Remember the import as a shoot, under its job name, with
-        // what did not make it: the shoot's line keeps saying so after
-        // the dialog is closed. A retry adds to the shoot it is retrying.
+        // Kept past the dialog: the shoot's line goes on saying what did not
+        // make it.
         let mut out = out;
         if let Ok(o) = &mut out {
-            let not_copied = (o.failed.len() + o.unreadable.len() + o.not_reached.len()) as u32;
             let state = shoot_app.state::<AppState>();
             let remembered = state
                 .conn()
                 .map_err(anyhow::Error::msg)
-                .and_then(|mut conn| {
-                    let id = match options.shoot_id {
-                        Some(id) => {
-                            db::add_shoot_files(&mut conn, id, &o.copied_paths)?;
-                            let (_, earlier) = db::shoot_report(&conn, id)?;
-                            let not_backed_up = earlier + o.not_backed_up.len() as u32;
-                            db::set_shoot_report(&conn, id, None, not_copied, not_backed_up)?;
-                            Some(id)
-                        }
-                        None if !o.copied_paths.is_empty() => {
-                            let name = if options.job.trim().is_empty() {
-                                format!("Card import, {}", chrono::Local::now().format("%-d %b %Y"))
-                            } else {
-                                options.job.trim().to_string()
-                            };
-                            let id = db::create_shoot(
-                                &mut conn,
-                                &name,
-                                &options.source,
-                                &options.destination,
-                                &o.copied_paths,
-                            )?;
-                            let not_backed_up = o.not_backed_up.len() as u32;
-                            db::set_shoot_report(
-                                &conn,
-                                id,
-                                backup.as_deref(),
-                                not_copied,
-                                not_backed_up,
-                            )?;
-                            Some(id)
-                        }
-                        None => None,
-                    };
-                    anyhow::Ok(id)
-                });
+                .and_then(|mut conn| remember(&mut conn, &options, backup.as_deref(), &plan, o));
             match remembered {
                 Ok(id) => o.shoot_id = id,
                 Err(e) => eprintln!("the import was not remembered as a shoot: {e:#}"),
@@ -207,6 +174,59 @@ pub(crate) async fn import_run(
     })
     .await
     .map_err(err)?
+}
+
+/// Remembers an import as a shoot, under its job name, with what did not make
+/// it, and returns the shoot. One that adds to a shoot (a retry, "Import the
+/// rest") settles only what it did of what that shoot was waiting for. None
+/// for an import that copied nothing.
+fn remember(
+    conn: &mut rusqlite::Connection,
+    options: &ingest::ImportOptions,
+    backup: Option<&str>,
+    plan: &ingest::Plan,
+    out: &ingest::ImportOutcome,
+) -> anyhow::Result<Option<i32>> {
+    let id = match options.shoot_id {
+        Some(id) => {
+            db::add_shoot_files(conn, id, &out.copied_paths)?;
+            id
+        }
+        None if out.copied_paths.is_empty() => return Ok(None),
+        None => {
+            let name = if options.job.trim().is_empty() {
+                format!("Card import, {}", chrono::Local::now().format("%-d %b %Y"))
+            } else {
+                options.job.trim().to_string()
+            };
+            db::create_shoot(
+                conn,
+                &name,
+                &options.source,
+                &options.destination,
+                &out.copied_paths,
+            )?
+        }
+    };
+    if let Some(b) = backup {
+        db::set_shoot_backup(conn, id, b)?;
+    }
+    let earlier = db::shoot_left(conn, id)?;
+    let missing = ingest::still_on_card(options, plan, out, &earlier);
+    // By the shoot's own backup: a copy on another drive is not on that one,
+    // and nor is a photo imported without a backup this time.
+    let mut unbacked: std::collections::BTreeSet<String> = earlier.unbacked.into_iter().collect();
+    if backup == earlier.backup.as_deref() {
+        for path in &out.backed_up_paths {
+            unbacked.remove(path);
+        }
+    } else if backup.is_none() {
+        unbacked.extend(out.copied_paths.iter().cloned());
+    }
+    unbacked.extend(out.unbacked_paths.iter().cloned());
+    let unbacked: Vec<String> = unbacked.into_iter().collect();
+    db::set_shoot_left(conn, id, &missing, &unbacked, earlier.unnamed)?;
+    Ok(Some(id))
 }
 
 /// Copies a shoot's photos to its backup folder where the import could not:
@@ -266,9 +286,8 @@ pub(crate) async fn finish_shoot_backup(
         );
         let state = app.state::<AppState>();
         let conn = state.conn()?;
-        let (not_copied, _) = db::shoot_report(&conn, id).map_err(err)?;
-        let missing = paths.len() as u32 - out.backed_up;
-        db::set_shoot_report(&conn, id, None, not_copied, missing).map_err(err)?;
+        let unbacked: Vec<String> = out.failed.iter().map(|p| p.path.clone()).collect();
+        db::set_shoot_unbacked(&conn, id, &unbacked).map_err(err)?;
         Ok(out)
     })
     .await
@@ -319,5 +338,104 @@ mod tests {
         assert!(!copies.has("gone"));
         let card = LibraryCopies::read(&conn, &dir).unwrap();
         assert!(!card.has("whole"), "the card's own file is no copy of it");
+    }
+
+    /// Imports `dcim` into `lib` as the command does, short of its events.
+    fn import(
+        conn: &mut rusqlite::Connection,
+        dcim: &Path,
+        lib: &Path,
+        backup: Option<&Path>,
+        shoot_id: Option<i32>,
+    ) -> (ingest::ImportOutcome, Option<i32>) {
+        let options = ingest::ImportOptions {
+            source: dcim.to_string_lossy().to_string(),
+            destination: lib.to_string_lossy().to_string(),
+            folders: String::new(),
+            rename: String::new(),
+            job: String::new(),
+            backup: backup.map(|b| b.to_string_lossy().to_string()),
+            only: None,
+            shoot_id,
+        };
+        let known = LibraryCopies::read(conn, dcim).unwrap();
+        let plan = ingest::plan(dcim).unwrap();
+        let cancel = crate::jobs::Jobs::default().start("import");
+        let find = |h: &str| known.find(h);
+        let out = ingest::run(&options, &plan, &find, &cancel, |_, _| {}).unwrap();
+        let id = remember(conn, &options, options.backup.as_deref(), &plan, &out).unwrap();
+        for path in &out.copied_paths {
+            conn.execute(
+                "INSERT OR IGNORE INTO photos (path, filename, file_hash, indexed_at)
+                 VALUES (?1, 'f.arw', ?2, '2026-01-01')",
+                rusqlite::params![path, crate::scan::quick_hash(Path::new(path)).unwrap()],
+            )
+            .unwrap();
+        }
+        (out, id)
+    }
+
+    fn write(dir: &Path, names: &[&str]) -> PathBuf {
+        let dcim = dir.join("DCIM");
+        std::fs::create_dir_all(&dcim).unwrap();
+        for name in names {
+            std::fs::write(dcim.join(name), format!("{} {name}", dir.display())).unwrap();
+        }
+        dcim
+    }
+
+    /// "Import the rest" with the wrong card in: its photos come in, and the
+    /// shoot still waits for the first card's, a raw's JPEG among them.
+    #[test]
+    fn another_card_does_not_settle_what_the_first_one_left() {
+        let dir = crate::test_support::Scratch::new("shoot-two-cards");
+        let mut conn = db::open_memory().unwrap();
+        let lib = dir.join("lib");
+        let one = write(&dir.join("one"), &["A1.ARW", "A2.ARW", "A2.JPG"]);
+        let two = write(&dir.join("two"), &["B1.ARW"]);
+        // A folder where the JPEG goes, and so no copying it.
+        let in_the_way = lib.join("A2.JPG.part");
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        let (out, id) = import(&mut conn, &one, &lib, None, None);
+        assert_eq!((out.copied, out.failed.len()), (1, 1));
+        let waiting = |conn: &rusqlite::Connection| db::list_shoots(conn, 9).unwrap()[0].not_copied;
+        assert_eq!(waiting(&conn), 1);
+
+        let (out, _) = import(&mut conn, &two, &lib, None, id);
+        assert_eq!((out.copied, out.failed.len()), (1, 0));
+        assert_eq!(waiting(&conn), 1, "the first card's");
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let (out, _) = import(&mut conn, &one, &lib, None, id);
+        assert_eq!((out.copied, out.skipped), (1, 1), "the JPEG, and no more");
+        assert!(lib.join("A2.JPG").is_file());
+        assert_eq!(waiting(&conn), 0);
+    }
+
+    /// Photos the library had before the import and the backup hasn't: the
+    /// shoot counts them, and finishing its backup from its line copies them.
+    #[test]
+    fn a_shoots_backup_covers_photos_the_library_had() {
+        let dir = crate::test_support::Scratch::new("shoot-held");
+        let mut conn = db::open_memory().unwrap();
+        let (older, lib) = (dir.join("older"), dir.join("lib"));
+        let card = write(&dir.join("card"), &["A1.ARW"]);
+        import(&mut conn, &card, &older, None, None);
+        write(&dir.join("card"), &["A2.ARW"]);
+        // A file where the backup folder should be: every copy to it fails.
+        let backup = dir.join("backup");
+        std::fs::write(&backup, "not a folder").unwrap();
+        let (_, id) = import(&mut conn, &card, &lib, Some(&backup), None);
+        let shoot = db::list_shoots(&conn, 9).unwrap().remove(0);
+        assert_eq!((shoot.photos, shoot.not_backed_up), (1, 2));
+
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::create_dir_all(&backup).unwrap();
+        let (to, _, paths) = db::shoot_backup_plan(&conn, id.unwrap()).unwrap();
+        let cancel = crate::jobs::Jobs::default().start("import");
+        let out = ingest::finish_backup(Path::new(&to), &backup, &paths, &cancel, |_, _| {});
+        assert_eq!((out.backed_up, out.failed.len()), (2, 0));
+        assert!(backup.join("A2.ARW").is_file());
+        assert!(backup.join("older").join("A1.ARW").is_file());
     }
 }

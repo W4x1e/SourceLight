@@ -184,6 +184,9 @@ export default function ImportDialog() {
   }, [source, reread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const newFiles = preview ? preview.files - preview.already : 0;
+  // With nothing new there can still be a backup to make of what the library
+  // has, or the JPEG beside a raw that a shoot is waiting for.
+  const nothingToDo = newFiles === 0 && !(preview && preview.files > 0 && (backup || resumeShoot != null));
   const example = useMemo(() => {
     const l = LAYOUTS.find((x) => x.id === layout);
     const folder = (l?.example ?? "").replace("Smith wedding", jobName.trim() || t("transfer.import.exampleJob"));
@@ -235,8 +238,8 @@ export default function ImportDialog() {
               ...out,
               copied: previous.copied + out.copied,
               skipped: previous.skipped,
-              notBackedUp: [...previous.notBackedUp, ...out.notBackedUp],
-              heldNotBackedUp: [...previous.heldNotBackedUp, ...out.heldNotBackedUp],
+              // What was tried again went to the backup too, or is in `out`.
+              notBackedUp: [...previous.notBackedUp.filter((p) => !only?.includes(p.path)), ...out.notBackedUp],
               shootId: out.shootId ?? previous.shootId,
             }
           : out,
@@ -262,21 +265,20 @@ export default function ImportDialog() {
     }
   };
 
-  /** Copies what the import could not to the backup: the shoot's photos from
-   *  the library, and those the library already had, which no shoot of this
-   *  import holds, from the card. */
+  /** Copies what the import could not to the backup: from the library, as its
+   *  shoot remembers it, or from the card when all of it was in the library
+   *  already and there is no shoot. */
   const finishBackup = async () => {
-    if (report?.shootId == null || !source || !destination) return;
+    if (!report || !source || !destination) return;
     setRunning(true);
     setActivity("backup");
     try {
-      const { heldNotBackedUp: held } = report;
-      const b = await api.finishShootBackup(report.shootId);
-      const waiting = report.notBackedUp.filter((p) => held.includes(p.path));
-      setReport({ ...report, notBackedUp: [...b.failed, ...waiting] });
-      void loadShoots();
-      // Stopped, or the drive won't take them: the rest would go the same way.
-      if (held.length === 0 || b.failed.length > 0) return;
+      if (report.shootId != null) {
+        const b = await api.finishShootBackup(report.shootId);
+        setReport({ ...report, notBackedUp: b.failed });
+        void loadShoots();
+        return;
+      }
       const again = await api.importRun({
         source,
         destination,
@@ -284,8 +286,7 @@ export default function ImportDialog() {
         rename: rename ? "{yyyymmdd}_{seq}" : "",
         job: jobName,
         backup,
-        only: held,
-        // Not the shoot's photos, so its line has nothing to hear of them.
+        only: report.notBackedUp.map((p) => p.path),
         shootId: null,
       });
       setReport({
@@ -293,7 +294,7 @@ export default function ImportDialog() {
         failed: [...report.failed, ...again.failed],
         notReached: [...report.notReached, ...again.notReached],
         notBackedUp: again.notBackedUp,
-        heldNotBackedUp: again.heldNotBackedUp,
+        shootId: again.shootId,
       });
     } catch (e) {
       toast(String(e), "error");
@@ -569,7 +570,7 @@ export default function ImportDialog() {
                   {t("transfer.import.retry", { count: notInLibrary(report).length })}
                 </button>
               )}
-              {report.notBackedUp.length > 0 && report.shootId != null && (
+              {report.notBackedUp.length > 0 && (
                 <button onClick={() => void finishBackup()} className="btn-ghost">
                   {t("transfer.import.finishBackup")}
                 </button>
@@ -603,7 +604,7 @@ export default function ImportDialog() {
               <button
                 onClick={() => void start()}
                 className="btn-accent"
-                disabled={!source || !destination || previewing || newFiles === 0 || (!!backup && backupMissing)}
+                disabled={!source || !destination || previewing || nothingToDo || (!!backup && backupMissing)}
               >
                 {backup && backupMissing && newFiles > 0
                   ? t("transfer.import.importNoBackup", { count: newFiles })

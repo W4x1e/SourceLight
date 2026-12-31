@@ -956,6 +956,25 @@ pub(super) const MIGRATIONS: &[&str] = &[
             UPDATE photos SET edited_path = NULL WHERE id = NEW.id;
         END;
         "#,
+    // 54 — which photos a card import left, where 38 kept only how many: the
+    // card's files not in the library, with their quick hash where one could be
+    // read, and the library's not on the backup. By count alone another card
+    // cleared the first one's, and finishing the backup passed over the photos
+    // the library had before the import, which `shoot_files` does not list. A
+    // shoot from before this has its counts and no rows.
+    r#"
+        CREATE TABLE IF NOT EXISTS shoot_missing (
+            shoot_id INTEGER NOT NULL REFERENCES shoots(id) ON DELETE CASCADE,
+            path     TEXT NOT NULL,
+            hash     TEXT,
+            PRIMARY KEY (shoot_id, path)
+        );
+        CREATE TABLE IF NOT EXISTS shoot_unbacked (
+            shoot_id INTEGER NOT NULL REFERENCES shoots(id) ON DELETE CASCADE,
+            path     TEXT NOT NULL,
+            PRIMARY KEY (shoot_id, path)
+        );
+        "#,
 ];
 
 /// Whether a newer build has migrated this catalogue past what this one

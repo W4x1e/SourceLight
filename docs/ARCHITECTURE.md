@@ -376,6 +376,8 @@ erDiagram
     photos ||--o{ faces : "has"
     people ||--o{ faces : "is"
     shoots ||--o{ shoot_files : "imported"
+    shoots ||--o{ shoot_missing : "left on the card"
+    shoots ||--o{ shoot_unbacked : "not on the backup"
     photos ||--o{ exports : "exported"
     photos ||--o| photo_embeddings : "searched by"
     faces ||--o| face_embeddings : "grouped by"

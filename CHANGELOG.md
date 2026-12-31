@@ -716,6 +716,10 @@ and refuses to draft a release without one.
   to format".
 - A phone's IMG_1234.JPG and a camera's IMG_1234 raw imported into one folder stay two
   photos. Only the raw was listed, and the JPEG's rating and edits could move to it.
+- A shoot remembers which photos its import left, not only how many. Import the rest with
+  another card in no longer clears the first card's warning, a JPEG missing beside its raw
+  is fetched, and Finish backup includes photos that were in the library already.
+- A backup can be made of a card whose photos are all in the library. Import stayed off.
 
 ## [0.2.1] - 2026-10-02
 

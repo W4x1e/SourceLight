@@ -57,37 +57,133 @@ pub fn add_shoot_files(conn: &mut Connection, id: i32, paths: &[String]) -> Resu
     Ok(())
 }
 
-/// Records what a shoot's import could not do: photos not in the
-/// library, and photos in it but not on the backup. `backup` is kept when
-/// `None`.
-pub fn set_shoot_report(
-    conn: &Connection,
-    id: i32,
-    backup: Option<&str>,
-    not_copied: u32,
-    not_backed_up: u32,
-) -> Result<()> {
+/// Gives a shoot the folder its photos are backed up to, unless it has one.
+pub fn set_shoot_backup(conn: &Connection, id: i32, backup: &str) -> Result<()> {
     conn.execute(
-        "UPDATE shoots SET backup = COALESCE(?2, backup), not_copied = ?3, not_backed_up = ?4
-          WHERE id = ?1",
-        params![id, backup, not_copied, not_backed_up],
+        "UPDATE shoots SET backup = COALESCE(backup, ?2) WHERE id = ?1",
+        params![id, backup],
     )?;
     Ok(())
 }
 
-/// A shoot's `(not_copied, not_backed_up)` counts.
-pub fn shoot_report(conn: &Connection, id: i32) -> Result<(u32, u32)> {
-    Ok(conn.query_row(
-        "SELECT not_copied, not_backed_up FROM shoots WHERE id = ?1",
+/// A file on a card that is not in the library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardFile {
+    pub path: String,
+    /// Its quick hash; none for one that could not be read, or a folder.
+    pub hash: Option<String>,
+}
+
+/// What a shoot's import could not do.
+#[derive(Debug, Clone, Default)]
+pub struct ShootLeft {
+    /// The card it was imported from, or a folder of it.
+    pub source: String,
+    /// Where its backup goes, if it has one.
+    pub backup: Option<String>,
+    /// Card files not in the library.
+    pub missing: Vec<CardFile>,
+    /// Library photos not on the backup: the shoot's, or ones the library had
+    /// before the import.
+    pub unbacked: Vec<String>,
+    /// How many more are not on the backup, of a shoot from before they were
+    /// named.
+    pub unnamed: u32,
+}
+
+/// What a shoot's import could not do, file by file.
+pub fn shoot_left(conn: &Connection, id: i32) -> Result<ShootLeft> {
+    let missing = conn
+        .prepare("SELECT path, hash FROM shoot_missing WHERE shoot_id = ?1 ORDER BY path")?
+        .query_map(params![id], |r| {
+            Ok(CardFile {
+                path: r.get(0)?,
+                hash: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let unbacked: Vec<String> = conn
+        .prepare("SELECT path FROM shoot_unbacked WHERE shoot_id = ?1 ORDER BY path")?
+        .query_map(params![id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (source, backup, count): (String, Option<String>, u32) = conn.query_row(
+        "SELECT source, backup, not_backed_up FROM shoots WHERE id = ?1",
         params![id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?)
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    Ok(ShootLeft {
+        source,
+        backup,
+        missing,
+        unnamed: count.saturating_sub(unbacked.len() as u32),
+        unbacked,
+    })
+}
+
+/// Records what a shoot's import could not do, in place of what it had: see
+/// [`ShootLeft`].
+pub fn set_shoot_left(
+    conn: &mut Connection,
+    id: i32,
+    missing: &[CardFile],
+    unbacked: &[String],
+    unnamed: u32,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    forget_left(&tx, id)?;
+    for f in missing {
+        tx.prepare_cached(
+            "INSERT OR IGNORE INTO shoot_missing (shoot_id, path, hash) VALUES (?1, ?2, ?3)",
+        )?
+        .execute(params![id, f.path, f.hash])?;
+    }
+    for path in unbacked {
+        tx.prepare_cached("INSERT OR IGNORE INTO shoot_unbacked (shoot_id, path) VALUES (?1, ?2)")?
+            .execute(params![id, path])?;
+    }
+    tx.execute(
+        "UPDATE shoots SET
+            not_copied = (SELECT COUNT(*) FROM shoot_missing WHERE shoot_id = ?1),
+            not_backed_up = ?2 + (SELECT COUNT(*) FROM shoot_unbacked WHERE shoot_id = ?1)
+          WHERE id = ?1",
+        params![id, unnamed],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Records which photos are not on a shoot's backup now that it was finished.
+pub fn set_shoot_unbacked(conn: &Connection, id: i32, unbacked: &[String]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM shoot_unbacked WHERE shoot_id = ?1",
+        params![id],
+    )?;
+    for path in unbacked {
+        tx.prepare_cached("INSERT OR IGNORE INTO shoot_unbacked (shoot_id, path) VALUES (?1, ?2)")?
+            .execute(params![id, path])?;
+    }
+    tx.execute(
+        "UPDATE shoots SET not_backed_up = ?2 WHERE id = ?1",
+        params![id, unbacked.len() as u32],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn forget_left(conn: &Connection, id: i32) -> Result<()> {
+    conn.execute("DELETE FROM shoot_missing WHERE shoot_id = ?1", params![id])?;
+    conn.execute(
+        "DELETE FROM shoot_unbacked WHERE shoot_id = ?1",
+        params![id],
+    )?;
+    Ok(())
 }
 
 /// What finishing a shoot's backup needs: where it was imported to, its
-/// backup folder if it had one, and its files. A photo binned since is left
-/// out, neither in the catalogue nor on the drive: there is nothing to copy,
-/// and it kept the shoot at "not backed up" however often it was finished.
+/// backup folder if it had one, its files, and the photos the library had
+/// before it that the backup still lacks. A photo binned since is left out, neither
+/// in the catalogue nor on the drive: there is nothing to copy, and it kept the shoot at "not backed up" however often it was finished.
 pub fn shoot_backup_plan(
     conn: &Connection,
     id: i32,
@@ -98,8 +194,10 @@ pub fn shoot_backup_plan(
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
     )?;
     let mut stmt = conn.prepare(
-        "SELECT path, EXISTS (SELECT 1 FROM photos p WHERE p.path = shoot_files.path)
-           FROM shoot_files WHERE shoot_id = ?1 ORDER BY path",
+        "SELECT path, EXISTS (SELECT 1 FROM photos p WHERE p.path = f.path)
+           FROM (SELECT path FROM shoot_files WHERE shoot_id = ?1
+                 UNION SELECT path FROM shoot_unbacked WHERE shoot_id = ?1) f
+          ORDER BY path",
     )?;
     let paths = stmt
         .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -114,6 +212,7 @@ pub fn shoot_backup_plan(
 /// Forgets a shoot; its photos stay in the library.
 pub fn delete_shoot(conn: &Connection, id: i32) -> Result<()> {
     conn.execute("DELETE FROM shoot_files WHERE shoot_id = ?1", params![id])?;
+    forget_left(conn, id)?;
     conn.execute("DELETE FROM shoots WHERE id = ?1", params![id])?;
     Ok(())
 }
@@ -204,21 +303,29 @@ mod tests {
         record_exports(&conn, &[1]).unwrap();
         assert_eq!(shoot(&conn).exported_picks, 1);
 
-        // What its import could not do stays on it, and a retry's
-        // copies join it.
+        // What its import could not do stays on it, and finishing the backup
+        // is given the photo the library had before the import too.
         assert_eq!((s.not_copied, s.not_backed_up), (0, 0));
-        set_shoot_report(&conn, id, Some("F:/Backup"), 37, 12).unwrap();
-        assert_eq!(shoot_report(&conn, id).unwrap(), (37, 12));
-        add_shoot_files(&mut conn, id, &["D:/Shoot/later.arw".to_string()]).unwrap();
-        set_shoot_report(&conn, id, None, 0, 12).unwrap();
+        set_shoot_backup(&conn, id, "F:/Backup").unwrap();
+        set_shoot_backup(&conn, id, "G:/Another").unwrap();
+        let on_card = CardFile {
+            path: "E:/DCIM/x.arw".into(),
+            hash: None,
+        };
+        let held = ["D:/Other/d.arw".to_string()];
+        set_shoot_left(&mut conn, id, &[on_card], &held, 11).unwrap();
         let s = shoot(&conn);
-        assert_eq!((s.not_copied, s.not_backed_up), (0, 12));
+        assert_eq!((s.not_copied, s.not_backed_up), (1, 12));
         let (dest, backup, files) = shoot_backup_plan(&conn, id).unwrap();
         assert_eq!(
             (dest.as_str(), backup.as_deref(), files.len()),
-            ("D:/Shoot", Some("F:/Backup"), 3),
-            "the backup folder kept when not given again, and binned photos left out"
+            ("D:/Shoot", Some("F:/Backup"), 4),
+            "binned photos left out: {files:?}"
         );
+        assert!(files.contains(&held[0]));
+        set_shoot_unbacked(&conn, id, &[]).unwrap();
+        let s = shoot(&conn);
+        assert_eq!((s.not_copied, s.not_backed_up), (1, 0));
 
         let mut only = ids(
             &conn,

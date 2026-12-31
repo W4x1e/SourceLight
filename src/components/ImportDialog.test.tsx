@@ -49,24 +49,25 @@ it("never shows one card's counts under another", async () => {
   expect(screen.getAllByText(/12/).length).toBeGreaterThan(0);
 });
 
-it("never calls the card safe while photos it held already are off the backup", async () => {
+it("finishes the backup of a card the library had already, with nothing new to import", async () => {
   const held = "E:/DCIM/OLD.ARW";
   const outcome = {
-    copied: 12,
-    skipped: 1,
+    copied: 0,
+    skipped: 13,
     failed: [],
+    notBackedUp: [],
     unreadable: [],
     notReached: [],
     leftBehind: preview(0, 0).leftBehind,
     stopped: false,
     folders: [],
-    shootId: 7,
+    shootId: null,
   };
-  const waiting = { notBackedUp: [{ path: held, reason: "full" }], heldNotBackedUp: [held] };
+  const waiting = { notBackedUp: [{ path: held, reason: "full" }] };
   vi.mocked(api.importRun)
     .mockResolvedValueOnce({ ...outcome, ...waiting })
-    .mockResolvedValueOnce({ ...outcome, copied: 0, shootId: null, ...waiting })
-    .mockResolvedValueOnce({ ...outcome, copied: 0, shootId: null, notBackedUp: [], heldNotBackedUp: [] });
+    .mockResolvedValueOnce({ ...outcome, ...waiting })
+    .mockResolvedValueOnce(outcome);
   useStore.setState({
     showImport: true,
     libraryFolders: { folders: [{ id: 1, path: "/photos", online: true, photos: 0, missing: 0 }], unfiled: 0 } as never,
@@ -76,10 +77,10 @@ it("never calls the card safe while photos it held already are off the backup", 
   });
   render(<ImportDialog />);
   await act(async () => {});
-  await act(async () => reading["E:/"]!(preview(13, 1)));
-  await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^Import 12/ })));
+  await act(async () => reading["E:/"]!(preview(13, 13)));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Import" })));
   const finish = () => screen.queryByRole("button", { name: "Finish the backup" });
-  // The shoot's own photos are on the backup now; the one from before is not.
+  // No shoot remembers it, as nothing was copied: from the card, again.
   await act(async () => void fireEvent.click(finish()!));
   expect(api.importRun).toHaveBeenLastCalledWith(expect.objectContaining({ only: [held], backup: "/backup" }));
   expect(screen.queryByText(/safe to format/i)).toBeNull();

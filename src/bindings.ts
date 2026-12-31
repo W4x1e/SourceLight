@@ -2397,7 +2397,8 @@ export type ImportOptions = {
 	/**  A second folder to copy everything to as well, for backup. */
 	backup: string | null,
 	/**
-	 *  Only these card files, by path: "Try these again" after a failure.
+	 *  Only these card files, by path, or all in a folder named here: "Try
+	 *  these again" after a failure.
 	 *  Every new file when absent.
 	 */
 	only?: string[] | null,
@@ -2428,12 +2429,6 @@ export type ImportOutcome = {
 	failed: ImportProblem[],
 	/**  Photos in the library whose backup copy failed. */
 	notBackedUp: ImportProblem[],
-	/**
-	 *  Those of them the library had before this import, as card files. They
-	 *  are not in the shoot, so finishing its backup does not copy them: only
-	 *  importing them again does.
-	 */
-	heldNotBackedUp: string[],
 	/**  Files and folders the plan could not read. */
 	unreadable: ImportProblem[],
 	/**  What is on the card and not copied: videos, sound, other files. */
