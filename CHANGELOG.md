@@ -722,6 +722,8 @@ and refuses to draft a release without one.
   The library menu, keyword menu, date picker and Add to collection list give focus back too.
 - A person's photo count, and those on the map's list of unplaced places, are written in
   your language's number format (1,234), as counts are elsewhere.
+- On the phone, Back closes a search and shows the whole library again. It left the app. An
+  answer that comes after the search was closed no longer narrows the library either.
 
 ## [0.2.1] - 2026-10-02
 
