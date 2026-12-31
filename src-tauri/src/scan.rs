@@ -1031,9 +1031,10 @@ where
         }
 
         // ...but write serially: one SQLite connection, one writer.
+        let mut stale = Vec::new();
         for (path, res) in results {
             match res {
-                Ok(photo) => match db::upsert_photo(conn, &photo) {
+                Ok(photo) => match db::upsert_photo_keeping(conn, &photo, &mut stale) {
                     Ok(_) => counts.added += 1,
                     Err(e) => {
                         eprintln!("index failed {}: {e}", photo.path);
@@ -1049,6 +1050,11 @@ where
                     }
                 }
             }
+        }
+
+        // Previews left behind cost disk, not the scan.
+        if let Err(e) = db::drop_unused_derivatives(conn, &stale) {
+            eprintln!("could not drop old previews: {e:#}");
         }
 
         on_progress(done, total, "Indexing");

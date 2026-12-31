@@ -337,7 +337,7 @@ pub(crate) fn list_places(state: State<'_, AppState>) -> Result<Vec<Place>, Stri
 }
 
 /// Takes the place off these photos; the place itself stays.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn clear_place(state: State<'_, AppState>, photo_ids: Vec<i32>) -> Result<u32, String> {
     let mut conn = state.conn()?;
@@ -347,7 +347,7 @@ pub(crate) fn clear_place(state: State<'_, AppState>, photo_ids: Vec<i32>) -> Re
     beyond_undo(&state, "Place removed", photo_ids.len(), done)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn assign_place(
     state: State<'_, AppState>,
@@ -366,7 +366,7 @@ pub(crate) fn assign_place(
 
 /// Names a trip. Only its photos with no position of their own are placed;
 /// see [`db::name_trip`].
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn name_trip(
     state: State<'_, AppState>,
@@ -383,7 +383,7 @@ pub(crate) fn name_trip(
 
 /// Renames a place, or — when another place already has the name — renames
 /// nothing and returns that place's id so the user can be asked to merge.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn rename_place(
     state: State<'_, AppState>,
@@ -399,7 +399,7 @@ pub(crate) fn rename_place(
 }
 
 /// Folds places into one; see [`db::merge_places`].
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn merge_places(
     state: State<'_, AppState>,
@@ -423,7 +423,7 @@ pub(crate) fn place_thumbs(
 }
 
 /// Deletes a place; its photos are kept.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn delete_place(state: State<'_, AppState>, place_id: i32) -> Result<(), String> {
     let conn = state.conn()?;

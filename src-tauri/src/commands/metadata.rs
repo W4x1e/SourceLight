@@ -5,7 +5,7 @@ use tauri::State;
 use super::common::{beyond_undo, beyond_undo_by, beyond_undo_named, count, err};
 use crate::{db, models, AppState};
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn add_tag(
     state: State<'_, AppState>,
@@ -18,18 +18,16 @@ pub(crate) fn add_tag(
     beyond_undo(&state, "Keyword", photo_ids.len(), done)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn remove_tag(
     state: State<'_, AppState>,
     photo_ids: Vec<i32>,
     name: String,
 ) -> Result<(), String> {
-    let conn = state.conn()?;
-    for id in &photo_ids {
-        db::remove_tag(&conn, *id, &name).map_err(err)?;
-    }
-    beyond_undo(&state, "Keyword removed", photo_ids.len(), Ok(()))
+    let mut conn = state.conn()?;
+    let done = db::remove_tag_many(&mut conn, &photo_ids, &name).map_err(err);
+    beyond_undo(&state, "Keyword removed", photo_ids.len(), done)
 }
 
 /// Puts one photo's place, and position where they have none, on others.
@@ -95,7 +93,7 @@ pub(crate) fn iptc_selection(
 }
 
 /// Sets one field on every photo given; a blank clears it.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn set_iptc_field(
     state: State<'_, AppState>,
@@ -138,7 +136,7 @@ pub(crate) fn delete_iptc_template(state: State<'_, AppState>, id: i32) -> Resul
 
 /// Puts a template on these photos, or on an import's shoot once it
 /// has been scanned; how many photos.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn apply_iptc_template(
     state: State<'_, AppState>,
@@ -172,7 +170,7 @@ pub(crate) fn use_sidecar_times(
 }
 
 /// Puts capture times back to the files' own; how many photos changed.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn revert_capture_time(
     state: State<'_, AppState>,
@@ -231,7 +229,7 @@ pub(crate) fn ai_keywords(
 
 /// Makes the tagger's keywords on these photos the user's own; `names`
 /// empty confirms every one. Returns how many were confirmed.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn confirm_keywords(
     state: State<'_, AppState>,
@@ -286,7 +284,7 @@ pub(crate) fn move_keyword(
 
 /// Renames a keyword; to another keyword's name, merges the two. Returns the
 /// name it ends up with.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn rename_keyword(
     state: State<'_, AppState>,
@@ -300,7 +298,7 @@ pub(crate) fn rename_keyword(
 
 /// Deletes a keyword from every photo; its branch moves up a level. Returns
 /// how many photos had it.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn delete_keyword(state: State<'_, AppState>, name: String) -> Result<u32, String> {
     let mut conn = state.conn()?;

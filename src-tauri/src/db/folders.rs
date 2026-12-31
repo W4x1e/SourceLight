@@ -228,9 +228,7 @@ pub fn remove_library_folder(conn: &mut Connection, id: i32) -> Result<usize> {
     let n = forget_photos_where(&tx, "folder_id = ?1", &[&id])?;
     tx.execute("DELETE FROM library_folders WHERE id = ?1", params![id])?;
     tx.commit()?;
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(n)
 }
 
@@ -244,9 +242,7 @@ pub fn forget_unfiled_photos(conn: &mut Connection) -> Result<usize> {
     let derived = derivatives_where(&tx, UNFILED, &[])?;
     let n = forget_photos_where(&tx, UNFILED, &[])?;
     tx.commit()?;
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(n)
 }
 

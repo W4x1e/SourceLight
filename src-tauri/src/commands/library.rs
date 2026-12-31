@@ -27,7 +27,7 @@ pub(crate) fn list_library_folders(
 ///
 /// Only a folder: a path can now arrive by drag and drop as well as from the
 /// folder picker, and a dropped photo is a file.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn add_library_folder(state: State<'_, AppState>, path: String) -> Result<i32, String> {
     if !std::path::Path::new(&path).is_dir() {
