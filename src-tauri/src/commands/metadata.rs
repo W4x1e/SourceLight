@@ -267,7 +267,8 @@ pub(crate) fn create_keyword(
     parent: Option<String>,
 ) -> Result<(), String> {
     let conn = state.conn()?;
-    db::create_keyword(&conn, &name, parent.as_deref()).map_err(err)
+    let done = db::create_keyword(&conn, &name, parent.as_deref()).map_err(err);
+    beyond_undo_named(&state, "Keyword created", done)
 }
 
 /// Files a keyword, and its branch, under `parent` — or at the top.
@@ -279,7 +280,8 @@ pub(crate) fn move_keyword(
     parent: Option<String>,
 ) -> Result<(), String> {
     let conn = state.conn()?;
-    db::move_keyword(&conn, &name, parent.as_deref()).map_err(err)
+    let done = db::move_keyword(&conn, &name, parent.as_deref()).map_err(err);
+    beyond_undo_named(&state, "Keyword moved", done)
 }
 
 /// Renames a keyword; to another keyword's name, merges the two. Returns the

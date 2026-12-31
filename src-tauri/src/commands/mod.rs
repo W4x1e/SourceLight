@@ -49,17 +49,13 @@ mod tests {
             "list_places",
             "place_thumbs",
             "get_trip_clusters",
-            // Templates, keywords and places themselves, not what a photo has.
+            // Templates themselves, not what a photo has.
             "save_iptc_template",
             "delete_iptc_template",
-            "create_keyword",
-            "move_keyword",
-            "rename_place",
-            "set_place_position",
-            // Positions read from the files or a track.
+            // Automatic analysis runs it too, in the background: a marker
+            // then would stop Undo from taking back the rating just given.
+            // It fills in what is missing and changes nothing anyone set.
             "read_locations",
-            "gpx_apply",
-            "gpx_replace",
         ];
         let src = [include_str!("metadata.rs"), include_str!("places.rs")].join("\n");
         let mut unmarked = Vec::new();
