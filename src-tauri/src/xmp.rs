@@ -5,7 +5,8 @@
 //! starting from scratch. That is the DAM metadata, and it is what portably
 //! crosses between tools. What crosses, and where it goes:
 //!
-//! - rating and colour label: `xmp:Rating`, `xmp:Label`;
+//! - rating and colour label: `xmp:Rating`, `xmp:Label`. darktable's own
+//!   `darktable:colorlabels` is read where there is no `xmp:Label`;
 //! - keywords: `dc:subject`, flat — the subjects, and the genre and conditions
 //!   too, since the flat list is all most tools read;
 //! - genre and conditions again as `lr:hierarchicalSubject` paths under
@@ -16,8 +17,8 @@
 //!   (`mwg-rs:Regions`) for each named face with a box — the form other
 //!   editors and exiftool keep face names in;
 //! - pick or reject: `sourcelight:Flag` ([`APP_NS`]), `pick` or `reject`.
-//!   There is no standard field — other editors keep flags in their catalogues — so
-//!   only this app reads it back. digiKam's `digiKam:PickLabel` is read too;
+//!   There is no standard field, so only this app reads it back. Lightroom's
+//!   `xmpDM:pick` and digiKam's `digiKam:PickLabel` are read too;
 //! - where it was taken: written only, see below;
 //! - a title, and the rights: `dc:title`, `dc:creator`, `dc:rights`,
 //!   `photoshop:Credit` and `xmpRights:UsageTerms`.
@@ -105,6 +106,8 @@ const MWG_RS_NS: &str = "http://www.metadataworkinggroup.com/schemas/regions/";
 const ST_DIM_NS: &str = "http://ns.adobe.com/xap/1.0/sType/Dimensions#";
 const ST_AREA_NS: &str = "http://ns.adobe.com/xmp/sType/Area#";
 const DIGIKAM_NS: &str = "http://www.digikam.org/ns/1.0/";
+const DARKTABLE_NS: &str = "http://darktable.sf.net/";
+const XMP_DM_NS: &str = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
 const EXIF_NS: &str = "http://ns.adobe.com/exif/1.0/";
 const PHOTOSHOP_NS: &str = "http://ns.adobe.com/photoshop/1.0/";
 const XMP_RIGHTS_NS: &str = "http://ns.adobe.com/xap/1.0/rights/";
@@ -807,9 +810,10 @@ enum List {
     SyncedKeywords,
     SyncedHierarchy,
     SyncedPeople,
+    DarktableLabels,
 }
 
-const LISTS: [(List, &str, &str); 11] = [
+const LISTS: [(List, &str, &str); 12] = [
     (List::Keywords, DC_NS, "subject"),
     (List::Hierarchy, LR_NS, "hierarchicalSubject"),
     (List::People, IPTC_EXT_NS, "PersonInImage"),
@@ -821,14 +825,16 @@ const LISTS: [(List, &str, &str); 11] = [
     (List::SyncedKeywords, APP_NS, SYNCED_KEYWORDS),
     (List::SyncedHierarchy, APP_NS, SYNCED_HIERARCHY),
     (List::SyncedPeople, APP_NS, SYNCED_PEOPLE),
+    (List::DarktableLabels, DARKTABLE_NS, "colorlabels"),
 ];
 
 /// Simple properties read wherever they appear.
-const SIMPLE: [(&str, &str); 18] = [
+const SIMPLE: [(&str, &str); 19] = [
     (XMP_NS, "Rating"),
     (XMP_NS, "Label"),
     (APP_NS, FLAG),
     (DIGIKAM_NS, "PickLabel"),
+    (XMP_DM_NS, "pick"),
     (APP_NS, SYNCED_RATING),
     (APP_NS, SYNCED_LABEL),
     (APP_NS, SYNCED_DESCRIPTION),
@@ -875,9 +881,12 @@ struct Draft {
 #[derive(Default)]
 struct Scanner {
     out: Scan,
-    /// Our flag and digiKam's pick label, kept apart so ours wins.
+    /// Our flag, Lightroom's and digiKam's pick label, kept apart so ours wins.
     flag: Option<i32>,
+    lightroom_pick: Option<i32>,
     pick_label: Option<i32>,
+    /// The first of darktable's labels: it allows several, the catalogue one.
+    darktable_label: Option<i32>,
     rated_reject: bool,
     /// `dc:description`'s alternatives, (language, text); likewise the
     /// title's, the rights' and the usage terms'. The creators, in order.
@@ -924,6 +933,9 @@ impl Scanner {
                 "3" => Some(1),
                 _ => None,
             };
+        } else if n.is(XMP_DM_NS, "pick") {
+            // 1 picked, -1 rejected, 0 neither.
+            self.lightroom_pick = v.parse().ok().filter(|p| matches!(p, 1 | -1));
         } else if n.is(APP_NS, SYNCED_RATING) {
             synced.rating = v.parse().ok();
         } else if n.is(APP_NS, SYNCED_LABEL) {
@@ -1029,6 +1041,11 @@ impl Scanner {
             List::SyncedKeywords => push_unique(&mut synced.keywords, text.to_lowercase()),
             List::SyncedHierarchy => push_unique(&mut synced.hierarchy, text.to_lowercase()),
             List::SyncedPeople => push_unique(&mut synced.people, text.to_lowercase()),
+            // 0 red to 4 purple, in the order the catalogue numbers from 1.
+            List::DarktableLabels => {
+                let label = text.parse::<i32>().ok().filter(|l| (0..5).contains(l));
+                self.darktable_label = self.darktable_label.or(label.map(|l| l + 1));
+            }
         }
     }
 
@@ -1088,8 +1105,10 @@ impl Scanner {
         self.out.meta.text.creator = (!self.creators.is_empty()).then(|| self.creators.join("; "));
         self.out.meta.flag = self
             .flag
+            .or(self.lightroom_pick)
             .or(self.pick_label)
             .or(self.rated_reject.then_some(-1));
+        self.out.meta.color_label = self.out.meta.color_label.or(self.darktable_label);
         if let (Some(w), Some(h)) = self.dims {
             self.out.meta.region_dims = Some((w, h));
         }
@@ -2750,6 +2769,25 @@ pub(crate) mod tests {
             None,
             "pending is no verdict"
         );
+        let lightroom = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmpDM:pick="-1" xmpDM:good="False"/>"#;
+        for (pick, flag) in [("-1", Some(-1)), ("1", Some(1)), ("0", None)] {
+            let xml = lightroom.replace("\"-1\"", &format!("\"{pick}\""));
+            assert_eq!(parse(&xml).unwrap().flag, flag, "Lightroom's {pick}");
+        }
+    }
+
+    /// darktable writes its labels only in its own field, numbered from 0; an
+    /// `xmp:Label` beside it is what darktable itself goes by.
+    #[test]
+    fn darktables_colour_labels_are_read() {
+        let labelled = |attr: &str| {
+            format!(
+                r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:darktable="http://darktable.sf.net/" {attr}><darktable:colorlabels><rdf:Seq><rdf:li>2</rdf:li><rdf:li>4</rdf:li></rdf:Seq></darktable:colorlabels></rdf:Description>"#
+            )
+        };
+        assert_eq!(parse(&labelled("")).unwrap().color_label, Some(3));
+        let both = labelled(r#"xmp:Label="Red""#);
+        assert_eq!(parse(&both).unwrap().color_label, Some(1));
     }
 
     /// Sidecars from builds before the public release use the old namespace.

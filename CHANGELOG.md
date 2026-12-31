@@ -646,6 +646,8 @@ and refuses to draft a release without one.
 - Leaving out the AI's keywords leaves out the keywords they are filed under too. A guessed
   "france" stayed out of a file while "europe" went in, and reading the sidecar back
   made it your own.
+- Reading sidecars brings in Lightroom's picks and rejects, and darktable's colour labels.
+  Both were passed over.
 
 ## [0.2.1] - 2026-10-02
 
