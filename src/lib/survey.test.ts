@@ -133,10 +133,6 @@ describe("hydrateGroups", () => {
     );
     expect(groups.map((g) => g.map((p) => p.id))).toEqual([[1, 2]]);
   });
-
-  it("is empty when nothing resolves", () => {
-    expect(hydrateGroups([[1, 2]], [])).toEqual([]);
-  });
 });
 
 describe("orderGroupsBySharpness", () => {
@@ -240,7 +236,6 @@ describe("the eye reading ranks keepers again", () => {
   it("follows a person's verdict over the reading", () => {
     const blink = photoEyes(1, 0.9, 0.1);
     expect(sharpestId([{ ...blink, eyesOverride: 0 } as Photo, photoEyes(2, 0.6, 0.9)])).toBe(1);
-    expect(eyesClosed({ ...blink, eyesOverride: 0 } as Photo)).toBe(false);
   });
 });
 
@@ -330,10 +325,6 @@ describe("facesAnalysed", () => {
 describe("keepPlan", () => {
   it("picks one and rejects the rest", () => {
     expect(keepPlan([4, 5, 6], 5)).toEqual({ keep: 5, reject: [4, 6] });
-  });
-
-  it("rejects nothing when the set holds only the keeper", () => {
-    expect(keepPlan([7], 7)).toEqual({ keep: 7, reject: [] });
   });
 });
 

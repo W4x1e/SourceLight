@@ -65,14 +65,7 @@ describe("MaskPanel", () => {
     expect(p.addComponent).toHaveBeenCalledWith("linear");
   });
 
-  it("selects a mask and resets to its first component", () => {
-    const p = rig();
-    fireEvent.click(screen.getByText("Sky"));
-    expect(p.setSelectedMask).toHaveBeenCalledWith(1);
-    expect(p.setSelectedComp).toHaveBeenCalledWith(0);
-  });
-
-  it("lists masks as buttons the keyboard reaches, the selected one pressed", () => {
+  it("lists masks as buttons the keyboard reaches, which choose a mask at its first component", () => {
     // The rows were click-only divs: Tab skipped the whole list.
     const p = rig();
     const sky = screen.getByRole("button", { name: "Sky" });
@@ -81,6 +74,7 @@ describe("MaskPanel", () => {
     fireEvent.click(sky);
     expect(p.setSelectedMask).toHaveBeenCalledTimes(1);
     expect(p.setSelectedMask).toHaveBeenCalledWith(1);
+    expect(p.setSelectedComp).toHaveBeenCalledWith(0);
   });
 
   it("deletes and renames by index without selecting the row", () => {

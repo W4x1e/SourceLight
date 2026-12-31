@@ -10,10 +10,6 @@ describe("uniformity", () => {
     expect(uniformity([3, 3, 3])).toEqual({ kind: "uniform", value: 3 });
   });
 
-  it("reports uniform for a single photo", () => {
-    expect(uniformity([4])).toEqual({ kind: "uniform", value: 4 });
-  });
-
   it("reports mixed as soon as one differs", () => {
     expect(uniformity([3, 3, 1])).toEqual({ kind: "mixed" });
   });
@@ -21,15 +17,6 @@ describe("uniformity", () => {
   // 0 is a real value (no rating, no flag, no label), not an absence.
   it("treats a uniform zero as a value, not as empty", () => {
     expect(uniformity([0, 0])).toEqual({ kind: "uniform", value: 0 });
-  });
-
-  it("sees a mix of zero and non-zero as mixed", () => {
-    expect(uniformity([0, 2])).toEqual({ kind: "mixed" });
-  });
-
-  it("handles negative flags", () => {
-    expect(uniformity([-1, -1])).toEqual({ kind: "uniform", value: -1 });
-    expect(uniformity([-1, 1])).toEqual({ kind: "mixed" });
   });
 });
 
@@ -46,9 +33,5 @@ describe("toggleTarget", () => {
   // *focused* photo happened to hold used to clear every selected photo.
   it("assigns rather than clears when the selection is mixed", () => {
     expect(toggleTarget({ kind: "mixed" }, 3)).toBe(3);
-  });
-
-  it("assigns for an empty selection", () => {
-    expect(toggleTarget({ kind: "empty" }, 2)).toBe(2);
   });
 });

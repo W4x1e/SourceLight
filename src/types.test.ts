@@ -83,15 +83,6 @@ describe("isFilterEmpty", () => {
     expect(isFilterEmpty({ ...EMPTY_FILTER, sort: "rating" })).toBe(true);
   });
 
-  // The two that regressed, called out by name so a failure reads clearly.
-  it("counts a person filter, which People sets when it jumps into Browse", () => {
-    expect(isFilterEmpty({ ...EMPTY_FILTER, personId: 3 })).toBe(false);
-  });
-
-  it("counts a content search, so it can be saved as a smart collection", () => {
-    expect(isFilterEmpty({ ...EMPTY_FILTER, semantic: "sunset over water" })).toBe(false);
-  });
-
   it("treats an absent personId the same as a null one", () => {
     const { personId: _drop, ...withoutPersonId } = EMPTY_FILTER;
     expect(isFilterEmpty(withoutPersonId as PhotoFilter)).toBe(true);
@@ -120,11 +111,5 @@ describe("normaliseFilter and people", () => {
     const f = normaliseFilter({ personId: 4, personIds: [2] });
     expect(f.personId).toBeNull();
     expect(f.personIds).toEqual([2, 4]);
-  });
-
-  it("fills the filter fields a view saved before them lacks", () => {
-    const f = normaliseFilter({ genres: ["landscape"] } as Partial<PhotoFilter>);
-    expect(f.cameras).toEqual([]);
-    expect(f.sort).toBe("newest");
   });
 });

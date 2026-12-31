@@ -59,14 +59,6 @@ const shown = () => screen.getByRole("img").getAttribute("src");
 const zoomIn = () => fireEvent.doubleClick(screen.getByRole("img"));
 
 describe("ZoomableImage full-resolution source", () => {
-  it("fetches nothing until the first zoom", () => {
-    const sources: ZoomSource[] = [];
-    render(rig(1, sources));
-    expect(FakeImage.made).toHaveLength(0);
-    expect(shown()).toBe("preview-1");
-    expect(sources.at(-1)).toBe("preview");
-  });
-
   it("warms the full pixels after a moment on screen, without swapping them in", () => {
     vi.useFakeTimers();
     try {

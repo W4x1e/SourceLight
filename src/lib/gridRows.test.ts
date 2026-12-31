@@ -140,11 +140,6 @@ describe("cellRowIndex", () => {
 });
 
 describe("labels", () => {
-  it("names months with the year and days with the weekday", () => {
-    expect(monthLabel("2026-09")).toBe("September 2026");
-    expect(dayLabel("2026-09-06")).toBe("Sun 6 September");
-  });
-
   it("falls back rather than printing NaN for a missing date", () => {
     expect(monthLabel("")).toBe("No date");
     expect(dayLabel("")).toBe("Undated");

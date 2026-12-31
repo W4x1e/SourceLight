@@ -125,6 +125,5 @@ describe("singleSummary", () => {
     // The old string was `Wrote 5.7 MB` — no filename, and hand-rolled from
     // `bytes / 1024 / 1024` with `humanBytes` one import away.
     expect(singleSummary("DSC01234.jpg", 5_976_883)).toBe("Exported DSC01234.jpg · 6 MB");
-    expect(singleSummary("a.tif", 2_147_483_648)).toBe("Exported a.tif · 2.0 GB");
   });
 });

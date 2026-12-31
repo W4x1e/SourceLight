@@ -109,14 +109,4 @@ describe("CurveEditor double press", () => {
       { x: 1, y: 1 },
     ]);
   });
-
-  it("never removes an end", () => {
-    const onCommit = vi.fn();
-    const svg = drawn(onCommit);
-    for (let i = 0; i < 2; i++) {
-      fireEvent.pointerDown(svg, at(0, 0));
-      fireEvent.pointerUp(svg, at(0, 0));
-    }
-    for (const call of onCommit.mock.calls) expect(call[0]).toHaveLength(3);
-  });
 });

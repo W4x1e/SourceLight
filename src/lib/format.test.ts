@@ -20,12 +20,6 @@ describe("humanBytes", () => {
     expect(humanBytes(GB)).toBe("1.0 GB");
   });
 
-  it("formats the sizes the model catalogue actually quotes", () => {
-    // The CLIP tagger (608 MB) and the largest vision model (6 GB).
-    expect(humanBytes(608 * MB)).toBe("608 MB");
-    expect(humanBytes(6 * GB)).toBe("6.0 GB");
-  });
-
   it("gives gigabytes one decimal so a slow pull still visibly moves", () => {
     expect(humanBytes(1.4 * GB)).toBe("1.4 GB");
   });

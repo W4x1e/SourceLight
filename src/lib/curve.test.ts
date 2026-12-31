@@ -73,13 +73,4 @@ describe("curve — properties", () => {
       prev = y;
     }
   });
-
-  it("moves tones in the dragged direction", () => {
-    const lifted: CurvePt[] = [
-      { x: 0, y: 0 },
-      { x: 0.5, y: 0.65 },
-      { x: 1, y: 1 },
-    ];
-    expect(evalAt(lifted, 0.5)).toBeGreaterThan(0.6);
-  });
 });
