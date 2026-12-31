@@ -176,6 +176,7 @@ export default function Editor({
   // This opening's token, and a count that opens the photo again when it
   // has gone from under the editor.
   const token = useRef(0);
+  const reopening = useRef(false);
   const [opening, setOpening] = useState(0);
 
   const area = useRef<HTMLDivElement>(null);
@@ -200,8 +201,13 @@ export default function Editor({
     let gone = false;
     (source.kind === "device" ? api.editOpen(source.photo[0], source.photo[2]) : api.editOpenLibrary(source.id))
       .then((o) => {
-        if (gone) return;
+        if (gone) {
+          // The editor closed before the photo was ready: off the GPU again.
+          void api.editClose(o.token).catch(() => {});
+          return;
+        }
         token.current = o.token;
+        reopening.current = false;
         const opened = withStackDefaults(o.stack);
         // Opened again after it went: this session's edits, not yet kept,
         // stay on screen and become a step of the new opening.
@@ -218,7 +224,11 @@ export default function Editor({
         setCanRedo(o.canRedo);
         setFrameError(null);
       })
-      .catch((e) => !gone && setError(libraryEditError(e)));
+      .catch((e) => {
+        if (gone) return;
+        reopening.current = false;
+        setError(libraryEditError(e));
+      });
     return () => {
       gone = true;
     };
@@ -228,8 +238,13 @@ export default function Editor({
     api.editPresets().then(setPresetGroups).catch(() => setPresetGroups([]));
     api.editLooks().then(setLooks).catch(() => setLooks([]));
   }, []);
-  /** The photo went from under the editor: open it again. */
-  const reopen = useCallback(() => setOpening((n) => n + 1), []);
+  /** The photo went from under the editor: open it again. Once, however many
+   *  calls find it gone before it is back. */
+  const reopen = useCallback(() => {
+    if (reopening.current) return;
+    reopening.current = true;
+    setOpening((n) => n + 1);
+  }, []);
 
   // An edit that went on a copy, as the photo was edited on the computer
   // too: said here, as the rest of this editing goes there as well.
@@ -249,7 +264,9 @@ export default function Editor({
   boxRef.current = box;
   const pump = useCallback(async () => {
     const b = boxRef.current;
-    if (busy.current || !want.current || b.width === 0) return;
+    // While the photo opens again there is nothing to draw: its opening asks
+    // for a frame of its own.
+    if (busy.current || reopening.current || !want.current || b.width === 0) return;
     const asked = want.current;
     want.current = null;
     busy.current = true;
@@ -338,7 +355,7 @@ export default function Editor({
   const latest = useRef<Stack | null>(null);
   const commitTimer = useRef(0);
   const settleTimer = useRef(0);
-  const commit = useCallback(async () => {
+  const commitNow = useCallback(async () => {
     window.clearTimeout(commitTimer.current);
     commitTimer.current = 0;
     const s = latest.current;
@@ -355,6 +372,10 @@ export default function Editor({
       else setError(String(e));
     }
   }, [reopen]);
+  // One at a time, and whoever waits for one waits for those before it: Undo
+  // or Done could otherwise reach the photo before a change still on its way.
+  const committing = useRef(Promise.resolve());
+  const commit = useCallback(() => (committing.current = committing.current.then(commitNow)), [commitNow]);
 
   const change = (next: Stack, now = false) => {
     setStack(next);
@@ -377,7 +398,11 @@ export default function Editor({
   const current = () => latest.current ?? stack;
 
   const step = async (which: "undo" | "redo") => {
+    // A sharp frame of the change about to be undone is not wanted now.
+    window.clearTimeout(settleTimer.current);
     await commit();
+    // Not kept, which has been said: there is no step to take back yet.
+    if (latest.current) return;
     try {
       const s = which === "undo" ? await api.editUndo(token.current) : await api.editRedo(token.current);
       const next = withStackDefaults(s.stack);
@@ -423,6 +448,8 @@ export default function Editor({
     setFinishing(true);
     try {
       await commit();
+      // Not kept, which has been said: leaving now would lose it.
+      if (latest.current) return;
       await api.editDone(token.current);
       leave();
     } catch (e) {
@@ -476,15 +503,19 @@ export default function Editor({
   );
 
   const save = async () => {
-    await commit();
     setSaving(true);
     setNotice(null);
     try {
+      await commit();
+      if (latest.current) return;
       const name = await api.editSave(token.current);
       setNotice(t("mobile.edit.saved", { name }));
       onSaved?.();
     } catch (e) {
-      setError(String(e));
+      if (String(e) === "closed") {
+        reopen();
+        setError(t("mobile.edit.saveFailed"));
+      } else setError(String(e));
     } finally {
       setSaving(false);
     }
@@ -661,6 +692,8 @@ export default function Editor({
     window.clearTimeout(holdTimer.current);
     gesture.current = null;
     if (comparing) return compareOff();
+    // Taken over by the system, as by a swipe Back: not a tap.
+    if (e.type === "pointercancel" && !moved.current) return;
     if (moved.current) {
       // A sharp frame of where the fingers left it.
       look(viewRef.current, true);

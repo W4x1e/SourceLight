@@ -137,6 +137,7 @@ export default {
   "mobile.edit.opening": "Opening…",
   "mobile.edit.save": "Save a copy",
   "mobile.edit.saving": "Saving…",
+  "mobile.edit.saveFailed": "The copy wasn't saved. Try again.",
   "mobile.edit.saved": "Saved {name} to your gallery",
   "mobile.edit.tool.light": "Light",
   "mobile.edit.tool.colour": "Colour",
