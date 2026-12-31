@@ -1433,7 +1433,7 @@ export default function CullWorkspace() {
                 )}
                 <div className="px-4 py-4 text-caption">
                   <div className="flex justify-between py-0.5"><span className="text-faint">{t("cull.panel.exposure")}</span><span className="text-muted">{exposureLine(current) || "—"}</span></div>
-                  <div className="flex justify-between py-0.5"><span className="text-faint">{t("cull.panel.camera")}</span><span className="truncate text-muted">{current.camera ?? "—"}</span></div>
+                  <div className="flex justify-between gap-3 py-0.5"><span className="text-faint">{t("cull.panel.camera")}</span><span className="truncate text-muted" title={current.camera ?? undefined}>{current.camera ?? "—"}</span></div>
                 </div>
               </div>
               <div className="flex shrink-0 justify-end border-t border-line px-4 py-3.5">
