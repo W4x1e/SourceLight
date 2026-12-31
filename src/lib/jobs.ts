@@ -20,9 +20,9 @@ export function isCancelled(e: unknown): boolean {
 /** The progress rows that can be stopped: model downloads, the local AI
  *  runtime, a vision-model pull, search indexing, face analysis, people
  *  grouping, captioning, a card import, AI noise reduction, magic erase,
- *  reading or writing sidecars, reading colours. */
+ *  reading or writing sidecars, reading colours, remaking previews. */
 export function canCancel(id: string): boolean {
-  return /^(model:.+|vision-runtime|vlm-model|index|faces|people|caption|import|locations|denoise|erase|sidecars|palette)$/.test(id);
+  return /^(model:.+|vision-runtime|vlm-model|index|faces|people|caption|import|locations|denoise|erase|sidecars|palette|colours)$/.test(id);
 }
 
 /** Whether a job is a download — a model, the local AI runtime, the vision

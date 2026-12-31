@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
+import { canCancel, afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", () => ({ api: { cancelJob: vi.fn(), cancelCaptioning: vi.fn() } }));
 
@@ -25,5 +26,16 @@ describe("jobs", () => {
 
     await cancelJob("model:clip");
     expect(api.cancelJob).toHaveBeenCalledWith("model:clip");
+  });
+});
+
+describe("canCancel", () => {
+  it("offers Cancel for every job the core can stop", () => {
+    const dir = "src-tauri/src/commands";
+    const ids = readdirSync(dir).flatMap((f) =>
+      [...readFileSync(`${dir}/${f}`, "utf8").matchAll(/jobs\s*\.start\("([a-z-]+)"\)/g)].map((m) => m[1]!),
+    );
+    expect(ids).toContain("colours");
+    expect(ids.filter((id) => !canCancel(id))).toEqual([]);
   });
 });

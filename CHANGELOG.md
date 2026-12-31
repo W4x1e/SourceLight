@@ -275,6 +275,8 @@ and refuses to draft a release without one.
   names, merging or deleting places, naming a trip and reverting capture times,
   instead of taking back an older rating.
 - Reading sidecars says which ones couldn't be read.
+- Checking photos' colours can be cancelled from Activity, and stops with the
+  rest of the analysis.
 - **An edit can no longer land on the next photo.** Letting go of a slider in
   Develop just as the next photo opened could put the last photo's whole edit,
   crop and masks included, on the new one. It now stays with its own photo, and
