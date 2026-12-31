@@ -724,6 +724,8 @@ and refuses to draft a release without one.
   your language's number format (1,234), as counts are elsewhere.
 - On the phone, Back closes a search and shows the whole library again. It left the app. An
   answer that comes after the search was closed no longer narrows the library either.
+- On the phone, going Back while choosing photos to add stops choosing, instead
+  of leaving the app.
 
 ## [0.2.1] - 2026-10-02
 

@@ -12,7 +12,7 @@ import {
   type LinkStatus,
 } from "./api";
 import { monthKey, monthLabel, takenText } from "./dates";
-import { backPast, gonePast, pushStep } from "./back";
+import { backPast, gonePast, pushStep, replaceStep } from "./back";
 import Editor from "./Editor";
 import Grid from "./Grid";
 import { SyncButton, useLink } from "./link";
@@ -78,6 +78,8 @@ export default function DeviceLibrary({
   const [adds, setAdds] = useState<Map<number, DeviceAdd>>(() => new Map());
   /** Choosing photos to add: the ones chosen; null when not choosing. */
   const [choosing, setChoosing] = useState<Set<number> | null>(null);
+  /** Choosing takes a Back step, as the loupe does (below). */
+  const chooseAt = useRef<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const allowed = access === "all" || access === "some";
@@ -151,7 +153,7 @@ export default function DeviceLibrary({
   const addToLibrary = async (ids: number[]) => {
     try {
       const queued = await api.deviceAdd(ids);
-      setChoosing(null);
+      if (chooseAt.current !== null) backPast(chooseAt.current);
       if (queued > 0) setNotice(t("mobile.add.queued", { count: queued }));
       setAdds(new Map((await api.deviceAdds()).map((a) => [a.photo, a])));
       // They go with a sync: one now, rather than within ten seconds.
@@ -199,6 +201,19 @@ export default function DeviceLibrary({
     void api.editWarm().catch(() => {});
     setOpen(i);
   };
+  // Choosing puts away a photo open beside the grid, and takes over its step:
+  // Back then has one thing to close.
+  const startChoosing = (ids: number[]) => {
+    if (loupeAt.current !== null) {
+      replaceStep("deviceChoose");
+      chooseAt.current = loupeAt.current;
+      loupeAt.current = null;
+      setOpen(null);
+    } else {
+      chooseAt.current = pushStep("deviceChoose");
+    }
+    setChoosing(new Set(ids));
+  };
   const expand = () => {
     fullAt.current = pushStep("deviceLoupeFull");
     setExpanded(true);
@@ -243,6 +258,10 @@ export default function DeviceLibrary({
       if (gonePast(fullAt.current)) {
         fullAt.current = null;
         setExpanded(false);
+      }
+      if (gonePast(chooseAt.current)) {
+        chooseAt.current = null;
+        setChoosing(null);
       }
       if (gonePast(loupeAt.current)) {
         loupeAt.current = null;
@@ -327,7 +346,7 @@ export default function DeviceLibrary({
             {title}
           </div>
           {showsGrid && paired && !choosing && (
-            <button className="btn-ghost min-h-12 shrink-0 px-3 text-body text-ink" onClick={() => setChoosing(new Set())}>
+            <button className="btn-ghost min-h-12 shrink-0 px-3 text-body text-ink" onClick={() => startChoosing([])}>
               {t("mobile.add.select")}
             </button>
           )}
@@ -338,7 +357,7 @@ export default function DeviceLibrary({
       {choosing && (
         <div className="flex items-center gap-2 border-b border-line bg-raised px-4 py-2">
           <p className="min-w-0 flex-1 text-caption text-ink">{t("mobile.add.chosen", { count: choosing.size })}</p>
-          <button className="btn-ghost min-h-12 shrink-0 text-body text-muted" onClick={() => setChoosing(null)}>
+          <button className="btn-ghost min-h-12 shrink-0 text-body text-muted" onClick={() => backPast(chooseAt.current!)}>
             {t("mobile.add.cancel")}
           </button>
           <button
@@ -403,7 +422,7 @@ export default function DeviceLibrary({
             sectionAt={sectionAt}
             sectionLabel={monthLabel}
             chosenAt={choosing ? (i) => choosing.has(photos[i]![0]) : undefined}
-            onLongPress={paired && !choosing ? (i) => setChoosing(new Set([photos[i]![0]])) : undefined}
+            onLongPress={paired && !choosing ? (i) => startChoosing([photos[i]![0]]) : undefined}
             header={titleBlock}
             onHeaderHidden={setTitleHidden}
             toTop={toTop}
