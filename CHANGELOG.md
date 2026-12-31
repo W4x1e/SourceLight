@@ -645,6 +645,9 @@ and refuses to draft a release without one.
 - Renaming someone to a name another person has asks once whether they are the same.
   It could ask again about merging two different names.
 - Tag now, pressed as automatic tagging starts, no longer tags the same photos twice.
+- Activity counts the library's photos as a scan adds them and as photos are deleted,
+  and offers Re-tag everything whatever the grid is filtered to. One virtual copy hid
+  it for good.
 
 ## [0.2.1] - 2026-10-02
 
