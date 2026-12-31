@@ -463,10 +463,12 @@ export default function Lightbox() {
               </span>
             </div>
           ) : (
-            <Row
-              label={t("viewer.lightbox.focus")}
-              value={<span className="text-faint">{t("viewer.lightbox.notScored")}</span>}
-            />
+            photo.sharpness == null && (
+              <Row
+                label={t("viewer.lightbox.focus")}
+                value={<span className="text-faint">{t("viewer.lightbox.notScored")}</span>}
+              />
+            )
           )}
           <Row
             label={t("viewer.lightbox.faces")}

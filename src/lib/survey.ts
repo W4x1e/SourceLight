@@ -233,6 +233,9 @@ export function focusBand(
 ): { level: number; label: string; percentile: number; soft: boolean } | null {
   if (photo.sharpness == null || sorted.length === 0) return null;
   const s = photo.sharpness;
+  // On its own, or among copies of itself: "less sharp than most here" was said
+  // of the only photo there.
+  if (sorted[0] === s && sorted[sorted.length - 1] === s) return null;
   const below = countBelow(sorted, s);
   const percentile = Math.round((100 * below) / sorted.length);
   const level = Math.min(4, Math.floor((5 * below) / sorted.length));
