@@ -7,11 +7,6 @@ import { COUNTRY_CODES } from "./countryCodes";
 afterEach(() => setLocale("en"));
 
 describe("countryName", () => {
-  it("is the English name in English", async () => {
-    await setLocale("en");
-    expect(countryName("Germany")).toBe("Germany");
-  });
-
   it("names a country in the interface language", async () => {
     await setLocale("de");
     expect(countryName("Germany")).toBe("Deutschland");

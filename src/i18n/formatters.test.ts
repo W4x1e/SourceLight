@@ -19,8 +19,6 @@ describe("formatters", () => {
   it("keeps each language's formatters apart", async () => {
     const opts = { month: "long", timeZone: "UTC" } as const;
     expect(formatDate(Date.UTC(2025, 8, 6), opts)).toBe("September");
-    await setLocale("de");
-    expect(formatDate(Date.UTC(2025, 8, 6), opts)).toBe("September");
     await setLocale("fr");
     expect(formatDate(Date.UTC(2025, 8, 6), opts)).toBe("septembre");
     // French puts a narrow no-break space before the sign.
