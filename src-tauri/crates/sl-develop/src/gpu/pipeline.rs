@@ -1864,11 +1864,13 @@ impl Pipeline {
         self.upload_grade_lut(gpu, &stack.grading);
         self.upload_channel_lut(gpu, &stack.channel_lut());
 
-        // Creative look LUT: active only when one is resolved *and* the intensity
-        // is non-zero. Upload its cube when active; otherwise leave the texture as
+        // Creative look LUT: active only when this stack names one, it is
+        // resolved, *and* the intensity is non-zero. The name because the session
+        // keeps the current edit's, and "Before" and Auto's measurement render
+        // other stacks: with none of their own, they came out through it. Upload its cube when active; otherwise leave the texture as
         // it is and pass intensity 0, which makes the shader stage an exact no-op.
         let lut_intensity = match &session.lut_texels {
-            Some(texels) if stack.lut.intensity > 0.0 => {
+            Some(texels) if !stack.lut.name.is_empty() && stack.lut.intensity > 0.0 => {
                 self.upload_lut_3d(gpu, texels);
                 stack.lut.intensity.min(1.0)
             }

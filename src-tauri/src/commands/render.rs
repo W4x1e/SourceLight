@@ -491,6 +491,44 @@ mod crop_tool_tests {
         assert!((s.radius - 0.01).abs() < 1e-4, "{s:?}");
     }
 
+    /// A LUT belongs to the edit that names it: "Before" is without it, and a
+    /// preset's preview has the preset's, not the one on the photo.
+    #[test]
+    fn a_lut_shows_only_on_the_edit_that_names_it() {
+        let dir = crate::test_support::Scratch::new("develop-luts");
+        for (name, rgb) in [("red.cube", "1 0 0"), ("blue.cube", "0 0 1")] {
+            let rows = format!("{rgb}\n").repeat(8);
+            std::fs::write(dir.join(name), format!("LUT_3D_SIZE 2\n{rows}")).unwrap();
+        }
+        let with = |name: &str| {
+            let mut stack = develop::EditStack::default();
+            stack.lut.name = name.into();
+            stack
+        };
+        let Some(mut dev) = open(develop::EditStack::default()) else {
+            return;
+        };
+        dev.set_luts_dir(dir.to_path_buf());
+        dev.apply("LUT", with("red.cube")).unwrap();
+
+        let centre = |jpeg: &[u8]| {
+            let img = image::load_from_memory(jpeg).unwrap().to_rgb8();
+            img.get_pixel(img.width() / 2, img.height() / 2).0
+        };
+        let before = preview_stack(&dev, true, false, false).unwrap().unwrap();
+        let shown = dev.render_before(None, &before, None, false).unwrap();
+        let [r, g, b] = centre(shown.bytes().unwrap());
+        assert!(r.abs_diff(g) < 4 && g.abs_diff(b) < 4, "{r} {g} {b}");
+
+        use base64::Engine;
+        let url = dev.render_preview(&with("blue.cube"), 60).unwrap();
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(url.split_once(',').unwrap().1)
+            .unwrap();
+        let [r, _, b] = centre(&jpeg);
+        assert!(b > 200 && r < 50, "{r} {b}");
+    }
+
     /// An export from Develop is refused, as a batch's is, when an erase's
     /// fill is not there: the file would have the object back.
     #[test]

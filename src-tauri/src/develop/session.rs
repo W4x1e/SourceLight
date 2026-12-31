@@ -1015,7 +1015,7 @@ impl DevelopState {
     /// a small JPEG data URL. Structural fields (crop, masks) are preserved, so a
     /// preview looks like what applying it would actually produce.
     pub fn suggest_edits(
-        &self,
+        &mut self,
         preset_ids: &[&str],
     ) -> Result<Vec<crate::develop::suggest::Suggestion>> {
         let base = self.photo()?.history.current().clone();
@@ -1038,24 +1038,35 @@ impl DevelopState {
     /// `data:image/jpeg;base64,…` URL. Shared by the suggestion chips and the
     /// Styles / Presets galleries, which all want the same thumbnail of a look
     /// on *this* photo before it is committed.
-    pub fn render_look_preview(&self, stack: &EditStack) -> Result<String> {
+    pub fn render_look_preview(&mut self, stack: &EditStack) -> Result<String> {
         self.render_preview(stack, 200)
     }
 
     /// [`Self::render_look_preview`] with its long edge at `edge` pixels: the
     /// editing server shows an AI model a frame big enough to judge.
-    pub fn render_preview(&self, stack: &EditStack, edge: u32) -> Result<String> {
-        let open = self.photo()?;
+    pub fn render_preview(&mut self, stack: &EditStack, edge: u32) -> Result<String> {
+        // The session holds the current edit's LUT; a preset, or an edit an AI
+        // app is trying, may name another.
+        let texels = self.resolve_lut(&stack.lut.name);
+        let open = self
+            .open
+            .as_mut()
+            .ok_or_else(|| anyhow!("no photo is open"))?;
+        let own = std::mem::replace(
+            &mut open.session.lut_texels,
+            texels.map(|arc| (*arc).clone()),
+        );
         let (w, h) = open.session.framed_proxy(stack, edge);
         let pixels = self
             .pipeline
-            .render_to_pixels(&self.gpu, &open.session, stack, w, h)?;
-        jpeg_data_url(&pixels, w, h)
+            .render_to_pixels(&self.gpu, &open.session, stack, w, h);
+        open.session.lut_texels = own;
+        jpeg_data_url(&pixels?, w, h)
     }
 
     /// Renders one suggestion's small preview and packages it.
     fn render_suggestion(
-        &self,
+        &mut self,
         kind: &str,
         id: &str,
         name: &str,
@@ -1073,7 +1084,7 @@ impl DevelopState {
     /// full amount over the current edit — each id paired with its preview.
     /// Asked for a group at a time, as the panel opens one: every preview is a
     /// render. Unknown ids are skipped.
-    pub fn preset_previews(&self, ids: &[String]) -> Result<Vec<(String, String)>> {
+    pub fn preset_previews(&mut self, ids: &[String]) -> Result<Vec<(String, String)>> {
         let base = self.photo()?.history.current().clone();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -1086,44 +1097,18 @@ impl DevelopState {
 
     /// Live thumbnails of every installed creative LUT applied to the open photo —
     /// each LUT's filename paired with its rendered preview, the LUTs gallery's
-    /// equivalent of [`Self::preset_previews`]. Each LUT's texels are swapped onto
-    /// the session in turn, the current edit is re-rendered with the LUT at full
-    /// strength, and the previously-bound LUT is restored at the end.
+    /// equivalent of [`Self::preset_previews`]: the current edit with each LUT at
+    /// full strength. One that failed to load previews as the plain edit rather
+    /// than aborting the gallery.
     pub fn lut_previews(&mut self, names: &[String]) -> Result<Vec<(String, String)>> {
-        // Resolve every LUT to texels first: `resolve_lut` mutates the resample
-        // cache, so it cannot run while a render borrows the session.
-        let mut resolved: Vec<(String, Option<std::sync::Arc<Vec<f32>>>)> =
-            Vec::with_capacity(names.len());
+        let mut stack = self.photo()?.history.current().clone();
+        let mut out = Vec::with_capacity(names.len());
         for name in names {
-            let texels = self.resolve_lut(name);
-            resolved.push((name.clone(), texels));
-        }
-
-        // Preview each LUT over the current edit, at full intensity, and remember
-        // the texels currently bound so the open photo is left exactly as it was.
-        let base = self.photo()?.history.current().clone();
-        let saved = self
-            .open
-            .as_ref()
-            .and_then(|o| o.session.lut_texels.clone());
-
-        let mut out = Vec::with_capacity(resolved.len());
-        for (name, texels) in resolved {
-            let mut stack = base.clone();
             stack.lut = crate::develop::lut::LutRef {
                 name: name.clone(),
                 intensity: 1.0,
             };
-            // Bind this LUT's texels (or none, for one that failed to load — it
-            // then previews as the plain edit rather than aborting the gallery).
-            if let Some(open) = self.open.as_mut() {
-                open.session.lut_texels = texels.as_ref().map(|t| (**t).clone());
-            }
-            out.push((name, self.render_look_preview(&stack)?));
-        }
-
-        if let Some(open) = self.open.as_mut() {
-            open.session.lut_texels = saved;
+            out.push((name.clone(), self.render_look_preview(&stack)?));
         }
         Ok(out)
     }
