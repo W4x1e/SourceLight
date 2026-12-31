@@ -715,6 +715,8 @@ and refuses to draft a release without one.
   (and in German its Pick button too) was pushed off the edge of the window.
 - In Japanese, a photo's genre no longer breaks over three lines when its tile is hovered
   and its place has a long name.
+- Escape with the composition grid's list open closes the list. It closed the Lightbox or
+  Compare underneath and left the list no way to be put away but choosing from it.
 
 ## [0.2.1] - 2026-10-02
 

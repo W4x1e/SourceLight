@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isTextEntry, overlayOpen, useEscape, useModal } from "./useEscape";
+import { isTextEntry, overlayOpen, useEscape, useModal, useReturnFocus } from "./useEscape";
 
 const press = (key: string, init: KeyboardEventInit = {}) =>
   act(() => {
@@ -27,12 +27,43 @@ function Menu({ onClose }: { onClose: () => void }) {
   return null;
 }
 
+function Popover() {
+  const ref = useRef<HTMLDivElement>(null);
+  useReturnFocus(true, ref);
+  return (
+    <div ref={ref}>
+      <button>item</button>
+    </div>
+  );
+}
+
 /**
  * Overlays own their keys: Escape closes the innermost only and goes
  * no further, Tab stays inside a modal, and focus goes in and comes back.
  */
 describe("overlay keys", () => {
   afterEach(() => document.body.replaceChildren());
+
+  it("gives focus back when a menu closes, unless a click took it elsewhere", () => {
+    const page = render(
+      <>
+        <button>tile</button>
+        <button>elsewhere</button>
+      </>,
+    );
+    const tile = page.getByText("tile");
+    tile.focus();
+    const first = render(<Popover />);
+    first.getByText("item").focus();
+    first.unmount();
+    expect(document.activeElement).toBe(tile);
+
+    const second = render(<Popover />);
+    page.getByText("elsewhere").focus();
+    second.unmount();
+    expect(document.activeElement).toBe(page.getByText("elsewhere"));
+    page.unmount();
+  });
 
   it("closes only the innermost overlay, and the workspace never hears it", () => {
     const workspace = vi.fn();

@@ -46,6 +46,27 @@ export function useEscape(active: boolean, onClose: () => void, own?: RefObject<
   }, [active, own]);
 }
 
+/**
+ * Puts focus back where it was when a menu or popover closes, as `useModal`
+ * does for a dialog. Without it the item that had focus went with the menu,
+ * and the grid's arrow keys were dead until a photo was clicked. Left alone
+ * when something else has taken focus meanwhile: the click that closed it.
+ */
+export function useReturnFocus(active: boolean, menu: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    if (!active) return;
+    const opener = document.activeElement as HTMLElement | null;
+    return () => {
+      const at = document.activeElement;
+      if (at && at !== document.body && !menu.current?.contains(at)) return;
+      // A right-click selects the photo first, and the grid laid out again for
+      // the selection panel may have drawn its tile afresh.
+      const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>('[role="gridcell"][tabindex="0"]');
+      back?.focus({ preventScroll: true });
+    };
+  }, [active, menu]);
+}
+
 /** Open overlays, newest last. */
 const stack: symbol[] = [];
 
