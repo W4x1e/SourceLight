@@ -596,6 +596,8 @@ and refuses to draft a release without one.
   applied and did nothing.
 - Colour masks an AI app makes pick the colour it asked for: the guide it reads now
   says which scale hues are on, and that a radial mask's angle is in radians.
+- Undoing pasted Develop settings leaves alone any photo edited again since, in
+  Develop or on a phone. That newer edit was lost.
 
 ## [0.2.1] - 2026-10-02
 

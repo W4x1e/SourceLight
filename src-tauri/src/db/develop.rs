@@ -58,22 +58,37 @@ pub fn erase_fills_in(path: &Path) -> Result<std::collections::HashSet<String>> 
     Ok(names)
 }
 
-/// Writes a photo's edit stack. A stack back at its defaults is stored as NULL,
-/// so "never edited" and "edited back to zero" stay distinguishable.
-/// Puts photos' develop settings back as they were, all or none:
-/// `None` is no edit. A photo forgotten since is skipped.
+/// Puts photos' develop settings back from what a change left (`after`) to
+/// what they were (`before`), all or none: `None` is no edit. A photo edited
+/// since, in Develop or on a phone, keeps that edit, and one forgotten since is
+/// skipped. Returns the photos put back.
 pub fn restore_develop_settings(
     conn: &mut Connection,
-    before: &[(i32, Option<EditStack>)],
-) -> Result<()> {
+    changed: &[SettingsChange],
+) -> Result<Vec<i32>> {
     let tx = conn.transaction()?;
-    for (id, stack) in before {
-        set_develop_settings(&tx, *id, stack.as_ref().unwrap_or(&EditStack::default()))?;
+    let mut restored = Vec::new();
+    for c in changed {
+        if get_develop_settings(&tx, c.id)? != c.after {
+            continue;
+        }
+        let stack = c.before.clone().unwrap_or_default();
+        set_develop_settings(&tx, c.id, &stack)?;
+        restored.push(c.id);
     }
     tx.commit()?;
-    Ok(())
+    Ok(restored)
 }
 
+/// A photo's develop settings either side of a change made to many.
+pub struct SettingsChange {
+    pub id: i32,
+    pub before: Option<EditStack>,
+    pub after: Option<EditStack>,
+}
+
+/// Writes a photo's edit stack. A stack back at its defaults is stored as NULL,
+/// so "never edited" and "edited back to zero" stay distinguishable.
 pub fn set_develop_settings(conn: &Connection, photo_id: i32, stack: &EditStack) -> Result<()> {
     let json = if stack.is_default() {
         None
@@ -692,35 +707,47 @@ mod tests {
     }
 
     /// Copied settings put back as each photo had them: its own edit,
-    /// or none at all.
+    /// or none at all. One edited again since keeps that edit.
     #[test]
     fn develop_settings_are_restored_as_they_were() {
         let mut conn = open_memory().unwrap();
-        add_photos(&conn, 2);
+        add_photos(&conn, 3);
         let own = EditStack {
             exposure: 0.7,
             ..Default::default()
         };
         set_develop_settings(&conn, 1, &own).unwrap();
-        let before = vec![
-            (1, get_develop_settings(&conn, 1).unwrap()),
-            (2, get_develop_settings(&conn, 2).unwrap()),
-        ];
+        let before = [1, 2, 3].map(|id| get_develop_settings(&conn, id).unwrap());
         let copied = EditStack {
             exposure: -1.0,
             ..Default::default()
         };
         apply_groups_to(
             &mut conn,
-            &[1, 2],
+            &[1, 2, 3],
             &copied,
             &[crate::develop::stack::Group::Light],
         )
         .unwrap();
+        let changed: Vec<_> = (1..)
+            .zip(before)
+            .map(|(id, before)| SettingsChange {
+                id,
+                before,
+                after: get_develop_settings(&conn, id).unwrap(),
+            })
+            .collect();
+        let later = EditStack {
+            exposure: 0.2,
+            ..Default::default()
+        };
+        set_develop_settings(&conn, 3, &later).unwrap();
         assert_ne!(get_develop_settings(&conn, 1).unwrap(), Some(own.clone()));
 
-        restore_develop_settings(&mut conn, &before).unwrap();
+        let restored = restore_develop_settings(&mut conn, &changed).unwrap();
+        assert_eq!(restored, [1, 2]);
         assert_eq!(get_develop_settings(&conn, 1).unwrap(), Some(own));
         assert_eq!(get_develop_settings(&conn, 2).unwrap(), None);
+        assert_eq!(get_develop_settings(&conn, 3).unwrap(), Some(later));
     }
 }
