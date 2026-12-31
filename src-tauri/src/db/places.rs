@@ -6,13 +6,30 @@ use super::*;
 /// The place with this name, ignoring case — "skye" is the "Skye" already
 /// there, not a second place a letter apart.
 fn place_named(conn: &Connection, name: &str) -> Result<Option<i32>> {
-    Ok(conn
+    let name = name.trim();
+    let found = conn
         .query_row(
             "SELECT id FROM places WHERE name = ?1 COLLATE NOCASE ORDER BY name = ?1 DESC LIMIT 1",
-            params![name.trim()],
+            params![name],
             |r| r.get(0),
         )
-        .optional()?)
+        .optional()?;
+    // `NOCASE` folds ASCII only: "évora" is the "Évora" already there too.
+    if found.is_some() || name.is_ascii() {
+        return Ok(found);
+    }
+    let lower = name.to_lowercase();
+    let mut stmt = conn.prepare_cached("SELECT id, name FROM places")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if r.get_ref(1)?
+            .as_str()
+            .is_ok_and(|n| n.to_lowercase() == lower)
+        {
+            return Ok(Some(r.get(0)?));
+        }
+    }
+    Ok(None)
 }
 
 pub fn upsert_place(
@@ -595,6 +612,9 @@ mod tests {
         assert_eq!(upsert_place(&conn, "  skye ", None, None).unwrap(), skye);
         let isle = upsert_place(&conn, "Isle of Skye", Some(57.3), Some(-6.2)).unwrap();
         assign_place(&mut conn, &[2, 3], isle).unwrap();
+        let evora = upsert_place(&conn, "Évora", None, None).unwrap();
+        assert_eq!(upsert_place(&conn, "évora", None, None).unwrap(), evora);
+        delete_place(&conn, evora).unwrap();
         let find = |conn: &Connection, id: i32| {
             list_places(conn).unwrap().into_iter().find(|p| p.id == id)
         };

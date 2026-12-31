@@ -309,13 +309,7 @@ fn resolve_anchor(conn: &Connection, a: &PersonAnchor) -> Result<i32> {
         return Ok(p);
     }
     if let Some(name) = &a.name {
-        let named: Option<i32> = conn
-            .query_row(
-                "SELECT id FROM people WHERE name = ?1 COLLATE NOCASE ORDER BY size DESC, id LIMIT 1",
-                params![name],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let named = person_named(conn, name)?;
         if let Some(p) = named {
             return Ok(p);
         }

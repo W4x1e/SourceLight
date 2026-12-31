@@ -587,6 +587,9 @@ and refuses to draft a release without one.
   steps after it carry on. It used to run anyway.
 - Automatic analysis switched off and on again while Develop is open runs once
   Develop closes. It did nothing until the next scan.
+- Typing "émile" or "österreich" in the search box finds Émile and Österreich,
+  and "_DSC" only the names with an underscore. Naming a face or a place that way
+  uses the one there is, not a second.
 
 ## [0.2.1] - 2026-10-02
 

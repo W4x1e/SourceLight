@@ -413,18 +413,12 @@ pub fn import_people(
         let there = |f: &Found| {
             f.name
                 .as_deref()
-                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                .is_some_and(|n| n.to_lowercase() == name.to_lowercase())
         };
         if name.is_empty() || faces.iter().any(there) {
             continue;
         }
-        let known: Option<i32> = tx
-            .query_row(
-                "SELECT id FROM people WHERE name = ?1 COLLATE NOCASE ORDER BY size DESC, id LIMIT 1",
-                params![name],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let known = person_named(&tx, name)?;
         // The detected face the box is on, if any.
         let on = bx.and_then(|b| {
             faces

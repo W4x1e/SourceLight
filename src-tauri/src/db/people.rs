@@ -1003,6 +1003,26 @@ fn place_manual(
         .collect()
 }
 
+/// The person with this name, ignoring case; the one with most photos when
+/// several have it. SQLite's `NOCASE` folds ASCII only, so typing "émile" on a
+/// face made a second person beside Émile.
+pub(super) fn person_named(conn: &Connection, name: &str) -> Result<Option<i32>> {
+    let name = name.to_lowercase();
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, name FROM people WHERE name IS NOT NULL ORDER BY size DESC, id",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if r.get_ref(1)?
+            .as_str()
+            .is_ok_and(|n| n.to_lowercase() == name)
+        {
+            return Ok(Some(r.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
 /// The clustered people, most-photographed first, each with a cover face for its
 /// tile. Singletons are included (ordered last) so nothing analysed is hidden.
 pub fn list_people(conn: &Connection) -> Result<Vec<crate::models::Person>> {
