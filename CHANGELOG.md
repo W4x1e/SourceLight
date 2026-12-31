@@ -582,6 +582,8 @@ and refuses to draft a release without one.
   at once no longer freezes the window.
 - The Library menu no longer says photos a scan is still adding are in no library
   folder, with a button to forget them.
+- After a backup is restored, or a damaged catalogue replaced by one, photos
+  moved or renamed since get their thumbnails back. Some stayed blank.
 
 ## [0.2.1] - 2026-10-02
 

@@ -57,6 +57,16 @@ pub fn rederive_missing(conn: &Connection) -> Result<usize> {
     Ok(gone.len())
 }
 
+/// Whether photo `id` is marked [`REDERIVE`].
+pub fn wants_previews(conn: &Connection, id: i32) -> Result<bool> {
+    let size: Option<i64> = conn.query_row(
+        "SELECT file_size FROM photos WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    Ok(size == Some(REDERIVE))
+}
+
 /// What the catalogue knows of each photo file, by path: its quick hash, and
 /// the stamp the last scan saw, if one has since migration 27. One query for
 /// a whole scan, where asking per file was a query a photo.

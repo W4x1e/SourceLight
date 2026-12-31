@@ -955,7 +955,11 @@ where
                         match db::relink(conn, id, &path_str, &name) {
                             Ok(()) => {
                                 counts.relinked += 1;
-                                if let Some(stamp) = stamp {
+                                // Its previews are wanted again too: stamped
+                                // as seen, it would never be given them.
+                                if db::wants_previews(conn, id).unwrap_or(false) {
+                                    todo.push((path.clone(), hash, stamp));
+                                } else if let Some(stamp) = stamp {
                                     stamps.push((path_str.to_string(), stamp));
                                 }
                             }
@@ -1606,6 +1610,40 @@ mod tests {
             .query_row("SELECT folder_id FROM photos", [], |r| r.get(0))
             .unwrap();
         assert_eq!(filed, Some(id));
+    }
+
+    /// A photo that moved while its previews were wanted again gets them in
+    /// the scan that follows it.
+    #[test]
+    fn a_moved_photo_still_gets_the_previews_it_was_marked_for() {
+        let root = scratch("moved-rederive");
+        let mut conn = db::open_memory().unwrap();
+        let lib = root.join("Photos");
+        std::fs::create_dir_all(&lib).unwrap();
+        let (from, to) = (lib.join("a.png"), lib.join("b.png"));
+        image::RgbImage::new(64, 48).save(&from).unwrap();
+        let scan = |conn: &mut Connection| {
+            scan_library(
+                conn,
+                &lib,
+                &root.join("cache"),
+                Failures::Skip,
+                |_, _, _| {},
+            )
+            .unwrap()
+        };
+        scan(&mut conn);
+        let thumb: String = conn
+            .query_row("SELECT thumb_path FROM photos", [], |r| r.get(0))
+            .unwrap();
+        std::fs::remove_file(&thumb).unwrap();
+        db::rederive_missing(&conn).unwrap();
+        std::fs::rename(&from, &to).unwrap();
+
+        assert_eq!(scan(&mut conn).relinked, 1);
+        assert_eq!(path_of(&conn, 1), to.to_string_lossy());
+        assert!(Path::new(&thumb).exists());
+        assert_eq!(scan(&mut conn).skipped, 1, "and it is settled");
     }
 
     /// The pinned hash is the one every catalogue already holds: the

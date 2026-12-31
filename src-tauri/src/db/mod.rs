@@ -125,9 +125,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     // A restored catalogue can name previews deleted since it was backed up:
     // the next scan makes them again.
     if restored {
-        if let Err(e) = rederive_missing(&conn) {
-            eprintln!("could not check the restored catalogue's previews: {e:#}");
-        }
+        ask_for_missing_previews(&conn);
     }
     // An optimisation, not a precaution: a catalogue that cannot be analysed
     // right now is still perfectly usable, just slower to filter.
@@ -157,9 +155,19 @@ pub fn open_or_recover(path: &Path) -> Result<(Connection, Option<crate::backup:
         Err(e) if is_damage(&e) => {
             eprintln!("catalogue is damaged ({e:#}); restoring the newest good backup");
             let recovery = crate::backup::recover_damaged(path)?;
-            Ok((open(path)?, Some(recovery)))
+            let conn = open(path)?;
+            ask_for_missing_previews(&conn);
+            Ok((conn, Some(recovery)))
         }
         Err(e) => Err(e),
+    }
+}
+
+/// [`rederive_missing`], for a catalogue just put back from a backup. A failure
+/// costs thumbnails, not the catalogue.
+fn ask_for_missing_previews(conn: &Connection) {
+    if let Err(e) = rederive_missing(conn) {
+        eprintln!("could not check the restored catalogue's previews: {e:#}");
     }
 }
 
