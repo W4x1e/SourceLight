@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { isDownload } from "./jobs";
 import { humanBytes } from "./format";
-import { useStore } from "../store";
+import { editsSettled, useStore } from "../store";
 import { api } from "./api";
 import { confirm, type ConfirmOptions } from "./dialogs";
 import { t } from "../i18n";
@@ -58,8 +58,14 @@ export function unfinishedWork(s: ReturnType<typeof useStore.getState>): Confirm
 /** Quits now, or asks first if that would cut work off. */
 export async function requestQuit(): Promise<void> {
   const question = unfinishedWork(useStore.getState());
-  if (!question || (await confirm(question))) void api.quitApp();
-  else void api.stayOpen();
+  if (question && !(await confirm(question))) {
+    void api.stayOpen();
+    return;
+  }
+  // A change in Develop waiting for the one before it is saved first, unless
+  // that one has stuck.
+  await Promise.race([editsSettled(), new Promise((r) => setTimeout(r, 5000))]);
+  void api.quitApp();
 }
 
 /**
