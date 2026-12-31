@@ -324,10 +324,10 @@ fn catalogue_at_library_scale() {
     // closer look at the four most used lenses.
     report.add(
         "insights, no filter",
-        time(|| db::insights(&conn, &empty).unwrap()),
+        time(|| db::insights(&conn, &empty, None).unwrap()),
         "every chart of the Insights view",
     );
-    let top: Vec<String> = db::insights(&conn, &empty)
+    let top: Vec<String> = db::insights(&conn, &empty, None)
         .unwrap()
         .lenses
         .iter()
@@ -336,12 +336,12 @@ fn catalogue_at_library_scale() {
         .collect();
     report.add(
         "lens_keywords, four lenses, no filter",
-        time(|| db::lens_keywords(&conn, &empty, &top).unwrap()),
+        time(|| db::lens_keywords(&conn, &empty, None, &top).unwrap()),
         "what each lens took, filled in after the view opens",
     );
     report.add(
         "insights, one genre",
-        time(|| db::insights(&conn, &one_genre).unwrap()),
+        time(|| db::insights(&conn, &one_genre, None).unwrap()),
         "the genre narrows every count",
     );
 
