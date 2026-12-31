@@ -233,14 +233,16 @@ pub fn apply_groups_to(
     stack: &EditStack,
     groups: &[crate::develop::stack::Group],
 ) -> Result<usize> {
+    // Writing from the start: an edit saved by a phone between the read and the
+    // write would be lost.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let targets: Vec<(i32, EditStack, (u32, u32))> = photo_ids
         .iter()
         .map(|&id| {
-            let own = get_develop_settings(conn, id)?.unwrap_or_default();
-            Ok((id, own, displayed_size(conn, id)?))
+            let own = get_develop_settings(&tx, id)?.unwrap_or_default();
+            Ok((id, own, displayed_size(&tx, id)?))
         })
         .collect::<Result<_>>()?;
-    let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare("UPDATE photos SET develop_settings = ?2 WHERE id = ?1")?;
         let mut palette = tx.prepare("DELETE FROM photo_palette WHERE photo_id = ?1")?;
