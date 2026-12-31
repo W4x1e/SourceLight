@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
 import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
+import { describeISODay } from "../lib/captureTime";
 import { humanBytes } from "../lib/format";
 import { Icon } from "../lib/icons";
 import { useModal } from "../lib/useEscape";
@@ -374,7 +375,7 @@ export default function ImportDialog() {
                       <ul className="mt-1.5 max-h-28 space-y-0.5 overflow-y-auto font-mono text-label tabular-nums text-faint">
                         {preview.days.map((d) => (
                           <li key={d.date} className="flex gap-3">
-                            <span>{d.date}</span>
+                            <span>{describeISODay(d.date)}</span>
                             <span className="ml-auto">
                               {d.newFiles === 0
                                 ? t("transfer.import.dayAlready", { count: d.files })
