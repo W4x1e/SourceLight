@@ -9,6 +9,7 @@ import { installAppMenu } from "./lib/appMenu";
 import { installDockProgress } from "./lib/dockProgress";
 import { installQuitGuard } from "./lib/quitGuard";
 import { installFolderDrop } from "./lib/folderDrop";
+import { installImeGuard } from "./lib/imeKeys";
 import { onLocaleChange, resolveLocale, setLocale, textVersion } from "./i18n";
 import { useStore } from "./store";
 import "./styles.css";
@@ -27,6 +28,8 @@ window.addEventListener("unhandledrejection", (e) => {
   reportUiError("unhandled promise", e.reason);
 });
 
+// First, so it is ahead of every other key listener.
+installImeGuard();
 watchWindowChrome();
 installAppMenu();
 installDockProgress();

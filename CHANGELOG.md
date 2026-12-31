@@ -606,6 +606,8 @@ and refuses to draft a release without one.
 - Compare stays closed when it is closed while another similarity loads.
 - Similar shows the photo last asked about. Two in quick succession could show
   the first one's results under the second one's name.
+- Typing Japanese, the Enter that accepts a word no longer runs the search, adds
+  the keyword or answers the dialog with it half written.
 
 ## [0.2.1] - 2026-10-02
 
