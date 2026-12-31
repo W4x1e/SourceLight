@@ -509,6 +509,8 @@ Every AI feature is optional and runs on the machine.
 - **`updates.rs`** — the self-updater, off until a signing key is configured
   ([UPDATES.md](UPDATES.md)).
 - **`crash.rs`** — crash and interface error logs a user can find and send.
+- **`clock.rs`** — the one place that writes and reads dates and times, in the
+  exact forms catalogues, sidecars and folder names already hold.
 - **`seed.rs`** and `src/bin/seed_library.rs` — build a 50,000-photo synthetic
   catalogue to test the app at scale ([BENCHMARKS.md](BENCHMARKS.md)).
 - **`src/bin/probe_ai.rs`** — times each on-device model, alone or through
