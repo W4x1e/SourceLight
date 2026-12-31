@@ -642,6 +642,8 @@ and refuses to draft a release without one.
   as not added.
 - Photos given another photo's settings with Copy to selected show their new look in the
   grid. They kept the old one until the library was reloaded.
+- Undoing a crop or pasting one while something is selected to erase clears the
+  selection. It stayed where it was in the frame, and Erase took out something else.
 
 ## [0.2.1] - 2026-10-02
 

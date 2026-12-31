@@ -227,3 +227,21 @@ it("adds a spot with the left button only", async () => {
   await settle();
   expect(stack().spots).toHaveLength(1);
 });
+
+it("lets go of what is selected to erase when the photo is turned", async () => {
+  core.answers.aiSelectPoints = () => Promise.resolve({ components: [], adjustments: {}, name: "Selection" });
+  const { container } = render(<Develop />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Retouch/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Erase" }));
+  fireEvent.pointerDown([...container.querySelectorAll(".cursor-crosshair")].at(-1)!, { button: 0, clientX: 50, clientY: 50 });
+  fireEvent.pointerUp(window);
+  await settle();
+  const clear = () => (screen.getByRole("button", { name: "Clear selection" }) as HTMLButtonElement).disabled;
+  expect(clear()).toBe(false);
+  const turned = withStackDefaults({} as EditStack);
+  act(() => useStore.setState({ develop: info(1, { contrast: 0.2 }) }));
+  expect(clear()).toBe(false);
+  act(() => useStore.setState({ develop: info(1, { geometry: { ...turned.geometry, quarterTurns: 1 } }) }));
+  expect(clear()).toBe(true);
+});

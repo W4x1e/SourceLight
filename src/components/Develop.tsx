@@ -585,11 +585,14 @@ export default function Develop() {
   const [eraseStarting, setEraseStarting] = useState(false);
   const [eraseError, setEraseError] = useState<string | null>(null);
   const eraseJob = useStore((s) => s.jobs["erase"]);
-  // A selection is one photo's: another photo opens without it.
+  // A selection is one photo's, at one framing: another photo opens without
+  // it, and a crop or turn lets go of it. It is kept in the frame's
+  // coordinates, so it then lay over, and erased, something else.
+  const eraseFraming = JSON.stringify(develop?.stack.geometry);
   useEffect(() => {
     setEraseSel(NO_SELECTION);
     setEraseError(null);
-  }, [develop?.photoId]);
+  }, [develop?.photoId, eraseFraming]);
   // While erasing, the photo as it now is gets encoded for click to select,
   // and the erase model loaded, in the background: on a new photo, and after
   // every erase, which changes what a click would select.
