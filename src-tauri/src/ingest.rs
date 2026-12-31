@@ -620,6 +620,25 @@ fn free_path(path: &Path) -> PathBuf {
         .expect("an unbounded search finds a free name")
 }
 
+/// Where a file wanted at `path` goes: the file there already whose quick hash
+/// is `hash`, under that name or a numbered one [`free_path`] gave an earlier
+/// copy, and `true`; else the first free name, and `false`.
+fn held_or_free(path: &Path, hash: &str) -> (PathBuf, bool) {
+    let free = free_path(path);
+    let (stem, ext) = (
+        path.file_stem().unwrap_or_default().to_string_lossy(),
+        path.extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default(),
+    );
+    let numbered = (1..).map(|n| path.with_file_name(format!("{stem}-{n}{ext}")));
+    std::iter::once(path.to_path_buf())
+        .chain(numbered)
+        .take_while(|p| *p != free)
+        .find(|p| p.is_file() && crate::scan::quick_hash(p).is_ok_and(|h| h == hash))
+        .map_or((free, false), |held| (held, true))
+}
+
 /// Reads a file through `buf` in full, hashing it.
 fn sha256_with(file: &mut std::fs::File, path: &Path, buf: &mut [u8]) -> Result<Vec<u8>> {
     let mut hasher = Sha256::new();
@@ -1055,8 +1074,8 @@ fn place_companions(f: &PlannedFile, dst: &Path) -> Result<()> {
 /// returns where the file landed, and how its companions went: a photo whose
 /// JPEG or sidecar can't be copied is there all the same.
 ///
-/// A file already at its target with the same quick hash is taken as copied
-/// rather than copied again beside itself as `-1`: that is what a
+/// A file already at its target, or at a numbered name beside it, with the
+/// same quick hash is taken as copied rather than copied again: that is what a
 /// stopped or crashed import leaves, and what a backup finished later finds.
 fn place(
     opts: &ImportOptions,
@@ -1071,11 +1090,11 @@ fn place(
         target.display(),
         root.display()
     );
-    if target.is_file() && crate::scan::quick_hash(&target).ok().as_deref() == Some(&f.hash) {
-        let companions = place_companions(f, &target);
-        return Ok((target, companions));
+    let (dst, held) = held_or_free(&target, &f.hash);
+    if held {
+        let companions = place_companions(f, &dst);
+        return Ok((dst, companions));
     }
-    let dst = free_path(&target);
     copy_verified(&f.src, &dst)?;
     let mut companions = Ok(());
     for c in &f.companions {
@@ -1118,15 +1137,10 @@ pub fn finish_backup(
             })?;
             let target = backup.join(rel);
             let have = crate::scan::quick_hash(src)?;
-            let dst = if target.is_file()
-                && crate::scan::quick_hash(&target).ok().as_deref() == Some(&have)
-            {
-                target
-            } else {
-                let dst = free_path(&target);
+            let (dst, held) = held_or_free(&target, &have);
+            if !held {
                 copy_verified(src, &dst)?;
-                dst
-            };
+            }
             for c in crate::shell::companions(src) {
                 let to = companion_target(src, &dst, &c);
                 if !to.exists() {
@@ -1622,6 +1636,19 @@ mod tests {
         let again = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
         assert_eq!(again.backed_up, 3);
         assert_eq!(rel(&backup).len(), 5, "nothing copied twice");
+
+        // Another photo of the same name there: ours goes beside it, once.
+        let first = Path::new(&out.copied_paths[0]);
+        let there = backup.join(first.strip_prefix(&lib).unwrap());
+        std::fs::write(&there, "another camera's").unwrap();
+        for _ in 0..2 {
+            let done = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
+            assert_eq!(done.backed_up, 3, "{:?}", done.failed);
+        }
+        let photos = |f: &PathBuf| f.extension().is_some_and(|e| e == "ARW");
+        let raws = rel(&backup).into_iter().filter(photos).count();
+        assert_eq!(raws, 4, "{:?}", rel(&backup));
+        assert_eq!(std::fs::read(&there).unwrap(), b"another camera's");
     }
 
     /// "Try these again" copies only the files named.

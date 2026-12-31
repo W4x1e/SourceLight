@@ -650,6 +650,8 @@ and refuses to draft a release without one.
   Both were passed over.
 - Windows: a photo imported to a path of 260 characters or more is no longer copied and
   then reported as failed.
+- Finishing a backup twice no longer copies a photo again as -1, -2 when the backup holds
+  another photo of the same name.
 
 ## [0.2.1] - 2026-10-02
 
