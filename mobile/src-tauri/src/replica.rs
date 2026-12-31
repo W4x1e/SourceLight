@@ -226,8 +226,10 @@ impl Replica {
 
     /// Applies one page of the change feed. Local decisions not yet sent keep
     /// their value: the desktop's echo of an older state must not undo a tap
-    /// made since. Returns the photos whose images are others now, for the
-    /// cache to let go of the ones it has.
+    /// made since. Decisions and edits for a photo whose id is another
+    /// photo's now go: the computer gives a deleted photo's id to the next one
+    /// added, which would get them. Returns the photos whose images are others
+    /// now, for the cache to let go of the ones it has.
     pub fn apply(
         &mut self,
         rows: &[PhotoRow],
@@ -240,6 +242,14 @@ impl Replica {
             let mut had = tx.prepare(
                 "SELECT 1 FROM photos WHERE id = ?1 AND ?2 IS NOT NULL AND image_tag IS NOT ?2",
             )?;
+            // Its name, its time and its images all differ: a photo renamed or
+            // given another time keeps at least one of them.
+            let mut other_photo = tx.prepare(
+                "SELECT 1 FROM photos WHERE id = ?1 AND filename <> ?2 AND captured IS NOT ?3
+                                       AND image_tag <> ?4",
+            )?;
+            let mut drop_decisions = tx.prepare("DELETE FROM pending WHERE id = ?1")?;
+            let mut drop_edit = tx.prepare("DELETE FROM lib_edits WHERE id = ?1")?;
             let mut upsert = tx.prepare(
                 "INSERT INTO photos (id, filename, captured, width, height, rating, flag,
                                      edit_tag, edit_on, image_tag)
@@ -259,6 +269,10 @@ impl Replica {
             for r in rows {
                 if had.exists(params![r.id, r.image_tag])? {
                     other_images.push(r.id);
+                }
+                if other_photo.exists(params![r.id, r.filename, r.captured, r.image_tag])? {
+                    drop_decisions.execute([r.id])?;
+                    drop_edit.execute([r.id])?;
                 }
                 upsert.execute(params![
                     r.id,
@@ -669,6 +683,36 @@ mod tests {
         r.apply(&[row(1, "2026-07-01 10:00:00", 1)], &[], 3)
             .unwrap();
         assert_eq!(tiles6(&r), [(1, 1, 0, false, EDIT_PHONE, None)]);
+    }
+
+    /// A photo picked and edited here, then deleted on the computer, whose id
+    /// the next import took: neither may reach the new photo. A renamed photo
+    /// is still itself.
+    #[test]
+    fn a_reused_id_does_not_get_the_old_photos_decisions() {
+        let mut r = Replica::memory();
+        r.reset("cat").unwrap();
+        let with = |name: &str, captured, tag: &str| PhotoRow {
+            filename: name.into(),
+            image_tag: Some(tag.into()),
+            ..row(1, captured, 0)
+        };
+        r.apply(&[with("a.jpg", "2026-07-01 10:00:00", "a")], &[], 1)
+            .unwrap();
+        r.set_flag(1, -1).unwrap();
+        r.lib_keep(1, Some("{}"), true).unwrap();
+        r.apply(&[with("b.jpg", "2026-07-01 10:00:00", "a")], &[], 2)
+            .unwrap();
+        assert_eq!(r.pending().unwrap().0.len(), 1);
+        r.apply(&[with("c.jpg", "2026-08-09 12:00:00", "c")], &[], 3)
+            .unwrap();
+        assert!(r.pending().unwrap().0.is_empty());
+        assert!(r.lib_pending().unwrap().is_empty());
+        assert_eq!(
+            r.tiles().unwrap()[0].1,
+            0,
+            "the reject is not the new photo's"
+        );
     }
 
     /// A library edit: fetched, changed here, sent, changed again while it
