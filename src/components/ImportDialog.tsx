@@ -416,7 +416,7 @@ export default function ImportDialog() {
                 Import stays off until there is one to copy into. */}
             {!destination && <p className="mt-1.5 text-label text-faint">{t("transfer.import.noDestination")}</p>}
             {destination && !(lib?.folders ?? []).some((f) => f.path === destination) && (
-              <p className="mt-1.5 truncate text-label text-faint" title={destination}>
+              <p className="mt-1.5 break-words text-label text-faint">
                 {t("transfer.import.addedToLibrary", { path: destination })}
               </p>
             )}
