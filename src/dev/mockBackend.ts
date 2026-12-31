@@ -442,6 +442,7 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
       { path: "E:\\DCIM\\100MSDCF\\DSC00214.ARW", reason: "reading E:\\DCIM\\100MSDCF\\DSC00214.ARW: The request could not be performed because of an I/O device error." },
     ],
     notBackedUp: [{ path: "E:\\DCIM\\100MSDCF\\DSC00398.ARW", reason: "writing F:\\Backup\\DSC00398.ARW.part: There is not enough space on the disk." }],
+    heldNotBackedUp: [],
     unreadable: [],
     leftBehind: { videos: 3, audio: 1, other: 0, examples: ["C0001.MP4", "C0002.MP4", "C0003.MP4", "DSC00412.WAV"] },
     stopped: false,

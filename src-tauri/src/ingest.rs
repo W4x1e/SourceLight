@@ -844,6 +844,10 @@ pub struct ImportOutcome {
     pub failed: Vec<ImportProblem>,
     /// Photos in the library whose backup copy failed.
     pub not_backed_up: Vec<ImportProblem>,
+    /// Those of them the library had before this import, as card files. They
+    /// are not in the shoot, so finishing its backup does not copy them: only
+    /// importing them again does.
+    pub held_not_backed_up: Vec<String>,
     /// Files and folders the plan could not read.
     pub unreadable: Vec<ImportProblem>,
     /// What is on the card and not copied: videos, sound, other files.
@@ -977,6 +981,7 @@ pub fn run(
     if roots.len() > 1 {
         let mut backup_numbering = Numbering::default();
         let mut held: std::collections::HashMap<PathBuf, HeldFiles> = Default::default();
+        let from_the_card = out.not_backed_up.len();
         for (i, f) in have.iter().enumerate() {
             if out.stopped || cancel.is_cancelled() {
                 out.stopped = true;
@@ -1021,8 +1026,13 @@ pub fn run(
                 }
             }
         }
+        out.held_not_backed_up = out.not_backed_up[from_the_card..]
+            .iter()
+            .map(|p| p.path.clone())
+            .collect();
     }
     out.folders = folders.into_iter().collect();
+    out.copied_paths = crate::scan::as_listed(std::mem::take(&mut out.copied_paths));
     Ok(out)
 }
 
@@ -1032,7 +1042,6 @@ fn quick_hashes_in(dir: &Path) -> HeldFiles {
         .map(|entries| {
             entries
                 .flatten()
-    out.copied_paths = crate::scan::as_listed(std::mem::take(&mut out.copied_paths));
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .filter_map(|e| Some((crate::scan::quick_hash(&e.path()).ok()?, e.path())))
                 .collect()
@@ -1130,6 +1139,11 @@ pub fn finish_backup(
     let mut out = BackupOutcome::default();
     for (i, path) in paths.iter().enumerate() {
         if cancel.is_cancelled() {
+            // Named like the rest: an empty list is what the report takes for
+            // every photo on the backup, and the card safe to format.
+            out.failed.extend(paths[i..].iter().map(|p| {
+                ImportProblem::new(Path::new(p), "stopped before it was copied to the backup")
+            }));
             break;
         }
         let src = Path::new(path);
@@ -1141,11 +1155,6 @@ pub fn finish_backup(
             let have = crate::scan::quick_hash(src)?;
             let (dst, held) = held_or_free(&target, &have);
             if !held {
-            // Named like the rest: an empty list is what the report takes for
-            // every photo on the backup, and the card safe to format.
-            out.failed.extend(paths[i..].iter().map(|p| {
-                ImportProblem::new(Path::new(p), "stopped before it was copied to the backup")
-            }));
                 copy_verified(src, &dst)?;
             }
             for c in crate::shell::companions(src) {
@@ -1475,15 +1484,6 @@ mod tests {
         assert_eq!(crate::scan::find_photo_files(&lib).len(), 2);
     }
 
-    /// A card as a camera leaves it: three raws in DCIM, the first shot
-    /// RAW+JPEG with a sidecar.
-    fn card(dir: &Path) -> PathBuf {
-        let dcim = dir.join("card").join("DCIM");
-        let folder = dcim.join("100MSDCF");
-        std::fs::create_dir_all(&folder).unwrap();
-        for n in 1..=3 {
-            std::fs::write(folder.join(format!("DSC0000{n}.ARW")), format!("raw {n}")).unwrap();
-        }
     /// Raws on one card and JPEGs on the other: the JPEGs go beside the raws,
     /// so the second card's shoot is of the raws, the photos the library lists.
     #[test]
@@ -1510,6 +1510,15 @@ mod tests {
         assert_eq!(files_under(&lib).len(), 2);
     }
 
+    /// A card as a camera leaves it: three raws in DCIM, the first shot
+    /// RAW+JPEG with a sidecar.
+    fn card(dir: &Path) -> PathBuf {
+        let dcim = dir.join("card").join("DCIM");
+        let folder = dcim.join("100MSDCF");
+        std::fs::create_dir_all(&folder).unwrap();
+        for n in 1..=3 {
+            std::fs::write(folder.join(format!("DSC0000{n}.ARW")), format!("raw {n}")).unwrap();
+        }
         std::fs::write(folder.join("DSC00001.JPG"), "jpeg").unwrap();
         std::fs::write(folder.join("DSC00001.ARW.xmp"), "<x/>").unwrap();
         dcim
@@ -1654,9 +1663,17 @@ mod tests {
         assert_eq!(out.copied, 3);
         assert!(out.failed.is_empty(), "{:?}", out.failed);
         assert_eq!(out.not_backed_up.len(), 3);
+        assert!(out.held_not_backed_up.is_empty(), "all in the shoot");
 
         let backup = dir.join("backup");
         std::fs::create_dir_all(&backup).unwrap();
+        // Stopped, it says which photos it did not reach.
+        let jobs = crate::jobs::Jobs::default();
+        let stop = jobs.start("import");
+        let stopped = finish_backup(&lib, &backup, &out.copied_paths, &stop, |_, _| {
+            jobs.cancel("import");
+        });
+        assert_eq!((stopped.backed_up, stopped.failed.len()), (1, 2));
         let done = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
         assert_eq!(done.backed_up, 3, "{:?}", done.failed);
         let rel = |root: &Path| -> Vec<PathBuf> {
@@ -1695,13 +1712,6 @@ mod tests {
         let second = plan.files[1].src.to_string_lossy().to_string();
         o.only = Some(vec![second]);
         let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
-        // Stopped, it says which photos it did not reach.
-        let jobs = crate::jobs::Jobs::default();
-        let stop = jobs.start("import");
-        let stopped = finish_backup(&lib, &backup, &out.copied_paths, &stop, |_, _| {
-            jobs.cancel("import");
-        });
-        assert_eq!((stopped.backed_up, stopped.failed.len()), (1, 2));
         assert_eq!((out.copied, out.skipped), (1, 0));
         assert!(out.copied_paths[0].ends_with("DSC00002.ARW"));
     }
@@ -1732,6 +1742,7 @@ mod tests {
         o.only = Some(vec![first.failed[0].path.clone()]);
         let still = run(&o, &plan, &known, &token(), |_, _| {}).unwrap();
         assert_eq!((still.failed.len(), still.not_backed_up.len()), (1, 1));
+        assert_eq!(still.held_not_backed_up, [first.failed[0].path.clone()]);
 
         std::fs::write(&jpeg, "jpeg").unwrap();
         let again = run(&o, &plan, &known, &token(), |_, _| {}).unwrap();

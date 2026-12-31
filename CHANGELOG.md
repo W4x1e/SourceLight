@@ -697,6 +697,8 @@ and refuses to draft a release without one.
 - Raws imported after the JPEGs of the same shots, from a camera's other card, take over
   their photos, with the ratings, edits and shoot. The JPEGs' photos were marked missing
   with their files there, and the raws came in unrated.
+- Finish the backup in an import's report also copies the photos that were in the library
+  already. It left them out and said the card could be formatted.
 
 ## [0.2.1] - 2026-10-02
 

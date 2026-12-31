@@ -236,6 +236,7 @@ export default function ImportDialog() {
               copied: previous.copied + out.copied,
               skipped: previous.skipped,
               notBackedUp: [...previous.notBackedUp, ...out.notBackedUp],
+              heldNotBackedUp: [...previous.heldNotBackedUp, ...out.heldNotBackedUp],
               shootId: out.shootId ?? previous.shootId,
             }
           : out,
@@ -261,15 +262,39 @@ export default function ImportDialog() {
     }
   };
 
-  /** Copies what the import could not to the backup, from the library. */
+  /** Copies what the import could not to the backup: the shoot's photos from
+   *  the library, and those the library already had, which no shoot of this
+   *  import holds, from the card. */
   const finishBackup = async () => {
-    if (report?.shootId == null) return;
+    if (report?.shootId == null || !source || !destination) return;
     setRunning(true);
     setActivity("backup");
     try {
+      const { heldNotBackedUp: held } = report;
       const b = await api.finishShootBackup(report.shootId);
-      setReport({ ...report, notBackedUp: b.failed });
+      const waiting = report.notBackedUp.filter((p) => held.includes(p.path));
+      setReport({ ...report, notBackedUp: [...b.failed, ...waiting] });
       void loadShoots();
+      // Stopped, or the drive won't take them: the rest would go the same way.
+      if (held.length === 0 || b.failed.length > 0) return;
+      const again = await api.importRun({
+        source,
+        destination,
+        folders: layout,
+        rename: rename ? "{yyyymmdd}_{seq}" : "",
+        job: jobName,
+        backup,
+        only: held,
+        // Not the shoot's photos, so its line has nothing to hear of them.
+        shootId: null,
+      });
+      setReport({
+        ...report,
+        failed: [...report.failed, ...again.failed],
+        notReached: [...report.notReached, ...again.notReached],
+        notBackedUp: again.notBackedUp,
+        heldNotBackedUp: again.heldNotBackedUp,
+      });
     } catch (e) {
       toast(String(e), "error");
     } finally {
