@@ -60,6 +60,15 @@ pub struct LibEdit {
     pub pending: bool,
 }
 
+/// What a page of the change feed did, beyond the photos themselves.
+#[derive(Debug, Default, PartialEq)]
+pub struct Applied {
+    /// Photos whose images are others now.
+    pub other_images: Vec<i64>,
+    /// Ids that are other photos' now.
+    pub other_photos: Vec<i64>,
+}
+
 /// An edit waiting for the computer: photo, base, edit.
 pub type PendingEdit = (i64, Option<String>, Option<String>);
 
@@ -228,16 +237,15 @@ impl Replica {
     /// their value: the desktop's echo of an older state must not undo a tap
     /// made since. Decisions and edits for a photo whose id is another
     /// photo's now go: the computer gives a deleted photo's id to the next one
-    /// added, which would get them. Returns the photos whose images are others
-    /// now, for the cache to let go of the ones it has.
+    /// added, which would get them.
     pub fn apply(
         &mut self,
         rows: &[PhotoRow],
         removed: &[i64],
         next: i64,
-    ) -> rusqlite::Result<Vec<i64>> {
+    ) -> rusqlite::Result<Applied> {
         let tx = self.conn.transaction()?;
-        let mut other_images = Vec::new();
+        let mut applied = Applied::default();
         {
             let mut had = tx.prepare(
                 "SELECT 1 FROM photos WHERE id = ?1 AND ?2 IS NOT NULL AND image_tag IS NOT ?2",
@@ -268,11 +276,12 @@ impl Replica {
             )?;
             for r in rows {
                 if had.exists(params![r.id, r.image_tag])? {
-                    other_images.push(r.id);
+                    applied.other_images.push(r.id);
                 }
                 if other_photo.exists(params![r.id, r.filename, r.captured, r.image_tag])? {
                     drop_decisions.execute([r.id])?;
                     drop_edit.execute([r.id])?;
+                    applied.other_photos.push(r.id);
                 }
                 upsert.execute(params![
                     r.id,
@@ -302,7 +311,7 @@ impl Replica {
         }
         Self::set_meta(&tx, "cursor", &next.to_string())?;
         tx.commit()?;
-        Ok(other_images)
+        Ok(applied)
     }
 
     pub fn count(&self) -> rusqlite::Result<u32> {
@@ -620,11 +629,13 @@ mod tests {
             rating,
             ..row(1, "2026-07-01 10:00:00", 0)
         };
-        assert!(r.apply(&[with(Some("a"), 0)], &[], 1).unwrap().is_empty());
-        assert!(r.apply(&[with(Some("a"), 3)], &[], 2).unwrap().is_empty());
-        assert_eq!(r.apply(&[with(Some("b"), 3)], &[], 3).unwrap(), [1]);
+        let mut others = |row: PhotoRow, next| r.apply(&[row], &[], next).unwrap().other_images;
+        assert!(others(with(Some("a"), 0), 1).is_empty());
+        assert!(others(with(Some("a"), 3), 2).is_empty());
+        assert_eq!(others(with(Some("b"), 3), 3), [1]);
         assert_eq!(r.tiles().unwrap()[0].7.as_deref(), Some("b"));
-        assert!(r.apply(&[with(None, 3)], &[], 4).unwrap().is_empty());
+        let later = r.apply(&[with(None, 3)], &[], 4).unwrap();
+        assert!(later.other_images.is_empty());
     }
 
     #[test]

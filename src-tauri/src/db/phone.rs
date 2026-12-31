@@ -9,6 +9,8 @@ pub struct ChangePage {
     pub rows: Vec<crate::phone_link::PhoneRow>,
     /// Deleted, missing, or a copy (phones show originals only).
     pub removed: Vec<i64>,
+    /// Those of them that are deleted.
+    pub deleted: Vec<i64>,
     /// The cursor to ask from next.
     pub next: i64,
     pub more: bool,
@@ -38,6 +40,7 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
     )?;
     let mut rows = Vec::new();
     let mut removed = Vec::new();
+    let mut deleted = Vec::new();
     let mut next = since;
     let mut seen = 0u32;
     let mut more = false;
@@ -56,6 +59,9 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
         let missing: bool = r.get(11)?;
         if gone || variant > 0 || missing {
             removed.push(id);
+            if gone {
+                deleted.push(id);
+            }
             continue;
         }
         let (w, h): (i64, i64) = (r.get(5)?, r.get(6)?);
@@ -87,6 +93,7 @@ pub fn changes_since(conn: &Connection, since: i64, limit: u32) -> Result<Change
     Ok(ChangePage {
         rows,
         removed,
+        deleted,
         next,
         more,
         head,

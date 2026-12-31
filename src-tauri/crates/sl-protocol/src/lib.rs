@@ -306,6 +306,10 @@ pub enum Response {
         rows: Vec<PhotoRow>,
         /// Photos to drop: deleted, gone missing, or no longer shown.
         removed: Vec<i64>,
+        /// Those of `removed` that are deleted for good, not on a drive that
+        /// may come back. Empty from a desktop that doesn't say.
+        #[serde(default)]
+        deleted: Vec<i64>,
         /// Ask from here next time.
         next: i64,
         /// More are waiting: ask again straight away.
@@ -481,6 +485,7 @@ mod tests {
                 image_tag: Some("60303ae22b998861".into()),
             }],
             removed: vec![9],
+            deleted: vec![9],
             next: 42,
             more: false,
         };

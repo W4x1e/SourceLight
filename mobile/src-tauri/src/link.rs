@@ -213,13 +213,14 @@ impl Link {
                 head,
                 rows,
                 removed,
+                deleted,
                 next,
                 more,
             } = response
             else {
                 return Err(format!("unexpected answer to changes: {response:?}"));
             };
-            let other_images = {
+            let applied = {
                 let mut replica = self.replica.lock().unwrap();
                 let known = replica.catalogue().map_err(|e| e.to_string())?;
                 // Another library, or this one went back in time (a restored
@@ -234,8 +235,9 @@ impl Link {
                     .apply(&rows, &removed, next)
                     .map_err(|e| e.to_string())?
             };
-            editor.left_library(&removed)?;
-            for id in removed.iter().chain(&other_images) {
+            editor.left_library(&deleted)?;
+            editor.left_library(&applied.other_photos)?;
+            for id in removed.iter().chain(&applied.other_images) {
                 self.cache.forget(*id);
             }
             changed += (rows.len() + removed.len()) as u32;

@@ -1086,6 +1086,7 @@ mod live {
                     head: page.head,
                     rows,
                     removed: page.removed,
+                    deleted: page.deleted,
                     next: page.next,
                     more: page.more,
                 };
@@ -1486,7 +1487,7 @@ mod tests {
         assert_eq!(ids, [2, 4]);
         assert_eq!(later.rows[0].flag, 1);
         assert_eq!((later.rows[1].width, later.rows[1].height), (4000, 6000));
-        assert_eq!(later.removed, [3]);
+        assert_eq!((later.removed, later.deleted), (vec![3], vec![3]));
     }
 
     fn set_edits(conn: &Connection, id: i64, json: Option<&str>) {
@@ -1703,6 +1704,7 @@ mod tests {
             .unwrap();
         let page = db::changes_since(&conn, cursor, 100).unwrap();
         assert_eq!(page.removed, [1]);
+        assert!(page.deleted.is_empty(), "its drive may come back");
         assert!(page.rows.is_empty());
     }
 

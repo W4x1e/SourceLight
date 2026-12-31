@@ -505,7 +505,8 @@ phone's own photos as a second library kept apart from the synced one.
   the phone photo shows "In library" and points to the Library tab, so there
   are never two sets of edits drifting apart. The phone remembers which library
   photo each one became, so nothing is added twice; the desktop also skips a
-  file it already has.
+  file it already has. A photo deleted from the library, or added to another
+  computer's, can be edited on the phone and added again.
 
 ### What can be edited where
 

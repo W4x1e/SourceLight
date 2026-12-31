@@ -87,6 +87,7 @@ impl Service for Library {
                             Vec::new()
                         },
                         removed: Vec::new(),
+                        deleted: Vec::new(),
                         next: 1,
                         more: false,
                     },
