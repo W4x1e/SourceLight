@@ -640,6 +640,10 @@ and refuses to draft a release without one.
 - A photo over 256 MB sent to or added from a phone no longer stops everything after it
   from syncing. Send to phone says which can't go, and the phone marks the photo
   as not added.
+- Browse filtered on a person who is merged into another shows who they are now. It
+  came back empty, for an unnamed person.
+- Renaming someone to a name another person has asks once whether they are the same.
+  It could ask again about merging two different names.
 
 ## [0.2.1] - 2026-10-02
 

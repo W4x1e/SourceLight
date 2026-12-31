@@ -3,7 +3,7 @@ import { IS_MAC } from "../lib/platform";
 import { ensureAi } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
-import { describePeopleRun, findPeople, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
+import { describePeopleRun, findPeople, followMerge, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
 import { scrimOpen, useEscape, useModal } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { Icon } from "../lib/icons";
@@ -625,6 +625,7 @@ export default function PeopleWorkspace() {
     setStatus(await api.facesStatus().catch(() => null));
     const suggestions = await api.peopleSuggestions().catch(() => []);
     if (mine === loads.current) setSuggestions(suggestions);
+    return found;
   }, []);
   useEffect(() => void load(), [load]);
   // Browse comes back as it was, with the names and people of before: one
@@ -818,7 +819,8 @@ export default function PeopleWorkspace() {
         cancelLabel: t("people.workspace.namesakeApart"),
       }))
     ) {
-      await mergeInto(p, namesake);
+      // Asked already, and named the same now: `people` still has the old name.
+      await joinInto(p, namesake);
       return;
     }
     await load();
@@ -851,30 +853,49 @@ export default function PeopleWorkspace() {
       confirmLabel: t("people.merge.confirm"),
     });
   };
-  /** Every merge's toast can take it back, until the next merge. */
-  const undoMerge = {
+  /** Merges people, and has Browse's filter follow whoever was merged away: it
+   *  was left on someone who is gone, showing no photos. Every merge's toast can
+   *  take it back, until the next merge. */
+  const merge = async (ids: number[], merged?: () => void) => {
+    await api.mergePeople(ids);
+    merged?.();
+    const found = await load();
+    const left = ids.filter((id) => found.some((p) => p.id === id));
+    const { filter, committedFilter } = useStore.getState();
+    const into = left.length === 1 ? left[0]! : null;
+    if (into === null) return undoMerge(() => undefined);
+    const followed = followMerge(filter, ids, into);
+    useStore.setState({ filter: followed, committedFilter: followMerge(committedFilter, ids, into) });
+    return undoMerge(() => {
+      // Unless another filter has been chosen since. Read again here, as the
+      // toast can be answered from Browse.
+      if (followed === filter || useStore.getState().filter !== followed) return;
+      useStore.setState({ filter, committedFilter });
+      void useStore.getState().reload();
+    });
+  };
+  const undoMerge = (unfollow: () => void) => ({
     label: t("common.undo"),
     replaces: "merge",
     run: () =>
       void api
         .undoMerge()
         .then(async (undone) => {
+          if (undone) unfollow();
           await load();
           if (undone) toast(t("people.merge.undone"), "success");
           else toast(t("store.undo.nothing"), "info");
         })
         .catch((e) => toast(String(e), "error")),
-  };
+  });
 
   const mergeSelected = async () => {
     if (selected.size < 2) return;
     if (!(await namesAgree([...selected]))) return;
     setBusy("people.busy.merging");
     try {
-      await api.mergePeople([...selected]);
-      setSelected(new Set());
-      await load();
-      toast(t("people.toast.merged"), "success", undoMerge);
+      const undo = await merge([...selected], () => setSelected(new Set()));
+      toast(t("people.toast.merged"), "success", undo);
     } catch (e) {
       toast(t("people.toast.couldNotMerge", { error: String(e) }), "error");
     } finally {
@@ -927,14 +948,16 @@ export default function PeopleWorkspace() {
 
   /** One person into another: the "same person as…" of the face review. */
   const mergeInto = async (from: Person, into: Person) => {
-    if (!(await namesAgree([into.id, from.id]))) return;
+    if (await namesAgree([into.id, from.id])) await joinInto(from, into);
+  };
+  const joinInto = async (from: Person, into: Person) => {
     setBusy("people.busy.merging");
     try {
-      await api.mergePeople([into.id, from.id]);
-      setOpen(null);
-      setSelected(new Set());
-      await load();
-      toast(t("people.toast.mergedInto", { name: into.name ?? t("people.thatPerson") }), "success", undoMerge);
+      const undo = await merge([into.id, from.id], () => {
+        setOpen(null);
+        setSelected(new Set());
+      });
+      toast(t("people.toast.mergedInto", { name: into.name ?? t("people.thatPerson") }), "success", undo);
     } catch (e) {
       toast(t("people.toast.couldNotMerge", { error: String(e) }), "error");
     } finally {
@@ -1001,11 +1024,12 @@ export default function PeopleWorkspace() {
       if (same && !(await namesAgree([question.a, question.b]))) return;
       setBusy(same ? "people.busy.merging" : "people.busy.updating");
       try {
-        if (same) await api.mergePeople([question.a, question.b]);
-        else await api.keepPeopleApart(question.a, question.b);
-        await load();
         // A merge is said, and can be taken back: it was silent.
-        if (same) toast(t("people.toast.merged"), "success", undoMerge);
+        if (same) toast(t("people.toast.merged"), "success", await merge([question.a, question.b]));
+        else {
+          await api.keepPeopleApart(question.a, question.b);
+          await load();
+        }
       } catch (e) {
         toast(String(e), "error");
       } finally {
