@@ -35,15 +35,20 @@ fn restrict_to(photo_id: &str, where_sql: &str) -> String {
 /// deleted photo's links away. The join cost a `photos` probe per link plus a
 /// temp b-tree for the `DISTINCT` — 1.26 s for the subject facet alone at 50,000
 /// photos, against ~17 ms for all three without it.
+///
+/// Under a filter that lets most of the library through, the photos it leaves
+/// out are counted instead and taken off the unfiltered counts. Counted
+/// directly, "Raw files" in a library that is all raws read every link again,
+/// photo by photo: half a second at 50,000 photos.
 fn count_tag_facets(
     conn: &Connection,
     f: &PhotoFilter,
-    whitelist: Option<&[i32]>,
+    clause_without: &dyn Fn(Option<&str>) -> Clause,
 ) -> Result<[Vec<FacetCount>; 3]> {
     // Categories grouped by the clause they are counted under.
     let mut groups: Vec<(Clause, Vec<&str>)> = Vec::new();
     for category in TAG_FACETS {
-        let clause = build_where(f, Some(category), whitelist);
+        let clause = clause_without(Some(category));
         match groups.iter_mut().find(|(c, _)| *c == clause) {
             Some((_, categories)) => categories.push(category),
             None => groups.push((clause, vec![category])),
@@ -66,23 +71,41 @@ fn count_tag_facets(
         } else {
             ""
         };
-        let sql = format!(
-            "SELECT ft.category, ft.name, COUNT(*)
-             FROM tags ft
-             JOIN photo_tags fpt ON fpt.tag_id = ft.id
-             WHERE ft.category IN ({in_list}) {own} {}
-             GROUP BY ft.id",
-            restrict_to("fpt.photo_id", &where_sql)
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query(rusqlite::params_from_iter(p))?;
-        while let Some(r) = rows.next()? {
-            let category: String = r.get(0)?;
+        // Tag id → its category, name and photos.
+        type Counts = std::collections::HashMap<i64, (String, String, i32)>;
+        let count = |where_sql: &str, p: &[Value]| -> Result<Counts> {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT ft.id, ft.category, ft.name, COUNT(*)
+                 FROM tags ft
+                 JOIN photo_tags fpt ON fpt.tag_id = ft.id
+                 WHERE ft.category IN ({in_list}) {own} {}
+                 GROUP BY ft.id",
+                restrict_to("fpt.photo_id", where_sql)
+            ))?;
+            let counts = stmt
+                .query_map(rusqlite::params_from_iter(p), |r| {
+                    Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(counts)
+        };
+        let counts = if where_sql != NO_FILTER && admits_most(conn, &where_sql, &p)? {
+            let mut counts = count(NO_FILTER, &[])?;
+            // `IS NOT TRUE`, not `NOT`: a test on a value a photo hasn't got
+            // is NULL, which leaves the photo out as surely as false does.
+            for (tag, (_, _, n)) in count(&format!("({where_sql}) IS NOT TRUE"), &p)? {
+                if let Some(c) = counts.get_mut(&tag) {
+                    c.2 -= n;
+                }
+            }
+            counts.retain(|_, (_, _, n)| *n > 0);
+            counts
+        } else {
+            count(&where_sql, &p)?
+        };
+        for (category, value, count) in counts.into_values() {
             if let Some(i) = TAG_FACETS.iter().position(|c| *c == category) {
-                out[i].push(FacetCount {
-                    value: r.get(1)?,
-                    count: r.get(2)?,
-                });
+                out[i].push(FacetCount { value, count });
             }
         }
     }
@@ -90,7 +113,7 @@ fn count_tag_facets(
     // since choosing it finds them all.
     let subject = TAG_FACETS.iter().position(|c| *c == "subject").unwrap_or(1);
     let subjects = &mut out[subject];
-    let clause = build_where(f, Some("subject"), whitelist);
+    let clause = clause_without(Some("subject"));
     for (name, count) in keyword_branch_counts(conn, &clause, f.own_keywords)? {
         match subjects.iter_mut().find(|c| c.value == name) {
             Some(c) => c.count = count,
@@ -102,6 +125,17 @@ fn count_tag_facets(
         counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
     }
     Ok(out)
+}
+
+/// Whether a filter lets through more than half the photos.
+fn admits_most(conn: &Connection, where_sql: &str, p: &[Value]) -> Result<bool> {
+    let all: i64 = conn.query_row("SELECT COUNT(*) FROM photos", [], |r| r.get(0))?;
+    let admitted: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM photos p WHERE {where_sql}"),
+        rusqlite::params_from_iter(p),
+        |r| r.get(0),
+    )?;
+    Ok(admitted * 2 > all)
 }
 
 /// Photos per keyword **branch**, for each keyword with others filed beneath
@@ -195,12 +229,11 @@ fn keyword_branch_counts(
 /// `column` and `skip` are constants from the caller, never user input.
 fn count_column_facet(
     conn: &Connection,
-    f: &PhotoFilter,
-    whitelist: Option<&[i32]>,
+    clause_without: &dyn Fn(Option<&str>) -> Clause,
     skip: &str,
     column: &str,
 ) -> Result<Vec<FacetCount>> {
-    let (where_sql, p) = build_where(f, Some(skip), whitelist);
+    let (where_sql, p) = clause_without(Some(skip));
     let sql =
         format!("SELECT p.{column}, COUNT(*) FROM photos p WHERE {where_sql} GROUP BY p.{column}");
     let mut stmt = conn.prepare(&sql)?;
@@ -530,11 +563,65 @@ fn count_palette(
 /// active, confines every count to that ranked candidate set so the facets
 /// describe the search results rather than the whole library.
 pub fn facets(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> Result<Facets> {
-    let [genres, subjects, conditions] = count_tag_facets(conn, f, whitelist)?;
+    // What no facet here lifts — a date range, typed text, a file type, the
+    // whitelist — is the same in every count below, so the photos it lets
+    // through are found once and kept for them all: typed text is a pass over
+    // every name, and ran ten times.
+    let own = PhotoFilter {
+        genres: f.genres.clone(),
+        subjects: f.subjects.clone(),
+        subjects_all: f.subjects_all,
+        conditions: f.conditions.clone(),
+        own_keywords: f.own_keywords,
+        place_ids: f.place_ids.clone(),
+        ratings: f.ratings.clone(),
+        flags: f.flags.clone(),
+        color_labels: f.color_labels.clone(),
+        folder_ids: f.folder_ids.clone(),
+        missing_only: f.missing_only,
+        ..Default::default()
+    };
+    let shared = PhotoFilter {
+        genres: Vec::new(),
+        subjects: Vec::new(),
+        conditions: Vec::new(),
+        place_ids: Vec::new(),
+        ratings: Vec::new(),
+        flags: Vec::new(),
+        color_labels: Vec::new(),
+        folder_ids: Vec::new(),
+        missing_only: false,
+        ..f.clone()
+    };
+    let (shared_sql, shared_params) = build_where(&shared, None, whitelist);
+    let scoped = shared_sql != NO_FILTER;
+    // Every command has a connection of its own, and the table goes with it.
+    conn.execute_batch("DROP TABLE IF EXISTS temp.facet_scope")?;
+    if scoped {
+        conn.execute_batch("CREATE TEMP TABLE facet_scope (id INTEGER PRIMARY KEY)")?;
+        conn.execute(
+            &format!("INSERT INTO temp.facet_scope SELECT p.id FROM photos p WHERE {shared_sql}"),
+            rusqlite::params_from_iter(shared_params),
+        )?;
+    }
+    let clause_without = |skip: Option<&str>| -> Clause {
+        let (sql, p) = build_where(&own, skip, None);
+        if !scoped {
+            return (sql, p);
+        }
+        let scope = "p.id IN (SELECT id FROM temp.facet_scope)";
+        if sql == NO_FILTER {
+            (scope.to_string(), p)
+        } else {
+            (format!("{scope} AND {sql}"), p)
+        }
+    };
+
+    let [genres, subjects, conditions] = count_tag_facets(conn, f, &clause_without)?;
 
     // `photo_places.photo_id` is the primary key — one place per photo — so a
     // plain count is already a count of distinct photos, as with the tags.
-    let (place_where, place_params) = build_where(f, Some("place"), whitelist);
+    let (place_where, place_params) = clause_without(Some("place"));
     let place_sql = format!(
         "SELECT pl.id, pl.name, COUNT(*) AS c
          FROM places pl
@@ -554,13 +641,13 @@ pub fn facets(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> 
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let flags = count_column_facet(conn, f, whitelist, "flag", "flag")?;
-    let color_labels = count_column_facet(conn, f, whitelist, "color", "color_label")?;
-    let ratings = count_column_facet(conn, f, whitelist, "rating", "rating")?;
+    let flags = count_column_facet(conn, &clause_without, "flag", "flag")?;
+    let color_labels = count_column_facet(conn, &clause_without, "color", "color_label")?;
+    let ratings = count_column_facet(conn, &clause_without, "rating", "rating")?;
 
     // By folder: a column count like the flags, leaving out photos that
     // belong to no folder rather than inventing a bucket for them.
-    let (folder_where, folder_params) = build_where(f, Some("folder"), whitelist);
+    let (folder_where, folder_params) = clause_without(Some("folder"));
     let mut stmt = conn.prepare(&format!(
         "SELECT p.folder_id, COUNT(*) FROM photos p
          WHERE {folder_where} AND p.folder_id IS NOT NULL GROUP BY p.folder_id"
@@ -573,7 +660,7 @@ pub fn facets(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> 
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let (missing_where, missing_params) = build_where(f, Some("missing"), whitelist);
+    let (missing_where, missing_params) = clause_without(Some("missing"));
     let missing: i32 = conn.query_row(
         &format!("SELECT COUNT(*) FROM photos p WHERE {missing_where} AND p.missing = 1"),
         rusqlite::params_from_iter(missing_params),
@@ -581,7 +668,7 @@ pub fn facets(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> 
     )?;
 
     // Totals reflect the full active filter (and the semantic whitelist, if any).
-    let (where_sql, p) = build_where(f, None, whitelist);
+    let (where_sql, p) = clause_without(None);
     let total: i32 = conn.query_row(
         &format!("SELECT COUNT(*) FROM photos p WHERE {where_sql}"),
         rusqlite::params_from_iter(p.clone()),
@@ -774,6 +861,33 @@ mod tests {
         assert_eq!(names(&all.genres), vec![("landscape", 2), ("portrait", 2)]);
         assert_eq!(names(&all.subjects), vec![("beach", 2), ("mountain", 2)]);
         assert_eq!(all.total, 4);
+    }
+
+    /// Under a filter most photos pass, the ones it leaves out are counted and
+    /// taken off. One in no folder at all is left out too, though the test on
+    /// its folder is NULL rather than false.
+    #[test]
+    fn a_filter_most_photos_pass_leaves_out_those_with_no_value() {
+        let mut conn = open_memory().unwrap();
+        let ids = photos(&conn, 4);
+        add_manual_tag_many(&mut conn, &ids, "beach", "subject").unwrap();
+        add_manual_tag_many(&mut conn, &ids[3..], "fog", "condition").unwrap();
+        conn.execute_batch(
+            "INSERT INTO library_folders (id, path, added_at) VALUES (1, '/a', 'x')",
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE photos SET folder_id = 1 WHERE id != ?1",
+            params![ids[3]],
+        )
+        .unwrap();
+        let f = PhotoFilter {
+            folder_ids: vec![1],
+            ..Default::default()
+        };
+        let got = facets(&conn, &f, None).unwrap();
+        assert_eq!(names(&got.subjects), vec![("beach", 3)]);
+        assert!(got.conditions.is_empty());
     }
 
     fn facets_for_nothing(conn: &Connection) -> Facets {

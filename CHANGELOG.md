@@ -565,6 +565,8 @@ and refuses to draft a release without one.
 - The phone app's key and its copy of the library stay out of Android backups.
 - Binning or deleting photos, and taking a folder out of the library, no longer
   takes seconds or minutes in a library of tens of thousands.
+- The filter counts in a large library appear up to four times sooner when a
+  filter leaves most of the photos in, or a word is typed in the search box.
 
 ## [0.2.1] - 2026-10-02
 
