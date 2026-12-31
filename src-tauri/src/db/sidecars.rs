@@ -49,6 +49,8 @@ pub fn xmp_meta(conn: &Connection, photo: &Photo) -> Result<crate::xmp::XmpMeta>
     let conditions = photo_tag_names(conn, photo.id, "condition")?;
     let mut keywords = photo.subjects.clone();
     let mut hierarchy = Vec::new();
+    // Each parent added, with the keywords it was added for.
+    let mut parents: std::collections::HashMap<String, Vec<String>> = Default::default();
     // A filed keyword goes out as its whole path, and its parents join the
     // flat list, as other editors do on export by default:
     // most tools read only the flat list, and "france" is also "europe" there.
@@ -65,6 +67,10 @@ pub fn xmp_meta(conn: &Connection, photo: &Photo) -> Result<crate::xmp::XmpMeta>
             for parent in &path[..path.len().saturating_sub(1)] {
                 if !keywords.contains(parent) {
                     keywords.push(parent.clone());
+                }
+                if !photo.subjects.contains(parent) {
+                    let filed = parents.entry(parent.clone()).or_default();
+                    filed.push(subject.clone());
                 }
             }
             if !path.is_empty() {
@@ -168,7 +174,9 @@ pub fn xmp_meta(conn: &Connection, photo: &Photo) -> Result<crate::xmp::XmpMeta>
         (None, None)
     };
 
-    // Keywords only the tagger gave, none of them the user's.
+    // Keywords only the tagger gave, none of them the user's, and the parents
+    // that came only with those: left behind, "europe" went out without the
+    // guessed "france", and reading it back made it the user's own.
     let ai_keywords: Vec<String> = {
         let mut stmt = conn.prepare_cached(
             "SELECT t.name FROM photo_tags pt JOIN tags t ON t.id = pt.tag_id
@@ -180,7 +188,11 @@ pub fn xmp_meta(conn: &Connection, photo: &Photo) -> Result<crate::xmp::XmpMeta>
             .collect::<rusqlite::Result<_>>()?;
         keywords
             .iter()
-            .filter(|k| ai.contains(*k))
+            .filter(|k| {
+                let only_for_ai = |filed: &Vec<String>| filed.iter().all(|f| ai.contains(f));
+                let own = photo.genre.as_ref() == Some(*k) || conditions.contains(*k);
+                ai.contains(*k) || (!own && parents.get(*k).is_some_and(only_for_ai))
+            })
             .cloned()
             .collect()
     };
@@ -538,6 +550,28 @@ mod tests {
         photo_at(&fresh, 1, "/p/1.arw");
         import_xmp_meta(&mut fresh, 1, &sidecar).unwrap();
         assert_eq!(source(&fresh, "beer"), "manual");
+    }
+
+    /// Leaving out the tagger's keywords leaves out the parents they brought,
+    /// but not one a keyword of the user's is filed under too.
+    #[test]
+    fn a_guess_left_out_takes_its_parents_with_it() {
+        let conn = open_memory().unwrap();
+        photo_at(&conn, 1, "/p/1.arw");
+        conn.execute_batch(
+            "INSERT INTO tags (id, name, category, parent_id) VALUES
+                (70, 'places', 'subject', NULL), (71, 'europe', 'subject', 70),
+                (72, 'france', 'subject', 71), (73, 'karoo', 'subject', 70);
+             INSERT INTO photo_tags (photo_id, tag_id, confidence, source)
+                  VALUES (1, 72, 0.4, 'ai'), (1, 73, 1.0, 'manual');",
+        )
+        .unwrap();
+        let mut meta = xmp_meta(&conn, &get_photo(&conn, 1).unwrap().unwrap()).unwrap();
+        assert!(meta.keywords.contains(&"europe".to_string()));
+        crate::xmp::MetadataChoices::default().apply(&mut meta);
+        meta.keywords.sort();
+        assert_eq!(meta.keywords, ["karoo", "places"]);
+        assert_eq!(meta.hierarchy, ["places|karoo"]);
     }
 
     /// Face at (100, 100), 100px, in a 1600x1067 preview — `face_at`'s box —

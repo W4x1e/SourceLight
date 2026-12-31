@@ -643,6 +643,9 @@ and refuses to draft a release without one.
 - Reading every sidecar shows what it read straight away. The grid kept the old ratings
   and labels until something else reloaded it, and an open Title and caption section
   the old text.
+- Leaving out the AI's keywords leaves out the keywords they are filed under too. A guessed
+  "france" stayed out of a file while "europe" went in, and reading the sidecar back
+  made it your own.
 
 ## [0.2.1] - 2026-10-02
 
