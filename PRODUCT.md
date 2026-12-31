@@ -112,7 +112,7 @@ Three things a neighbouring product could not truthfully copy as stated:
   a local vision model on `llama-server` (when Detailed descriptions are on). No account, no key, nothing leaves the device. (A hosted, opt-in
   cloud-tagging option is a possible future addition; it is not built.)
 - Output is constrained to a JSON schema. **Property order is load-bearing** and protected
-  by a test (`tagger::tests::schema_asks_for_main_subject_before_genre`); `serde_json`'s
+  by a test (`tagger::tests::the_combined_schema_adds_the_description_last`); `serde_json`'s
   `preserve_order` feature is required, not a preference.
 - **Manual tags are never overwritten by the AI.** Re-tagging replaces only AI-sourced tags.
 
