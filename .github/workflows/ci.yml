@@ -152,15 +152,41 @@ jobs:
       # the sample set rather than once per build. The app advertises
       # 21 raw extensions and, before this, exactly two had ever been decoded
       # from a real file.
-      - name: Cache raw fixtures
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      #
+      # Restored and saved as two steps: the one-step action saves only when the
+      # whole job passes, so while anything else was red every run downloaded
+      # them all again, and depended on the site being up.
+      - name: Restore raw fixtures
+        id: raws-cache
+        if: matrix.features == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/tests/fixtures/raws
           key: raws-${{ hashFiles('src-tauri/tests/fixtures/raw-samples.tsv') }}
       - name: Fetch raw fixtures
+        id: raws
         if: matrix.features == ''
         shell: bash
-        run: ./scripts/fetch-raw-fixtures.sh
+        # Exit code 3 is the site being down. That says nothing about the code,
+        # so the rest of the job still runs, without the raws, and its last step
+        # fails it. Any other failure, a wrong digest above all, stops it here.
+        run: |
+          status=0
+          ./scripts/fetch-raw-fixtures.sh || status=$?
+          case "$status" in
+            0) echo "complete=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "complete=false" >> "$GITHUB_OUTPUT"
+               echo "::warning::The raw samples could not be downloaded. The tests that need them will be skipped, and this job will fail at the end." ;;
+            *) exit "$status" ;;
+          esac
+      # Only ever the full set: a key can be written once, so a partial one would
+      # stay until the manifest changed.
+      - name: Save raw fixtures
+        if: steps.raws.outputs.complete == 'true' && steps.raws-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/tests/fixtures/raws
+          key: ${{ steps.raws-cache.outputs.cache-primary-key }}
       # ONNX Runtime is not in the repository either
       # (src-tauri/vendor/onnxruntime/README.md). Without it the AI tests skip.
       # Cached on the record of which build it is. The script checks a cached
@@ -181,18 +207,19 @@ jobs:
       - name: Test
         shell: bash
         env:
-          # Only a build that has LibRaw can decode them.
-          SOURCELIGHT_TEST_RAW: ${{ matrix.features == '' && format('{0}/src-tauri/tests/fixtures/raws', github.workspace) || '' }}
+          # Only a build that has LibRaw can decode them, and only the full set
+          # is used: some of these tests need a particular file.
+          SOURCELIGHT_TEST_RAW: ${{ steps.raws.outputs.complete == 'true' && format('{0}/src-tauri/tests/fixtures/raws', github.workspace) || '' }}
           # arw_pipeline wants a folder of Sony files specifically; the manifest
           # carries an a6400 frame, so the same folder serves. Without this the
           # whole ingest-and-EXIF path stays unexercised in CI.
-          SOURCELIGHT_TEST_ARW: ${{ matrix.features == '' && format('{0}/src-tauri/tests/fixtures/raws', github.workspace) || '' }}
-          # The job that fetched the fixtures declares it has them, so a raw test
+          SOURCELIGHT_TEST_ARW: ${{ steps.raws.outputs.complete == 'true' && format('{0}/src-tauri/tests/fixtures/raws', github.workspace) || '' }}
+          # A job that has all the fixtures declares it, so a raw test
           # that skips here fails instead of reporting green — losing the
           # fixtures, or a variable above, can no longer shrink coverage without
-          # anyone noticing. The other jobs have no raws and declare
-          # nothing; their skips are still counted below.
-          SOURCELIGHT_REQUIRE: ${{ matrix.features == '' && 'raw' || '' }}
+          # anyone noticing. A job without them declares nothing: its skips
+          # are counted below, and one that should have had them fails at the end.
+          SOURCELIGHT_REQUIRE: ${{ steps.raws.outputs.complete == 'true' && 'raw' || '' }}
           SOURCELIGHT_SKIP_LOG: ${{ runner.temp }}/skipped-tests.tsv
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml ${{ matrix.features }}
       - name: Test (workspace crates)
@@ -258,6 +285,15 @@ jobs:
           cargo run --locked --manifest-path src-tauri/Cargo.toml --features dev-tools --bin export_bindings
           git diff --exit-code -- src/bindings.ts \
             || { echo "::error::src/bindings.ts is stale — run 'cargo run --features dev-tools --bin export_bindings' and commit the result"; exit 1; }
+
+      # Last, so an outage of the sample site hides no other result, and red,
+      # so it is not mistaken for a pass.
+      - name: The raw samples were there
+        if: ${{ !cancelled() && steps.raws.outputs.complete == 'false' }}
+        shell: bash
+        run: |
+          echo "::error::Not every raw sample could be downloaded, so no raw file was decoded in this run; the fetch step says why. If raw.pixls.us was down and every other step passed, run this job again later."
+          exit 1
 
   # Guards the licence policy in src-tauri/deny.toml: the application is
   # MPL-2.0 and links statically, so a transitive GPL or LGPL crate entering
