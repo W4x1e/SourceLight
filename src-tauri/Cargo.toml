@@ -97,7 +97,7 @@ required-features = ["dev-tools", "libraw"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-bindgen = { version = "0.73", optional = true }
+bindgen = { version = "0.72", optional = true }
 
 [dev-dependencies]
 # Its helpers for making test photos (`raster::test_helpers`).
@@ -142,7 +142,7 @@ pollster = "1.0.1"
 quick-xml = "0.41.0"
 rayon = "1.10.0"
 reqwest = { version = "0.13.3", features = ["json"] }
-rusqlite = { version = "0.40.1", features = ["bundled", "backup", "hooks"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup", "hooks"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # preserve_order is REQUIRED, not a preference: serde_json's default Map is a
 # BTreeMap that serialises keys alphabetically, which silently emits `genre`
