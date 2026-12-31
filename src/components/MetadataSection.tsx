@@ -78,6 +78,8 @@ export default function MetadataSection({ ids }: { ids: number[] }) {
   const [open, setOpen] = useState(false);
 
   const bump = useStore((s) => s.bumpIptc);
+  // Moves on with each save here, and when sidecars or a template are read in.
+  const version = useStore((s) => s.iptcVersion);
   // Saving happens as a field is left, often by clicking the next photo, so
   // the re-read after a save can be for photos no longer selected. Shown, it
   // put one photo's caption under another, to be corrected there over that
@@ -91,15 +93,11 @@ export default function MetadataSection({ ids }: { ids: number[] }) {
     const found = await api.iptcSelection(ids).catch(() => null);
     if (mine === asked.current && selectedNow.current === ids) setSel(found);
   };
-  const changed = async () => {
-    bump();
-    await load();
-  };
   useEffect(() => {
     if (ids.length === 0) return;
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids]);
+  }, [ids, version]);
   useEffect(() => {
     if (open) void api.listIptcTemplates().then(setTemplates).catch(() => setTemplates([]));
   }, [open]);
@@ -108,7 +106,7 @@ export default function MetadataSection({ ids }: { ids: number[] }) {
   const set = async (field: IptcField, value: string) => {
     try {
       await api.setIptcField(ids, field, value.trim() === "" ? null : value);
-      await changed();
+      bump();
     } catch (e) {
       toast(String(e).replace(/^Error: /, ""), "error");
     }
@@ -117,7 +115,7 @@ export default function MetadataSection({ ids }: { ids: number[] }) {
     try {
       const n = await api.applyIptcTemplate(ids, null, tpl.id);
       toast(t("library.iptc.applied", { name: tpl.name, count: n }), "success");
-      await changed();
+      bump();
     } catch (e) {
       toast(String(e).replace(/^Error: /, ""), "error");
     }

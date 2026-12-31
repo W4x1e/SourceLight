@@ -640,6 +640,9 @@ and refuses to draft a release without one.
 - A photo over 256 MB sent to or added from a phone no longer stops everything after it
   from syncing. Send to phone says which can't go, and the phone marks the photo
   as not added.
+- Reading every sidecar shows what it read straight away. The grid kept the old ratings
+  and labels until something else reloaded it, and an open Title and caption section
+  the old text.
 
 ## [0.2.1] - 2026-10-02
 
