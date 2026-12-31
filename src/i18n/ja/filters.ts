@@ -97,6 +97,7 @@ export default {
   "filters.date.any": "指定なし",
   "filters.date.spans": "ライブラリの期間：{from} → {to}",
   "filters.facet.noneYet": "まだありません",
+  "filters.facet.noneHere": "この中にはありません",
   "filters.facet.showLess": "表示を減らす",
   "filters.facet.showMore": "さらに{count}件を表示",
   "filters.facet.counting": "集計中…",

@@ -97,6 +97,7 @@ export default {
   "filters.date.any": "Beliebig",
   "filters.date.spans": "Bibliothek umfasst {from} → {to}",
   "filters.facet.noneYet": "Noch keine",
+  "filters.facet.noneHere": "Keine in diesen Fotos",
   "filters.facet.showLess": "Weniger anzeigen",
   "filters.facet.showMore": "{count} weitere anzeigen",
   "filters.facet.counting": "Wird gezählt…",
