@@ -709,6 +709,8 @@ and refuses to draft a release without one.
   the new flag, and one unflagged here stays unflagged when its sidecar is read again.
 - Android 14 and later: a track recording whose app Android closed no longer crashes it
   again on restarting. A notification says the track stopped, and what was recorded is kept.
+- Finishing a backup copies the JPEG beside a raw even when another photo's JPEG has its
+  name there. It was left out and counted as backed up.
 
 ## [0.2.1] - 2026-10-02
 

@@ -1071,14 +1071,33 @@ fn copy_among<'a>(f: &PlannedFile, held: &'a HeldFiles) -> Option<&'a PathBuf> {
 fn place_companions(f: &PlannedFile, dst: &Path) -> Result<()> {
     let mut failed = None;
     for c in &f.companions {
-        let to = companion_target(&f.src, dst, c);
-        if !to.exists() {
-            if let Err(e) = copy_verified(c, &to) {
-                failed.get_or_insert(e);
-            }
+        if let Err(e) = place_companion(&f.src, dst, c) {
+            failed.get_or_insert(e);
         }
     }
     failed.map_or(Ok(()), Err)
+}
+
+/// Copies `companion` of `src` beside its copy at `dst`, unless it is there.
+/// Another shot's JPEG under its name isn't it: ours goes under a numbered
+/// name, where it was passed over and called backed up. A sidecar there stays
+/// as it is, since either may have been written to since.
+fn place_companion(src: &Path, dst: &Path, companion: &Path) -> Result<()> {
+    let to = companion_target(src, dst, companion);
+    if !to.exists() {
+        return copy_verified(companion, &to).map(|_| ());
+    }
+    let sidecar = companion
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("xmp"));
+    if sidecar {
+        return Ok(());
+    }
+    let (to, held) = held_or_free(&to, &crate::scan::quick_hash(companion)?);
+    if !held {
+        copy_verified(companion, &to)?;
+    }
+    Ok(())
 }
 
 /// Copies one planned file and its companions under `root`, verified, and
@@ -1158,10 +1177,7 @@ pub fn finish_backup(
                 copy_verified(src, &dst)?;
             }
             for c in crate::shell::companions(src) {
-                let to = companion_target(src, &dst, &c);
-                if !to.exists() {
-                    copy_verified(&c, &to)?;
-                }
+                place_companion(src, &dst, &c)?;
             }
             Ok(())
         })();
@@ -1699,6 +1715,20 @@ mod tests {
         let raws = rel(&backup).into_iter().filter(photos).count();
         assert_eq!(raws, 4, "{:?}", rel(&backup));
         assert_eq!(std::fs::read(&there).unwrap(), b"another camera's");
+
+        // And its JPEG, which isn't backed up by another shot's.
+        let jpegs = |f: &PathBuf| f.extension().is_some_and(|e| e == "JPG");
+        let ours = rel(&lib).into_iter().find(jpegs).unwrap();
+        for jpeg in rel(&backup).into_iter().filter(jpegs) {
+            std::fs::write(backup.join(jpeg), "another shot's").unwrap();
+        }
+        for _ in 0..2 {
+            finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
+        }
+        let ours = std::fs::read(lib.join(ours)).unwrap();
+        let kept = rel(&backup).into_iter().filter(jpegs);
+        let kept = kept.filter(|f| std::fs::read(backup.join(f)).unwrap() == ours);
+        assert_eq!(kept.count(), 1, "{:?}", rel(&backup));
     }
 
     /// "Try these again" copies only the files named.
