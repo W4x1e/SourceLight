@@ -604,6 +604,8 @@ and refuses to draft a release without one.
 - Compare's Select extras selects from the duplicates on screen. At another
   similarity it selected photos that were never shown.
 - Compare stays closed when it is closed while another similarity loads.
+- Similar shows the photo last asked about. Two in quick succession could show
+  the first one's results under the second one's name.
 
 ## [0.2.1] - 2026-10-02
 
