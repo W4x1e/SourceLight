@@ -424,9 +424,21 @@ fn only_time_moved(
     let Some((hash, Some((size, then)))) = known else {
         return false;
     };
-    *size == now.0
+    // A row waiting for its previews has a mark for a size; the hash holds
+    // the size as well.
+    (*size == now.0 || *size == db::REDERIVE)
         && *then != now.1
         && quick_hashes(path, &[then - now.1]).is_ok_and(|h| h.first() == Some(hash))
+}
+
+/// Whether the file at `path` is the photo catalogued with `hash` and modified
+/// time `then`, whatever its time is now: moving a library to another drive or
+/// computer does not always keep times.
+pub(crate) fn is_photo(path: &Path, hash: &str, then: Option<i64>) -> bool {
+    let shift = then
+        .zip(file_stamp(path))
+        .map_or(0, |(then, (_, now))| then - now);
+    quick_hashes(path, &[0, shift]).is_ok_and(|h| h.iter().any(|h| h == hash))
 }
 
 /// The camera-rendered preview, by whichever route the container allows.
@@ -1024,14 +1036,24 @@ where
                         if let Some(stamp) = stamp {
                             stamps.push((path_str.to_string(), stamp));
                         }
-                    } else if let Some(stamp) =
-                        stamp.filter(|&s| !rederive && only_time_moved(path, row, s))
-                    {
+                    } else if let Some(stamp) = stamp.filter(|&s| only_time_moved(path, row, s)) {
                         // The same content, its time moved: not an edit, so
                         // nothing worked out from it is forgotten. The
                         // hash and stamp follow the file.
-                        counts.skipped += 1;
-                        restamped.push((path_str.to_string(), hash, stamp));
+                        if rederive {
+                            // Its previews are still to be made, and its new
+                            // hash must be on the row by then, or it is taken
+                            // for a changed file.
+                            let marked = (db::REDERIVE, stamp.1);
+                            let row = (path_str.to_string(), hash.clone(), marked);
+                            if let Err(e) = db::restamp_files(conn, &[row]) {
+                                eprintln!("could not record a moved file time: {e:#}");
+                            }
+                            todo.push((path.clone(), hash, Some(stamp)));
+                        } else {
+                            counts.skipped += 1;
+                            restamped.push((path_str.to_string(), hash, stamp));
+                        }
                     } else if let Some(id) =
                         db::relink_candidate(conn, &path_str, &hash, &unlisted).unwrap_or(None)
                     {
@@ -1779,6 +1801,54 @@ mod tests {
         assert_eq!(path_of(&conn, 1), to.to_string_lossy());
         assert!(Path::new(&thumb).exists());
         assert_eq!(scan(&mut conn).skipped, 1, "and it is settled");
+    }
+
+    /// A library moved to another computer: the catalogue copied over, naming
+    /// thumbnails in a folder that isn't there, and the photos by a copy that
+    /// didn't keep their times. Locate finds them, and they keep their work.
+    #[test]
+    fn a_library_moved_to_another_computer_keeps_its_work() {
+        let root = scratch("new-computer");
+        let (old, new) = (root.join("old"), root.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        image::RgbImage::new(64, 48)
+            .save(old.join("a.png"))
+            .unwrap();
+        let db_path = root.join("library.db");
+        let scan = |conn: &mut Connection, lib: &Path, cache: &str| {
+            scan_library(conn, lib, &root.join(cache), Failures::Skip, |_, _, _| {}).unwrap()
+        };
+        let id = {
+            let mut conn = db::open(&db_path).unwrap();
+            let id = db::add_library_folder(&mut conn, &old.to_string_lossy()).unwrap();
+            scan(&mut conn, &old, "cache");
+            conn.execute("UPDATE photos SET caption = 'a fox by a wall'", [])
+                .unwrap();
+            id
+        };
+        let bytes = std::fs::read(old.join("a.png")).unwrap();
+        std::fs::write(new.join("a.png"), bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(new.join("a.png"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        std::fs::remove_dir_all(&old).unwrap();
+        std::fs::remove_dir_all(root.join("cache")).unwrap();
+
+        let mut conn = db::open(&db_path).unwrap();
+        db::relocate_library_folder(&mut conn, id, &new.to_string_lossy()).unwrap();
+        scan(&mut conn, &new, "cache-here");
+        let (caption, thumb): (Option<String>, String) = conn
+            .query_row("SELECT caption, thumb_path FROM photos", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(caption.as_deref(), Some("a fox by a wall"));
+        assert!(Path::new(&thumb).exists());
+        assert_eq!(scan(&mut conn, &new, "cache-here").skipped, 1);
     }
 
     /// The pinned hash is the one every catalogue already holds: the

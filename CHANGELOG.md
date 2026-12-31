@@ -699,6 +699,12 @@ and refuses to draft a release without one.
   with their files there, and the raws came in unrated.
 - Finish the backup in an import's report also copies the photos that were in the library
   already. It left them out and said the card could be formatted.
+- Quitting during the first AI download no longer means it is never offered again, and
+  Analyse now sets AI up after an earlier Not now. It did nothing.
+- A library moved to another computer can be located even if copying changed its files'
+  dates, keeps its descriptions and AI keywords, and gets its thumbnails back.
+- Colour labels from a Lightroom in German, French, Spanish or Japanese ("Rot", "Grün")
+  are read from its sidecars, and kept as it wrote them.
 
 ## [0.2.1] - 2026-10-02
 

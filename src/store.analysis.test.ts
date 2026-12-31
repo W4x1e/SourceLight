@@ -237,6 +237,34 @@ describe("analyseNewPhotos", () => {
     expect(m.ensureAiReady.mock.calls.filter(([p, c]) => p === "analysis" && c)).toHaveLength(2);
   });
 
+  it("offers the setup again when the app was closed during its download", async () => {
+    let quit = () => {};
+    const downloading = new Promise<typeof ready>((resolve) => {
+      quit = () => resolve(ready);
+    });
+    m.ensureAiReady.mockImplementation(async (_, consented) => (consented ? downloading : needsNoQuestion));
+    const run = useStore.getState().analyseNewPhotos();
+    await vi.waitFor(() => expect(m.ensureAiReady).toHaveBeenCalledWith("analysis", true));
+    // What the next launch would find.
+    const left = { ...localStorage };
+    quit();
+    await run;
+    localStorage.clear();
+    for (const [k, v] of Object.entries(left)) localStorage.setItem(k, v);
+    setUpWith(needsNoQuestion);
+    await useStore.getState().analyseNewPhotos();
+    expect(m.indexForSearch).toHaveBeenCalled();
+  });
+
+  it("offers the setup again to someone who said Not now and then presses Analyse now", async () => {
+    setUpWith(needsAsking);
+    vi.mocked(confirm).mockResolvedValue(false);
+    await useStore.getState().analyseNewPhotos();
+    vi.mocked(confirm).mockResolvedValue(true);
+    await useStore.getState().analyseNewPhotos(true);
+    expect(m.indexForSearch).toHaveBeenCalledOnce();
+  });
+
   it("waits for Develop to close before touching the GPU", async () => {
     m.ensureAiReady.mockResolvedValue(ready);
     useStore.setState({ develop: {} as never });

@@ -258,24 +258,27 @@ const RELOCATE_SAMPLE: i64 = 24;
 /// last year's shoot, its DSC0xxxx names repeating, took over every pick,
 /// keyword and edit, and a later bin threw away files that inherited reject
 /// flags. A sample is checked by its quick hash — size, time and first
-/// bytes — at the place it would now be.
+/// bytes — at the place it would now be, the time let off: a copy to another
+/// computer that didn't keep times was refused, and its work was out of reach.
 fn same_photos_at(conn: &Connection, id: i32, old: &str, new_path: &str) -> Result<()> {
-    let sample: Vec<(String, String)> = conn
+    let sample: Vec<(String, String, Option<i64>)> = conn
         .prepare(
-            "SELECT path, file_hash FROM photos WHERE folder_id = ?1 AND variant = 0
+            "SELECT path, file_hash, file_mtime FROM photos WHERE folder_id = ?1 AND variant = 0
               ORDER BY random() LIMIT ?2",
         )?
-        .query_map(params![id, RELOCATE_SAMPLE], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![id, RELOCATE_SAMPLE], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     if sample.is_empty() {
         return Ok(());
     }
     let mut same = 0;
-    for (path, hash) in &sample {
+    for (path, hash, mtime) in &sample {
         let Some(moved) = moved_path(path, old, new_path) else {
             continue;
         };
-        if crate::scan::quick_hash(Path::new(&moved)).is_ok_and(|h| &h == hash) {
+        if crate::scan::is_photo(Path::new(&moved), hash, *mtime) {
             same += 1;
         }
     }
