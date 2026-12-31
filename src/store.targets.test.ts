@@ -1,29 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getPhotos = vi.fn();
+const getPhotosByIds = vi.fn();
 const openDevelop = vi.fn((photoId: number) => Promise.resolve({ photoId, frame: 1, stack: {} }));
 vi.mock("./lib/api", () => ({
   api: {
     getPhotos: () => getPhotos(),
     getFacets: () => Promise.resolve({ untagged: 0 }),
-    getPhotosByIds: (ids: number[]) => Promise.resolve(ids.map((id) => photo(id))),
+    getPhotosByIds: (ids: number[]) => getPhotosByIds(ids),
+    deletePhotos: () => Promise.resolve({ files: 1, rows: 1, bytes: 1, missing: 0 }),
     openDevelop: (id: number) => openDevelop(id),
     closeDevelop: () => Promise.resolve(),
   },
 }));
 vi.mock("./lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));
 
-import { toast } from "./lib/dialogs";
+import { confirm, toast } from "./lib/dialogs";
 import { useStore } from "./store";
 import { developPhotos } from "./store/develop";
 import type { Photo } from "./types";
 
 const photo = (id: number) =>
-  ({ id, filename: `${id}.arw`, rating: 0, flag: 0, colorLabel: 0, subjects: [] }) as unknown as Photo;
+  ({ id, filename: `${id}.arw`, path: `/${id}.arw`, rating: 0, flag: 0, colorLabel: 0, subjects: [] }) as unknown as Photo;
 const st = () => useStore.getState();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getPhotosByIds.mockImplementation((ids: number[]) => Promise.resolve(ids.map((id) => photo(id))));
   getPhotos.mockResolvedValue([1, 2, 3, 4].map((id) => photo(id)));
   useStore.setState({
     mode: "browse",
@@ -108,6 +111,17 @@ describe("coming back to the grid", () => {
     expect([...st().selected]).toEqual([1, 3]);
     expect(st().focusId).toBe(3);
   });
+});
+
+it("a photo deleted in the Lightbox gives way to the next, without reading the library again", async () => {
+  vi.mocked(confirm).mockResolvedValue(true);
+  st().openLightbox(1);
+  getPhotos.mockResolvedValue([1, 3, 4].map((id) => photo(id)));
+  getPhotosByIds.mockResolvedValue([]);
+  await st().deletePhotos([photo(2)]);
+  const { lightboxSet, photos, lightboxIndex } = st();
+  expect((lightboxSet ?? photos)[lightboxIndex!]?.id).toBe(3);
+  expect(getPhotosByIds.mock.calls.flat(2)).toEqual([2]);
 });
 
 describe("a reload in the background", () => {

@@ -212,11 +212,17 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       else if (next !== undefined) get().select(next, "single");
     }
     // The Lightbox stays open, on the photo after. A set of its own (a person,
-    // a place) isn't touched by a reload, so it is re-read.
+    // a place, or the grid's as the reload kept it) still has the ones deleted.
+    // Only those are asked about, and copies of the same files, which go with
+    // them: the grid's set can be the whole library.
     const frames = get().lightboxSet;
     if (frames) {
-      const kept = new Set((await api.getPhotosByIds(frames.map((p) => p.id))).map((p) => p.id));
-      if (get().lightboxSet === frames) set({ lightboxSet: frames.filter((p) => kept.has(p.id)) });
+      const files = new Set(photos.map((p) => p.path));
+      const asked = new Set(frames.filter((p) => files.has(p.path)).map((p) => p.id));
+      const kept = new Set((await api.getPhotosByIds([...asked])).map((p) => p.id));
+      if (get().lightboxSet === frames) {
+        set({ lightboxSet: frames.filter((p) => !asked.has(p.id) || kept.has(p.id)) });
+      }
     }
     const index = get().lightboxIndex;
     if (index !== null) {
