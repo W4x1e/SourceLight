@@ -14,7 +14,7 @@ import {
   type Tile,
 } from "./api";
 import { catalogueDate, monthKey, monthLabel, takenText } from "./dates";
-import { backPast, gonePast, pushStep } from "./back";
+import { backPast, depthNow, gonePast, pushStep } from "./back";
 import Editor from "./Editor";
 import Grid from "./Grid";
 import { refusalText, SyncButton, syncedText, useLink, type Conn } from "./link";
@@ -174,7 +174,9 @@ export default function Library({
   useEffect(() => {
     if (open === null) setKept(null);
   }, [open]);
-  const closeLoupe = () => history.back();
+  /** Close, on the photo. A search bar opened since beside a tablet's photo has
+   *  the step showing, and stays: Close shut that instead. */
+  const closeLoupe = () => (searchAt.current !== null && searchAt.current === depthNow() ? letGo() : history.back());
   /** Lets go of the photo as Back would, for a new view or search. */
   const letGo = () => {
     const at = loupeAt.current;
@@ -366,7 +368,7 @@ export default function Library({
     if (open === null || editing !== null) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest("input, textarea")) return;
-      if (e.key === "Escape") history.back();
+      if (e.key === "Escape") closeLoupe();
       else if (e.key === "ArrowRight" && open < count - 1) setOpen(open + 1);
       else if (e.key === "ArrowLeft" && open > 0) setOpen(open - 1);
       else return;
@@ -374,6 +376,8 @@ export default function Library({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+    // `closeLoupe` reads only refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, count]);
 
   // The open photo's file name, for the loupe's top bar.
