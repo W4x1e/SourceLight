@@ -21,11 +21,16 @@ pub(crate) fn import_sources() -> Vec<ingest::ImportSource> {
 /// Only copies that are there and are not on `source` itself count: a photo
 /// skipped as already imported is one the report calls safe to format, and a
 /// row whose file has gone, or that is the card's own file (a card added to
-/// the library in place), is no copy at all.
+/// the library in place), is no copy at all. Nor is one in the backup folder,
+/// when that is in the library too: it is the second copy, not the first.
 struct LibraryCopies(HashMap<String, Vec<(PathBuf, Option<i64>)>>);
 
 impl LibraryCopies {
-    fn read(conn: &rusqlite::Connection, source: &Path) -> anyhow::Result<Self> {
+    fn read(
+        conn: &rusqlite::Connection,
+        source: &Path,
+        backup: Option<&Path>,
+    ) -> anyhow::Result<Self> {
         let mut stmt =
             conn.prepare("SELECT file_hash, path, file_size FROM photos WHERE variant = 0")?;
         let rows = stmt.query_map([], |r| {
@@ -34,7 +39,7 @@ impl LibraryCopies {
         let mut copies: HashMap<String, Vec<(PathBuf, Option<i64>)>> = HashMap::new();
         for row in rows {
             let (hash, path, size): (String, PathBuf, Option<i64>) = row?;
-            if !path.starts_with(source) {
+            if !path.starts_with(source) && backup.is_none_or(|b| !path.starts_with(b)) {
                 copies.entry(hash).or_default().push((path, size));
             }
         }
@@ -69,7 +74,7 @@ pub(crate) async fn import_preview(
     state: State<'_, AppState>,
     source: String,
 ) -> Result<ingest::ImportPreview, String> {
-    let known = LibraryCopies::read(&state.conn()?, Path::new(&source)).map_err(err)?;
+    let known = LibraryCopies::read(&state.conn()?, Path::new(&source), None).map_err(err)?;
     tauri::async_runtime::spawn_blocking(move || {
         let plan = ingest::plan(Path::new(&source)).map_err(err)?;
         Ok(ingest::preview(&plan, &|h| known.has(h)))
@@ -98,8 +103,15 @@ pub(crate) async fn import_run(
             db::add_library_folder(&mut conn, &options.destination).map_err(err)?;
         }
     }
-    let known = LibraryCopies::read(&state.conn()?, Path::new(&options.source)).map_err(err)?;
     let dest = options.destination.clone();
+    let backup = options.backup.clone().filter(|b| !b.trim().is_empty());
+    // Not when the library folder is inside it: every photo is, then.
+    let apart = backup
+        .as_deref()
+        .map(Path::new)
+        .filter(|b| !Path::new(&dest).starts_with(b));
+    let known =
+        LibraryCopies::read(&state.conn()?, Path::new(&options.source), apart).map_err(err)?;
     let plan = ingest::plan(Path::new(&options.source)).map_err(err)?;
     let (bytes, backup_bytes) = {
         let wanted = ingest::wanted(&options, &plan);
@@ -117,12 +129,18 @@ pub(crate) async fn import_run(
     // Refused up front, not discovered at 90% of a card — the backup
     // too, which used to fill and fail every later frame.
     hardware::ensure_space(Path::new(&dest), bytes, "the import").map_err(err)?;
-    let backup = options.backup.clone().filter(|b| !b.trim().is_empty());
     if let Some(b) = &backup {
         if !Path::new(b).is_dir() {
             return Err(format!(
                 "The backup folder {b} isn't there. Connect its drive, or choose another."
             ));
+        }
+        // Each photo would be found there already, and called backed up.
+        if same_file::is_same_file(b, &dest).unwrap_or(false) {
+            return Err(
+                "The backup folder is the folder you're importing into. Choose one on another drive."
+                    .into(),
+            );
         }
         hardware::ensure_space(Path::new(b), backup_bytes, "the backup copy").map_err(err)?;
     }
@@ -332,11 +350,13 @@ mod tests {
             )
             .unwrap();
         }
-        let copies = LibraryCopies::read(&conn, Path::new("E:/DCIM")).unwrap();
+        let copies = LibraryCopies::read(&conn, Path::new("E:/DCIM"), None).unwrap();
         assert!(copies.has("whole"));
         assert!(!copies.has("cut"));
         assert!(!copies.has("gone"));
-        let card = LibraryCopies::read(&conn, &dir).unwrap();
+        let backup = LibraryCopies::read(&conn, Path::new("E:/DCIM"), Some(&dir)).unwrap();
+        assert!(!backup.has("whole"), "the backup is no copy in the library");
+        let card = LibraryCopies::read(&conn, &dir, None).unwrap();
         assert!(!card.has("whole"), "the card's own file is no copy of it");
     }
 
@@ -358,7 +378,7 @@ mod tests {
             only: None,
             shoot_id,
         };
-        let known = LibraryCopies::read(conn, dcim).unwrap();
+        let known = LibraryCopies::read(conn, dcim, backup).unwrap();
         let plan = ingest::plan(dcim).unwrap();
         let cancel = crate::jobs::Jobs::default().start("import");
         let find = |h: &str| known.find(h);

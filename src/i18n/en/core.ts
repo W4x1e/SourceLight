@@ -50,6 +50,8 @@ export default {
   "core.msg.noPhotoOpen": "no photo is open",
   "core.msg.noBackup": "there is no backup that passes its integrity check",
   "core.msg.backupGone": "that backup no longer exists: {path}",
+  "core.msg.backupIsDestination":
+    "The backup folder is the folder you're importing into. Choose one on another drive.",
   "core.msg.schemaNewer":
     "library database is schema v{current}, but this build only understands up to v{target} — update the app",
   "core.msg.updatesNotSetUp": "Updates are not set up for this build.",

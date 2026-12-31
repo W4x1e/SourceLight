@@ -720,6 +720,8 @@ and refuses to draft a release without one.
   another card in no longer clears the first card's warning, a JPEG missing beside its raw
   is fetched, and Finish backup includes photos that were in the library already.
 - A backup can be made of a card whose photos are all in the library. Import stayed off.
+- An import refuses to back up to the folder it copies into, and no longer takes a copy on
+  the backup for one in the library. Either way it said both were made with one there.
 
 ## [0.2.1] - 2026-10-02
 
