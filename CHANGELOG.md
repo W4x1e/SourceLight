@@ -591,6 +591,9 @@ and refuses to draft a release without one.
   hidden under it.
 - Quitting while a card is being imported says so when a model is also downloading.
   It only mentioned the download.
+- An AI app is told when a LUT it names isn't installed, and that one of your own
+  presets has no amount or AI noise reduction its own tool. Each was reported as
+  applied and did nothing.
 
 ## [0.2.1] - 2026-10-02
 

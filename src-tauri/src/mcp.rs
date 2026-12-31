@@ -45,7 +45,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::common::{err, persist_develop, with_develop};
 use crate::commands::masks::{ai_select_points, ai_select_subject, denoise_if, erase_if};
-use crate::commands::presets::{list_luts, list_preset_groups};
+use crate::commands::presets::{list_luts, list_preset_groups, lut_installed};
 use crate::develop::mask::{
     LocalAdjustments, Mask, MaskComponent, MaskMode, MaskShape, MAX_COMPONENTS, MAX_MASKS,
 };
@@ -119,10 +119,11 @@ of exposure. Below 0.1 is hard to see.
 - lens: {distortion -1..1, vignetting -1..1, chromatic -1..1}. Corrections for the lens.
 - effects: {vignette -1..1 (- darkens corners), vignetteMidpoint 0..1, grain 0..1,
   grainSize 0.3..3, halation 0..1}.
-- lut: {name, intensity 0..1}. A LUT from list_looks. name \"\" is none.
+- lut: {name, intensity 0..1}. The name (not the title) of a LUT in list_looks. name \"\" is none.
 - spots: heal or clone patches, the whole list. [{targetX, targetY, sourceX, sourceY,
   radius (fraction of width), feather 0..1, heal true|false}]. Up to 40.
 Presets: pass preset (an id from list_looks) and presetAmount (1 as designed) too.
+presetAmount is for the built-in ones only.
 
 Masks (add_mask, edit_mask, remove_mask) confine adjustments to part of the photo.
 A mask is built from parts, combined in order. Each part is one of:
@@ -293,7 +294,9 @@ fn merged(current: &EditStack, changes: &Map<String, Value>) -> Result<EditStack
         *v = v.clamp(-1.0, 1.0);
     }
     // The denoise tool runs its model first; a bare Amount would wait for it.
-    stack.detail.ai_denoise = current.detail.ai_denoise;
+    if stack.detail.ai_denoise != current.detail.ai_denoise {
+        return Err("`detail.aiDenoise` is set with the denoise tool. Nothing was changed.".into());
+    }
     Ok(stack)
 }
 
@@ -348,6 +351,13 @@ fn with_preset(
     amount: f32,
 ) -> Result<EditStack, String> {
     if let Some(n) = id.strip_prefix("user:") {
+        if amount != 1.0 {
+            return Err(
+                "The user's own presets have no amount. Leave presetAmount out, or send the \
+                 settings you want weaker as changes."
+                    .into(),
+            );
+        }
         let n: i32 = n.parse().map_err(|_| format!("No preset called {id}."))?;
         let conn = app.state::<AppState>().conn()?;
         let preset = db::list_presets(&conn)
@@ -375,7 +385,7 @@ struct EditRequest {
     /// A preset id from list_looks, applied before the changes.
     #[serde(default)]
     preset: Option<String>,
-    /// How strongly to apply the preset. 1 is as designed.
+    /// How strongly to apply a built-in preset. 1 is as designed.
     #[serde(default)]
     preset_amount: Option<f32>,
     /// apply_edit only: a few words for the history list, e.g. "Warmer sunset".
@@ -701,7 +711,18 @@ fn requested(app: &AppHandle, photo: Option<i32>, req: &EditRequest) -> Result<E
     if let Some(id) = req.preset.as_deref().filter(|id| !id.is_empty()) {
         stack = with_preset(app, &stack, id, req.preset_amount.unwrap_or(1.0))?;
     }
-    merged(&stack, &req.changes)
+    let out = merged(&stack, &req.changes)?;
+    // Without its file a LUT does nothing, and the reply would say it is on.
+    if out.lut.name != stack.lut.name
+        && !out.lut.name.is_empty()
+        && !lut_installed(&app.state::<AppState>(), &out.lut.name)
+    {
+        return Err(format!(
+            "There is no LUT called {}. Call list_looks for the names.",
+            out.lut.name
+        ));
+    }
+    Ok(out)
 }
 
 #[derive(Clone)]
@@ -1448,21 +1469,21 @@ mod tests {
     }
 
     #[test]
-    fn values_are_held_in_range_and_ai_denoise_is_left_alone() {
+    fn values_are_held_in_range_and_ai_denoise_has_its_own_tool() {
         let s = EditStack::default();
         let out = merged(
             &s,
             &changes(json!({
                 "exposure": 40, "contrast": -9,
-                "mixerHue": [2, 0, 0, 0, 0, 0, 0, 0],
-                "detail": {"aiDenoise": 1}
+                "mixerHue": [2, 0, 0, 0, 0, 0, 0, 0]
             })),
         )
         .unwrap();
         assert_eq!(out.exposure, 5.0);
         assert_eq!(out.contrast, -1.0);
         assert_eq!(out.mixer_hue[0], 1.0);
-        assert_eq!(out.detail.ai_denoise, s.detail.ai_denoise);
+        // Refused, not left out: the reply would read as if it had been set.
+        assert!(merged(&s, &changes(json!({"detail": {"aiDenoise": 1}}))).is_err());
     }
 
     #[test]
