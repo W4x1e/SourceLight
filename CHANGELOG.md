@@ -565,6 +565,8 @@ and refuses to draft a release without one.
 - The phone app's key and its copy of the library stay out of Android backups.
 - On a flipped photo, Rotate and Straighten turn it the way they say. They ran
   backwards.
+- A diagonal gradient mask stays put when a crop changes the photo's shape. It
+  swung round to another angle.
 
 ## [0.2.1] - 2026-10-02
 

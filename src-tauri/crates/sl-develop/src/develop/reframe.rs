@@ -12,8 +12,11 @@
 //! oriented image is an affine map ([`Geometry::transform`]), so old framed →
 //! image → new framed is one affine map `A·p + b`:
 //!
-//! - **Points** (a radial's centre, a gradient's ends, brush dabs, a spot's
+//! - **Points** (a radial's centre, a gradient's start, brush dabs, a spot's
 //!   target and source) go through it exactly.
+//! - **A gradient** runs across its axis, square to it in UV. A change of
+//!   aspect does not keep right angles, so the far end is put where its lines
+//!   of equal strength stay on the content, not on the content itself.
 //! - **A radial** is an ellipse in UV, and an affine map takes an ellipse to an
 //!   ellipse: its shape matrix `E` becomes `A·E·Aᵀ`, decomposed back into radii
 //!   and an angle. Its feather, a fraction of the radius, is unchanged.
@@ -118,8 +121,10 @@ pub fn reframe(stack: &mut EditStack, from: &Geometry, width: u32, height: u32) 
                     (*radius_x, *radius_y, *angle) = ellipse(a, *radius_x, *radius_y, *angle);
                 }
                 MaskShape::Linear { x1, y1, x2, y2 } => {
+                    let axis = (*x2 - *x1, *y2 - *y1);
                     (*x1, *y1) = point((*x1, *y1));
-                    (*x2, *y2) = point((*x2, *y2));
+                    let (dx, dy) = gradient_axis(a, axis);
+                    (*x2, *y2) = (*x1 + dx, *y1 + dy);
                 }
                 MaskShape::Brush { strokes } => {
                     for s in strokes.iter_mut() {
@@ -177,6 +182,21 @@ pub fn release_crop(stack: &mut EditStack, width: u32, height: u32) {
     let from = stack.geometry;
     stack.geometry.crop = Default::default();
     reframe(stack, &from, width, height);
+}
+
+/// A linear gradient's axis, start to end, under the linear map `a`. Its
+/// strength at `p` is `g·(p − start)` with `g = d/|d|²`; for the same strength
+/// at the same content `g` becomes `A⁻ᵀ·g`, and the axis is that inverted back.
+fn gradient_axis(a: [f32; 4], d: (f32, f32)) -> (f32, f32) {
+    let len2 = d.0 * d.0 + d.1 * d.1;
+    if len2 < 1e-10 {
+        return (a[0] * d.0 + a[1] * d.1, a[2] * d.0 + a[3] * d.1);
+    }
+    let g = (d.0 / len2, d.1 / len2);
+    let inv = invert(a);
+    let g = (inv[0] * g.0 + inv[2] * g.1, inv[1] * g.0 + inv[3] * g.1);
+    let g2 = (g.0 * g.0 + g.1 * g.1).max(1e-12);
+    (g.0 / g2, g.1 / g2)
 }
 
 /// An ellipse `(rx, ry, angle)` in UV under the linear map `a`: the shape
@@ -373,6 +393,41 @@ mod tests {
         ));
         let px = |g: &Geometry, r: f32| r * Frame::of(g, W, H).width_px(W, H);
         assert!((px(&after, strokes[0].radius) - px(&before, 0.02)).abs() < 0.5);
+    }
+
+    /// A diagonal gradient swung round when a crop changed the frame's shape:
+    /// its ends stayed on the content, but its lines did not.
+    #[test]
+    fn a_recrop_to_another_shape_keeps_a_gradient_on_the_content() {
+        let strength = |s: &EditStack, at: (f32, f32)| {
+            let MaskShape::Linear { x1, y1, x2, y2 } = s.masks[0].components[0].shape else {
+                panic!()
+            };
+            let p = Frame::of(&s.geometry, W, H).framed_at(at);
+            let d = (x2 - x1, y2 - y1);
+            ((p.0 - x1) * d.0 + (p.1 - y1) * d.1) / (d.0 * d.0 + d.1 * d.1)
+        };
+        let before = with(
+            spot(0.5, 0.5, 0.01),
+            MaskShape::Linear {
+                x1: 0.3,
+                y1: 0.3,
+                x2: 0.6,
+                y2: 0.7,
+            },
+        );
+        let mut straightened = cropped(0.35, 0.1, 0.3, 0.8);
+        straightened.straighten = 6.0;
+        straightened.quarter_turns = 1;
+        for geometry in [cropped(0.35, 0.0, 0.3, 1.0), straightened] {
+            let mut after = before.clone();
+            after.geometry = geometry;
+            reframe(&mut after, &before.geometry, W, H);
+            for at in [(0.4, 0.2), (0.6, 0.8), (0.4, 0.8), (0.5, 0.5)] {
+                let (was, is) = (strength(&before, at), strength(&after, at));
+                assert!((was - is).abs() < 1e-3, "{at:?}: {was} then {is}");
+            }
+        }
     }
 
     /// Reframing there and back is the identity: nothing drifts.
