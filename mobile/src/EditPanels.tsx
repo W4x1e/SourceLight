@@ -10,6 +10,7 @@ import {
   presetGroupName,
   presetName,
 } from "../../src/lib/content";
+import { seenAngle, turnedBy } from "../../src/lib/cropView";
 import { SAT_GRADIENT, TEMP_GRADIENT, TINT_GRADIENT } from "../../src/lib/developCues";
 import { sentenceCase } from "../../src/lib/format";
 import {
@@ -490,11 +491,11 @@ export function CropPanel({
         ))}
       </div>
       <div className="mt-3 flex gap-2">
-        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 3) % 4 } }, true)}>
+        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: turnedBy(g, -1) } }, true)}>
           <Icon name="rotate-left" size={18} />
           {t("tools.crop.rotateLeftTitle")}
         </button>
-        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 1) % 4 } }, true)}>
+        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: turnedBy(g, 1) } }, true)}>
           <Icon name="rotate-right" size={18} />
           {t("tools.crop.rotateRightTitle")}
         </button>
@@ -503,7 +504,7 @@ export function CropPanel({
           {t("tools.crop.flip")}
         </button>
       </div>
-      <Slider label={t("tools.crop.straighten")} value={g.straighten ?? 0} min={-15} max={15} step={0.1} format={(v) => `${v.toFixed(1)}°`} onChange={(v, now) => set({ geometry: { ...g, straighten: v } }, now)} />
+      <Slider label={t("tools.crop.straighten")} value={seenAngle(g, g.straighten ?? 0)} min={-15} max={15} step={0.1} format={(v) => `${v.toFixed(1)}°`} onChange={(v, now) => set({ geometry: { ...g, straighten: seenAngle(g, v) } }, now)} />
     </>
   );
 }

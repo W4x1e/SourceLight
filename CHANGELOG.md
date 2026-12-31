@@ -563,6 +563,8 @@ and refuses to draft a release without one.
 - A backup file that isn't a SourceLight catalogue is refused before anything is
   replaced.
 - The phone app's key and its copy of the library stay out of Android backups.
+- On a flipped photo, Rotate and Straighten turn it the way they say. They ran
+  backwards.
 
 ## [0.2.1] - 2026-10-02
 
