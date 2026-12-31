@@ -190,7 +190,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-  MIT License: 436
+  MIT License: 435
   Apache License 2.0: 26
   ISC License: 26
   Unicode License v3: 20
@@ -198,8 +198,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   BSD 2-Clause "Simplified" License: 10
   Mozilla Public License 2.0: 5
   zlib License: 3
-  MIT No Attribution: 2
   Creative Commons Zero v1.0 Universal: 1
+  MIT No Attribution: 1
 
 ================================================================================
 Apache License 2.0 (Apache-2.0)
@@ -2175,7 +2175,7 @@ Apache License 2.0 (Apache-2.0)
 
 Used by:
   - dpi 0.1.2
-  - tao 0.37.3
+  - tao 0.37.1
 
 Apache License
                            Version 2.0, January 2004
@@ -4827,8 +4827,8 @@ MIT License (MIT)
 ================================================================================
 
 Used by:
-  - libsqlite3-sys 0.41.0
-  - rusqlite 0.44.0
+  - libsqlite3-sys 0.39.1
+  - rusqlite 0.41.1
 
 Copyright (c) 2014 The rusqlite developers
 
@@ -7053,7 +7053,6 @@ MIT License (MIT)
 
 Used by:
   - chacha20 0.10.2
-  - zeroize_derive 1.5.0
 
 Copyright (c) 2019-2026 The RustCrypto Project Developers
 
@@ -9556,7 +9555,7 @@ MIT License (MIT)
 Used by:
   - tokio-stream 0.1.19
   - tokio-util 0.7.19
-  - tokio 1.54.2
+  - tokio 1.54.1
 
 MIT License
 
@@ -9846,15 +9845,15 @@ Used by:
   - serde_core 1.0.230
   - serde_derive 1.0.230
   - serde_derive_internals 0.29.1
-  - serde_json 1.0.157
+  - serde_json 1.0.158
   - serde_path_to_error 0.1.20
   - serde_repr 0.1.21
   - servo_arc 0.4.3
   - syn 2.0.119
   - syn 3.0.3
-  - thiserror-impl 2.0.27
-  - thiserror 2.0.27
-  - typed-path 0.13.0
+  - thiserror-impl 2.0.19
+  - thiserror 2.0.19
+  - typed-path 0.12.3
   - typeid 1.0.3
   - unicode-ident 1.0.24
   - zmij 1.0.23
@@ -10037,7 +10036,7 @@ MIT License (MIT)
 
 Used by:
   - tracing-core 0.1.36
-  - zip 9.10.1
+  - zip 9.0.5
 
 The MIT License (MIT)
 
@@ -10793,29 +10792,6 @@ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
 PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
 HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-
-================================================================================
-MIT No Attribution (MIT-0)
-================================================================================
-
-Used by:
-  - constant_time_eq 0.6.2
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 

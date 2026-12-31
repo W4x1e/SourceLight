@@ -22,6 +22,20 @@ dest="${1:-$here/src-tauri/vendor/onnxruntime}"
 
 [ -f "$record" ] || { echo "no record at $record" >&2; exit 1; }
 
+# Extracts the named files of a zip into a folder. Not every Git for Windows
+# comes with unzip (GitHub's runners don't); Windows' own tar reads a zip,
+# which Git's does not.
+windows_tar="$(cygpath -u "${SYSTEMROOT:-}" 2>/dev/null || true)/System32/tar.exe"
+extract() {
+  local zip="$1" out="$2"
+  shift 2
+  mkdir -p "$out"
+  if command -v unzip >/dev/null 2>&1; then unzip -q "$zip" "$@" -d "$out"
+  else "$windows_tar" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$out")" "$@"
+  fi
+}
+command -v unzip >/dev/null 2>&1 || [ -x "$windows_tar" ] || { echo "needs unzip, or Windows 10's tar" >&2; exit 1; }
+
 # A value from VERSION. The tr drops the carriage return a CRLF checkout adds.
 value() {
   local v
@@ -34,24 +48,6 @@ value() {
 digest() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1
-  fi
-}
-
-# extract <zip> <folder> <file in it>... — with unzip, or with the tar Windows
-# has had since 2018, which reads zips. Git for Windows no longer always brings
-# unzip, and its own tar is GNU tar, which doesn't.
-extract() {
-  local zip="$1" into="$2"
-  shift 2
-  mkdir -p "$into"
-  local windows_tar="${SYSTEMROOT:-}\\System32\\tar.exe"
-  if command -v unzip >/dev/null 2>&1; then
-    unzip -q "$zip" "$@" -d "$into"
-  elif command -v cygpath >/dev/null 2>&1 && [ -f "$(cygpath -u "$windows_tar")" ]; then
-    "$(cygpath -u "$windows_tar")" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$into")" "$@"
-  else
-    echo "needs unzip" >&2
-    exit 1
   fi
 }
 
