@@ -120,10 +120,12 @@ pub(crate) fn undo_verdict(
                 ..Default::default()
             })
         }
-        UndoStep::Settings { label, before } => db::restore_develop_settings(&mut conn, before)
-            .map(|()| models::UndoneVerdicts {
+        UndoStep::Settings { label, changes } => db::restore_develop_settings(&mut conn, changes)
+            .map(|settings| models::UndoneVerdicts {
                 label: label.clone(),
-                settings: before.iter().map(|(id, _)| *id).collect(),
+                // Every photo edited since: nothing to take back.
+                beyond: settings.is_empty(),
+                settings,
                 ..Default::default()
             }),
         // Not undone: said so, and Undo goes on from the step before it.
