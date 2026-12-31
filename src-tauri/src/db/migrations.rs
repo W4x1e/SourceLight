@@ -958,6 +958,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
         "#,
 ];
 
+/// Whether a newer build has migrated this catalogue past what this one
+/// understands, so that [`migrate`] refuses it.
+pub fn is_from_a_newer_version(conn: &Connection) -> rusqlite::Result<bool> {
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version > MIGRATIONS.len() as u32)
+}
+
 /// Brings `conn` up to the newest schema version, running only the migrations it
 /// has not seen. Safe to call on every open.
 pub(super) fn migrate(conn: &Connection) -> Result<()> {

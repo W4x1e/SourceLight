@@ -54,6 +54,7 @@ pub use folders::*;
 pub use insights::*;
 pub use iptc::*;
 pub use keywords::*;
+pub use migrations::is_from_a_newer_version;
 pub use people::*;
 pub use people_edits::*;
 pub use phone::*;

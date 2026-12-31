@@ -652,6 +652,8 @@ and refuses to draft a release without one.
   then reported as failed.
 - Finishing a backup twice no longer copies a photo again as -1, -2 when the backup holds
   another photo of the same name.
+- A catalogue backup made by a newer version is refused when you choose to restore it.
+  It was put in place, and the app then wouldn't start.
 
 ## [0.2.1] - 2026-10-02
 

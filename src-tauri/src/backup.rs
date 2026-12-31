@@ -248,7 +248,8 @@ fn looks_like_a_database(path: &Path) -> bool {
         && &magic == b"SQLite format 3\0"
 }
 
-/// The newest backup that passes SQLite's integrity check, if any.
+/// The newest backup that passes SQLite's integrity check and that this
+/// version can open, if any.
 ///
 /// Newest first, stopping at the first good one, so a large catalogue pays for
 /// one check in the usual case.
@@ -256,8 +257,12 @@ pub fn newest_good(db_path: &Path) -> Option<BackupInfo> {
     list(db_path).ok()?.into_iter().find(|b| {
         looks_like_a_database(Path::new(&b.path))
             && Connection::open_with_flags(&b.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .and_then(|c| c.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)))
-                .is_ok_and(|v| v == "ok")
+                .and_then(|c| {
+                    let verdict: String =
+                        c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+                    Ok(verdict == "ok" && !crate::db::is_from_a_newer_version(&c)?)
+                })
+                .unwrap_or(false)
     })
 }
 
@@ -410,6 +415,12 @@ pub fn stage_restore(backup: &Path, db_path: &Path) -> Result<()> {
     if !lists_photos(&probe)? {
         bail!("that file is not a SourceLight catalogue");
     }
+    // In place, it would stop this version from starting at all.
+    if crate::db::is_from_a_newer_version(&probe)? {
+        bail!(
+            "that backup was made by a newer version of SourceLight. Update the app to restore it"
+        );
+    }
     drop(probe);
 
     copy_to_restore(backup, &pending_path(db_path))
@@ -482,6 +493,14 @@ pub fn take_pending(db_path: &Path) -> Result<bool> {
             eprintln!("could not read the staged restore, it stays staged: {e:#}");
             return Ok(false);
         }
+    }
+    // Staged by a newer version, or by an older build that didn't check.
+    if db_path.exists()
+        && Connection::open(&pending)
+            .is_ok_and(|c| crate::db::is_from_a_newer_version(&c).unwrap_or(false))
+    {
+        eprintln!("the staged restore is from a newer version, it stays staged");
+        return Ok(false);
     }
     if db_path.exists() {
         match restore_over(db_path, &pending) {
@@ -620,6 +639,30 @@ mod tests {
             .find(|b| b.filename.contains("replaced"))
             .expect("the replaced database was kept");
         assert_eq!(marker(Path::new(&kept.path)), "tuesday");
+    }
+
+    /// A backup from a newer version would stop this one from starting: it is
+    /// refused, passed over when a damaged catalogue is replaced, and left
+    /// staged if an older build staged it.
+    #[test]
+    fn a_backup_from_a_newer_version_is_not_put_in_place() {
+        let tmp = tempdir();
+        let db = tmp.join("library.db");
+        let conn = seeded(&db, "now");
+        let newer = create(&conn, &db, "manual").unwrap();
+        Connection::open(&newer)
+            .unwrap()
+            .pragma_update(None, "user_version", 9999)
+            .unwrap();
+        drop(conn);
+
+        let refused = stage_restore(&newer, &db).unwrap_err().to_string();
+        assert!(refused.contains("newer version"), "{refused}");
+        assert!(newest_good(&db).is_none());
+        std::fs::copy(&newer, pending_path(&db)).unwrap();
+        assert!(!take_pending(&db).unwrap());
+        assert_eq!(marker(&db), "now");
+        assert!(pending_for(&db).is_some());
     }
 
     /// Leaves `db` the way an app that did not close cleanly leaves it — killed
