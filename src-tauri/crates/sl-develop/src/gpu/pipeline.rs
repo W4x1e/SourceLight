@@ -5049,7 +5049,7 @@ mod tests {
         use crate::raster::{Pixels, RenderedImage, Source};
         let Some(gpu) = gpu() else { return };
         let (w, h) = (601u32, 401u32);
-        let column = |x: u32| if x % 2 == 0 { 40u8 } else { 200 };
+        let column = |x: u32| if x.is_multiple_of(2) { 40u8 } else { 200 };
         let source = Source::Rendered(RenderedImage::new(
             Pixels::Eight(image::ImageBuffer::from_fn(w, h, |x, _| {
                 image::Rgb([column(x); 3])

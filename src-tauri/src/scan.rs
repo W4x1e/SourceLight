@@ -811,7 +811,7 @@ fn follow_names<'a>(
     let mut wanted: HashSet<&String> = moves.iter().map(|(_, to)| to).collect();
     for name in &displaced {
         if let Some(was) = db::missing_photo_taken(conn, name)? {
-            let now = taken_at(Path::new(name));
+            let now = taken_at(Path::new(name)).map(|(at, _)| at);
             if now.is_some_and(|now| (now - was).num_seconds().abs() > 2) {
                 wanted.insert(name);
             }
