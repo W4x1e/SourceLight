@@ -199,6 +199,9 @@ export default function ExportDialog({
   };
 
   const runExport = async () => {
+    // The one on screen now, which the file is named for.
+    const photoId = useStore.getState().develop?.photoId;
+    if (photoId === undefined) return;
     const stem = filename.replace(/\.[^.]+$/, "");
     const ext = exportFormat === "jpeg" ? "jpg" : exportFormat === "tiff" ? "tif" : exportFormat;
     // A JPEG or TIFF exported as its own format would propose its own name,
@@ -216,7 +219,7 @@ export default function ExportDialog({
     setExported(null);
     try {
       await editsSettled();
-      const bytes = await api.exportDevelop(path, exportOptions(settings, exportChoices));
+      const bytes = await api.exportDevelop(photoId, path, exportOptions(settings, exportChoices));
       // Close on success and say so in a toast. The result used to live only
       // in this dialog's own state, so closing the dialog — the obvious next
       // move — destroyed the only evidence the export had happened.

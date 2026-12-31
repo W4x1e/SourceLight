@@ -1377,12 +1377,15 @@ export const commands = {
 	saveDevelopAsCopy: (photoId: number, name: string | null) => typedError<DevelopInfo, string>(__TAURI_INVOKE("save_develop_as_copy", { photoId, name })),
 	/**
 	 *  Renders the open photo at full resolution and writes it to `path`.
+	 *  Refused unless that is `photo_id`, the one the page named the file for: the
+	 *  next photo can finish opening while the save dialog is up, and was then
+	 *  written under the last one's name.
 	 * 
 	 *  Runs on a blocking thread: a full-resolution render plus encode takes
 	 *  hundreds of milliseconds to seconds, and holding the async runtime for that
 	 *  would freeze every other command.
 	 */
-	exportDevelop: (path: string, options: ExportOptions) => typedError<number, string>(__TAURI_INVOKE("export_develop", { path, options })),
+	exportDevelop: (photoId: number, path: string, options: ExportOptions) => typedError<number, string>(__TAURI_INVOKE("export_develop", { photoId, path, options })),
 	getExportRights: () => typedError<ExportRights, string>(__TAURI_INVOKE("get_export_rights")),
 	setExportRights: (rights: ExportRights) => typedError<null, string>(__TAURI_INVOKE("set_export_rights", { rights })),
 	/**
