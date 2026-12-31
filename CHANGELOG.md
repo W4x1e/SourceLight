@@ -569,6 +569,8 @@ and refuses to draft a release without one.
   swung round to another angle.
 - Auto and Auto white balance leave your own white balance alone on a photo with
   nothing grey to judge by. They set it back to zero.
+- A logo watermark keeps its colours in Display P3 and Adobe RGB exports, and has
+  no dark line round its edge.
 
 ## [0.2.1] - 2026-10-02
 
