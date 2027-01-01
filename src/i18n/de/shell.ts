@@ -282,6 +282,6 @@ export default {
   "shell.keymap.action.deletePhoto": "Fotos löschen…",
   "shell.keymap.action.togglePeaking": "Fokus-Peaking",
   "shell.keymap.action.cycleGrid": "Kompositionsraster",
-  "shell.phoneTrack.arrived": "Ihr Handy hat eine Strecke gesendet: {name}.",
+  "shell.phoneTrack.arrived": "Ihr Handy hat einen Track gesendet: {name}.",
   "shell.phoneTrack.place": "Fotos verorten",
 } satisfies Catalogue;

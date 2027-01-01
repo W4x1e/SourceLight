@@ -40,19 +40,6 @@ pub(crate) fn fused_search_ids(
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    // The facets go into the cache key with the words: the same words over
-    // other facets are another answer.
-    let key = match within {
-        Some(f) => {
-            let facets = PhotoFilter {
-                semantic: None,
-                ..f.clone()
-            };
-            format!("{q}\u{0}{}", serde_json::to_string(&facets).map_err(err)?)
-        }
-        None => q.to_string(),
-    };
-
     // Snapshot the generation *before* computing, so a write landing mid-resolve
     // invalidates the entry we are about to store rather than being masked by it.
     let generation = state.search_gen.load(Ordering::Relaxed);
@@ -61,12 +48,9 @@ pub(crate) fn fused_search_ids(
     // so without it both would miss and both would run the text encoder; with
     // it the second waits for the first and reads its answer.
     let mut guard = lock_recover(&state.search_cache);
-    if let Some(hit) = guard.as_ref() {
-        if hit.generation == generation && hit.query == key {
-            return Ok(hit.ids.clone());
-        }
-    }
-
+    // The photos the facets match now go into the match with the words, not
+    // the facets as written: a photo picked since belongs to "Picks", and was
+    // missing from the same search made again.
     let scope = match within {
         Some(f) => {
             let conn = state.conn()?;
@@ -79,11 +63,17 @@ pub(crate) fn fused_search_ids(
         }
         None => None,
     };
+    if let Some(hit) = guard.as_ref() {
+        if hit.generation == generation && hit.query == q && hit.scope == scope {
+            return Ok(hit.ids.clone());
+        }
+    }
     let ids = resolve_search_ids(app, state, q, scope.as_ref())?;
 
     *guard = Some(SearchCache {
         generation,
-        query: key,
+        query: q.to_string(),
+        scope,
         ids: ids.clone(),
     });
     Ok(ids)

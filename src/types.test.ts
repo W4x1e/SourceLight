@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_FILTER, isFilterEmpty, normaliseFilter, type PhotoFilter } from "./types";
+import { DEFAULT_STACK, EMPTY_FILTER, isFilterEmpty, lensPatch, normaliseFilter, type PhotoFilter, type Stack } from "./types";
 
 /**
  * `isFilterEmpty` decides whether the UI offers "Clear all" and "Save as view"
@@ -111,5 +111,20 @@ describe("normaliseFilter and people", () => {
     const f = normaliseFilter({ personId: 4, personIds: [2] });
     expect(f.personId).toBeNull();
     expect(f.personIds).toEqual([2, 4]);
+  });
+});
+
+describe("lensPatch", () => {
+  const moved = (version: number, from: number, to: number) => {
+    const stack: Stack = { ...DEFAULT_STACK, version, lens: { ...DEFAULT_STACK.lens, distortion: from } };
+    return { ...stack, ...lensPatch(stack, { ...stack.lens, distortion: to }) };
+  };
+
+  it("keeps the picture of a photo already corrected, until its distortion is back at 0", () => {
+    expect(moved(4, 0.3, 0.4).version).toBe(4);
+    expect(moved(4, 0.3, 0).version).toBe(5);
+    expect(moved(4, 0, 0.4)).toMatchObject({ version: 5, lens: { distortion: 0.4 } });
+    // Older still, 5 would change its colours or its brightness.
+    expect(moved(3, 0, 0.4).version).toBe(3);
   });
 });

@@ -118,6 +118,7 @@ export default {
   "people.stage.facesProgress": "Buscando rostros {current}/{total}…",
   "people.failure.title": "No se pudo terminar de buscar personas",
   "people.failure.message": "No se pudo terminar de buscar personas: {error}",
+  "people.unread.title": "No se pudieron leer las personas de tu biblioteca",
   "people.menu.aria": "Más acciones de personas",
   "people.menu.regroup": "Reagrupar",
   "people.menu.regroupHint": "Volver a agrupar los rostros ya encontrados, conservando nombres y fusiones",

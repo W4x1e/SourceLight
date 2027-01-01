@@ -188,6 +188,7 @@ fn forget_photos_where(
         &format!("DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE {condition})"),
         params,
     )?;
+    forget_phone_imports(tx, condition, params)?;
     tx.execute(&format!("DELETE FROM photos WHERE {condition}"), params)?;
     recount_people(tx)?;
     Ok(files as usize)
@@ -571,7 +572,7 @@ pub fn rename_photos(
 
 /// When the photo at `path` was taken by its own file's account, if an earlier
 /// scan found that file gone.
-pub fn missing_photo_taken(conn: &Connection, path: &str) -> Result<Option<chrono::NaiveDateTime>> {
+pub fn missing_photo_taken(conn: &Connection, path: &str) -> Result<Option<jiff::civil::DateTime>> {
     let taken: Option<String> = conn
         .query_row(
             "SELECT CASE WHEN capture_edited = 1 THEN original_capture_date ELSE capture_date END

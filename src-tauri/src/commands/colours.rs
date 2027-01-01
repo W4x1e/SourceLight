@@ -156,7 +156,7 @@ pub(crate) async fn read_palettes(app: AppHandle) -> Result<u32, String> {
                             swatches: 0,
                             signature: Vec::new(),
                         });
-                db::set_palette(&conn, photo.id, &palette).map_err(err)?;
+                db::set_palette(&conn, photo.id, photo.edited, &palette).map_err(err)?;
                 read += 1;
                 let i = r * PALETTE_RUN + k;
                 if i.is_multiple_of(50) {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { t, type Key } from "../../src/i18n";
 import { api, type LinkStatus } from "./api";
+import { phoneText } from "./text";
 
 const DEFAULT_NAME: Record<LinkStatus["platform"], Key> = {
   android: "mobile.pair.defaultAndroid",
@@ -43,7 +44,7 @@ export default function Pair({
       await api.pair(link, name.trim() || t(defaultName(platform)));
       onPaired();
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     } finally {
       setWaiting(false);
     }
@@ -57,7 +58,7 @@ export default function Pair({
       setCode(link);
       await pair(link);
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
 

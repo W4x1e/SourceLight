@@ -119,6 +119,7 @@ export default {
   "people.stage.facesProgress": "Looking for faces {current}/{total}…",
   "people.failure.title": "Couldn't finish finding people",
   "people.failure.message": "Could not finish finding people: {error}",
+  "people.unread.title": "Couldn't read the people in your library",
   "people.menu.aria": "More people actions",
   "people.menu.regroup": "Regroup",
   "people.menu.regroupHint": "Regroup the faces already found, keeping names and merges",

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { t } from "../../src/i18n";
+import { formatNumber, t } from "../../src/i18n";
 import { PanelHeader } from "./ui";
 import { api, type GpuReport } from "./api";
+import { decimals, phoneText } from "./text";
 
 /** How a slider frame reaches the screen: encoded, or as raw pixels. */
 type Mode = "jpeg" | "rgba";
 type Live = { frameMs: number; renderMs: number; encodeMs: number; fps: number };
 
-const ms = (v: number) => (v < 10 ? v.toFixed(1) : String(Math.round(v)));
+const ms = (v: number) => (v < 10 ? decimals(v, 1) : formatNumber(Math.round(v)));
 
 /**
  * The GPU test (docs/MOBILE.md section 4, step 1): runs the desktop's Develop
@@ -40,7 +41,7 @@ export default function GpuTest({ photoId, onClose }: { photoId: number | null; 
       // The first frame follows from the report, through the effect below.
       setReport(await api.gpuTest(photoId, screen.width, screen.height));
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     } finally {
       setRunning(false);
     }
@@ -82,7 +83,7 @@ export default function GpuTest({ photoId, onClose }: { photoId: number | null; 
         fps: done.current.length,
       });
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     } finally {
       busy.current = false;
       if (want.current) void pump();
@@ -102,7 +103,7 @@ export default function GpuTest({ photoId, onClose }: { photoId: number | null; 
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
 
@@ -143,7 +144,7 @@ export default function GpuTest({ photoId, onClose }: { photoId: number | null; 
             )}
             {report.photos.map((p) => (
               <div key={p.label} className="pt-2">
-                <div className="text-ink">{t("mobile.gpuTest.photo", { label: p.label, width: p.width, height: p.height })}</div>
+                <div className="text-ink">{t("mobile.gpuTest.photo", { label: phoneText(p.label), width: p.width, height: p.height })}</div>
                 <div>{t("mobile.gpuTest.open", { decode: ms(p.decodeMs), upload: ms(p.uploadMs) })}</div>
                 <div>
                   {t("mobile.gpuTest.frames", {
@@ -158,7 +159,7 @@ export default function GpuTest({ photoId, onClose }: { photoId: number | null; 
                 <div>{t("mobile.gpuTest.full", { ms: ms(p.fullSizeMs) })}</div>
               </div>
             ))}
-            {report.error && <div className="pt-2 text-danger">{t("mobile.gpuTest.failed", { error: report.error })}</div>}
+            {report.error && <div className="pt-2 text-danger">{t("mobile.gpuTest.failed", { error: phoneText(report.error) })}</div>}
           </div>
         )}
         {error && <p className="mt-4 text-label text-danger">{error}</p>}

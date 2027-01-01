@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { DEFAULT_SENSITIVITY, gridLabel, nextGrid, type GridKind, type PeakColor } from "../lib/composition";
 import { EMPTY_FILTER, type Photo } from "../types";
 import { PAGE } from "./library";
+import { landOn } from "./selection";
 import type { Slice } from "./types";
 
 /**
@@ -98,11 +99,14 @@ export const createViewerSlice: Slice<ViewerSlice> = (set, get) => ({
   slideshowOptions: DEFAULT_SLIDESHOW,
   setSlideshowOptions: (patch) => set((s) => ({ slideshowOptions: { ...s.slideshowOptions, ...patch } })),
 
-  openLightbox: (index, photos = null) => {
-    const { lightboxIndex: at, lightboxSet, searchResults, photos: grid } = get();
-    const left = index === null && at !== null ? (lightboxSet ?? searchResults ?? grid)[at] : undefined;
-    set({ lightboxIndex: index, lightboxSet: index === null ? null : photos });
-    if (left) get().settleOn(left.id);
-  },
+  openLightbox: (index, photos = null) =>
+    set((s) => ({
+      lightboxIndex: index,
+      lightboxSet: index === null ? null : photos,
+      // In Browse alone: a person's or a place's photos are not the grid's.
+      ...(index === null && s.lightboxIndex !== null && s.mode === "browse"
+        ? landOn(s, (s.lightboxSet ?? s.searchResults ?? s.photos)[s.lightboxIndex]?.id)
+        : {}),
+    })),
   lightboxGoTo: (index) => set({ lightboxIndex: index }),
 });

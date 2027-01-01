@@ -9,7 +9,7 @@ import { countryName, localPlaceName } from "../lib/countries";
 import { developShown, useStore, type AppMode } from "../store";
 import { EMPTY_FILTER, isFilterEmpty, normaliseFilter } from "../types";
 import { useHeld, usePresence } from "../lib/usePresence";
-import { isTextEntry, scrimOpen, useReturnFocus } from "../lib/useEscape";
+import { isTextEntry, scrimOpen, useFocusReturn } from "../lib/useEscape";
 
 /**
  * The command palette, Ctrl+K, and the keys that work anywhere.
@@ -89,7 +89,7 @@ export default function CommandPalette() {
 
   // Focus goes to the box here, not by `autoFocus`, which takes it before
   // where it was can be noted.
-  useReturnFocus(open, cardRef);
+  useFocusReturn(open, cardRef);
   useEffect(() => {
     if (open) cardRef.current?.querySelector("input")?.focus();
   }, [open]);

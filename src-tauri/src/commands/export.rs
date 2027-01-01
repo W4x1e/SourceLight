@@ -309,7 +309,7 @@ pub(crate) async fn render_for_clipboard(
         let state = app.state::<AppState>();
         let root = data_dir(&app).map_err(err)?.join("clipboard");
         let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join(chrono::Utc::now().timestamp_millis().to_string());
+        let dir = root.join(jiff::Timestamp::now().as_millisecond().to_string());
         std::fs::create_dir_all(&dir).map_err(err)?;
         let items = export_items(
             &state.conn()?,

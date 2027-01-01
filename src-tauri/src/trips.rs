@@ -9,7 +9,7 @@
 //! thumbnail of its first frame is not enough to do that from.
 
 use anyhow::Result;
-use chrono::NaiveDateTime;
+use jiff::civil::DateTime;
 use rusqlite::Connection;
 
 use crate::models::{TripCluster, TripPlace};
@@ -19,8 +19,8 @@ use crate::models::{TripCluster, TripPlace};
 /// ship 400 paths over IPC for a strip that shows a dozen.
 pub const CONTACT_SHEET: usize = 12;
 
-fn parse(dt: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(dt, "%Y-%m-%d %H:%M:%S").ok()
+fn parse(dt: &str) -> Option<DateTime> {
+    crate::clock::parse(dt, "%Y-%m-%d %H:%M:%S")
 }
 
 /// Every thumbnail collected for a cluster while it was being built, before it
@@ -139,12 +139,12 @@ pub fn cluster(conn: &Connection, gap_hours: i64) -> Result<Vec<TripCluster>> {
 
     let mut clusters: Vec<TripCluster> = Vec::new();
     let mut current: Option<Building> = None;
-    let mut last: Option<NaiveDateTime> = None;
+    let mut last: Option<DateTime> = None;
 
     for (id, date, thumb, camera, place, located) in rows {
         let parsed = parse(&date);
         let new_cluster = match (last, parsed) {
-            (Some(prev), Some(now)) => (now - prev).num_hours().abs() > gap_hours,
+            (Some(prev), Some(now)) => now.duration_since(prev).as_hours().abs() > gap_hours,
             _ => current.is_none(),
         };
 

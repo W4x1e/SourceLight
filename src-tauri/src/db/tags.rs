@@ -60,7 +60,7 @@ pub fn apply_ai_tags(conn: &mut Connection, photo_id: i32, result: &TagResult) -
 
     tx.execute(
         "UPDATE photos SET tagged_at = ?2 WHERE id = ?1",
-        params![photo_id, chrono::Utc::now().to_rfc3339()],
+        params![photo_id, crate::clock::utc_now()],
     )?;
     tx.commit()?;
     Ok(())
@@ -85,21 +85,22 @@ pub fn add_manual_tag(conn: &Connection, photo_id: i32, name: &str, category: &s
     Ok(())
 }
 
-/// Takes a tag off a photo. One the tagger gave, or a folder name did,
+/// Takes a keyword off a photo. One the tagger gave, or a folder name did,
 /// is also remembered as turned down, so neither puts it back; one the
-/// user gave is simply gone.
+/// user gave is simply gone. Only the keyword: a genre or a condition of the
+/// same name ("architecture", "snow") stays.
 pub fn remove_tag(conn: &Connection, photo_id: i32, name: &str) -> Result<()> {
     let name = name.trim().to_lowercase();
     conn.prepare_cached(
         "INSERT OR IGNORE INTO rejected_tags (photo_id, tag_id)
          SELECT photo_id, tag_id FROM photo_tags
           WHERE photo_id = ?1 AND source IN ('ai', 'folder')
-            AND tag_id IN (SELECT id FROM tags WHERE name = ?2)",
+            AND tag_id IN (SELECT id FROM tags WHERE name = ?2 AND category = 'subject')",
     )?
     .execute(params![photo_id, name])?;
     conn.prepare_cached(
         "DELETE FROM photo_tags WHERE photo_id = ?1 AND tag_id IN
-           (SELECT id FROM tags WHERE name = ?2)",
+           (SELECT id FROM tags WHERE name = ?2 AND category = 'subject')",
     )?
     .execute(params![photo_id, name])?;
     Ok(())
@@ -320,6 +321,20 @@ mod tests {
             p.subjects.contains(&"dog".to_string()),
             "a user's own keyword is just gone"
         );
+    }
+
+    /// The vision model names a keyword as it does a genre or a condition, and
+    /// taking the keyword off took those too, and turned them down for good.
+    #[test]
+    fn a_keyword_taken_off_leaves_the_genre_of_the_same_name() {
+        let mut conn = open_memory().unwrap();
+        add_photos(&conn, 1);
+        add_manual_tag_many(&mut conn, &[1], "architecture", "genre").unwrap();
+        tagger_says(&mut conn, 1, &["architecture"]);
+        remove_tag(&conn, 1, "architecture").unwrap();
+        let p = photo_of(&conn, 1);
+        assert!(p.subjects.is_empty());
+        assert_eq!(p.genre.as_deref(), Some("architecture"));
     }
 
     #[test]

@@ -220,7 +220,10 @@ fn remember(
         None if out.copied_paths.is_empty() => return Ok(None),
         None => {
             let name = if options.job.trim().is_empty() {
-                format!("Card import, {}", chrono::Local::now().format("%-d %b %Y"))
+                format!(
+                    "Card import, {}",
+                    crate::clock::local_now().strftime("%-d %b %Y")
+                )
             } else {
                 options.job.trim().to_string()
             };

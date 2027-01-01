@@ -12,6 +12,10 @@
    loupe and the editor put them in a column beside it. */
 @custom-variant short (@media (orientation: landscape) and (max-height: 540px));
 
+/* A narrow phone (360 px is common on Android): bars that fit every language
+   on a wider one close up. */
+@custom-variant narrow (@media (max-width: 379px));
+
 /* Where the editor puts its controls beside the photo: a phone on its side,
    and a tablet in landscape, where controls under the photo left it a strip
    between black bars. (The loupe on a tablet sits beside the grid instead.) */

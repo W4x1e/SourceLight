@@ -22,7 +22,7 @@ use crate::replica::{self, Replica, Tile, Track};
 use crate::track;
 use tauri_plugin_gallery::GalleryExt;
 use tauri_plugin_photos::PhotosExt;
-use tauri_plugin_shoot_track::{ShootTrackExt, TrackStatus};
+use tauri_plugin_shoot_track::{Notice, ShootTrackExt, TrackStatus};
 
 /// Rows per page of the change feed: about 100 KB of JSON.
 const PAGE: u32 = 1000;
@@ -460,8 +460,8 @@ impl Link {
                     reason: Refusal::NotFound,
                 } => replica.lib_forget(id),
                 // A computer from before editing on the phone, or one that
-                // can't just now: they wait.
-                Response::Refused { .. } => return Ok(done),
+                // can't keep this one: it waits, and the others still go.
+                Response::Refused { .. } => continue,
                 other => return Err((done, format!("unexpected answer to edits: {other:?}"))),
             };
             kept.map_err(|e| (done, e.to_string()))?;
@@ -1080,10 +1080,12 @@ pub async fn tracks(app: tauri::AppHandle, link: State<'_, Link>) -> Result<Trac
 }
 
 /// Starts recording a track, asking for location first if Android has not.
+/// `notice` is what Android's notification says meanwhile.
 #[tauri::command]
 pub async fn track_start(
     app: tauri::AppHandle,
     link: State<'_, Link>,
+    notice: Notice,
 ) -> Result<TrackStatus, String> {
     let plugin = app.shoot_track();
     if !plugin.request_permissions().await? {
@@ -1091,7 +1093,7 @@ pub async fn track_start(
     }
     let file = track::new_recording(&link.dir);
     plugin
-        .start(&file.to_string_lossy(), track::INTERVAL_MS)
+        .start(&file.to_string_lossy(), track::INTERVAL_MS, &notice)
         .await
 }
 

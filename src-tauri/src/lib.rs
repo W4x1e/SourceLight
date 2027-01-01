@@ -7,6 +7,7 @@ pub use sl_develop::{exif_read, gpu, raster, test_support};
 pub mod ai_models;
 pub mod ai_setup;
 pub mod backup;
+pub mod clock;
 mod commands;
 pub mod crash;
 pub mod db;
@@ -210,7 +211,7 @@ enum UndoStep {
     /// Develop settings copied onto other photos.
     Settings {
         label: String,
-        changed: Vec<db::SettingsChange>,
+        changes: Vec<db::SettingsChange>,
     },
     /// A change Undo can't take back — keywords, a place, a collection — kept
     /// so Undo stops at it and says so, rather than reaching past it to undo
@@ -230,8 +231,9 @@ struct VerdictChange {
 /// [`AppState::search_gen`].
 struct SearchCache {
     generation: u64,
-    /// The query, and the facets it was ranked within.
     query: String,
+    /// The photos it was ranked within: every one the facets matched then.
+    scope: Option<std::collections::HashSet<i32>>,
     ids: Vec<i32>,
 }
 
@@ -654,7 +656,7 @@ pub fn run() {
         let logs = dir.join("logs");
         let stamp = format!(
             "{}-{}",
-            chrono::Local::now().format("%Y-%m-%dT%H-%M-%S"),
+            clock::local_now().strftime("%Y-%m-%dT%H-%M-%S"),
             std::process::id()
         );
         let session = session_log::begin(&logs, &stamp)

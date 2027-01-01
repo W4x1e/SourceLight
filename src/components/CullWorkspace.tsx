@@ -514,6 +514,18 @@ export default function CullWorkspace() {
   const go = (delta: number) => {
     if (set.length > 0) moveTo(stepIndex(clamped, delta, set.length));
   };
+  // Develop closes on the frame it was left on, as it does in Browse.
+  const inDevelop = useStore((s) => s.develop?.photoId ?? null);
+  const developed = useRef(inDevelop);
+  useEffect(() => {
+    const left = developed.current;
+    developed.current = inDevelop;
+    if (inDevelop !== null || left === null) return;
+    const i = set.findIndex((p) => p.id === left);
+    if (i >= 0 && i !== clamped) moveTo(i);
+    // Only as Develop closes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inDevelop]);
   /**
    * Auto-advance after a verdict. A verdict that takes the frame out of the
    * strip — any verdict at all in "To review" or "Suggested rejects" — already
@@ -1437,7 +1449,7 @@ export default function CullWorkspace() {
                 )}
                 <div className="px-4 py-4 text-caption">
                   <div className="flex justify-between py-0.5"><span className="text-faint">{t("cull.panel.exposure")}</span><span className="text-muted">{exposureLine(current) || "—"}</span></div>
-                  <div className="flex justify-between py-0.5"><span className="text-faint">{t("cull.panel.camera")}</span><span className="truncate text-muted">{current.camera ?? "—"}</span></div>
+                  <div className="flex justify-between gap-3 py-0.5"><span className="text-faint">{t("cull.panel.camera")}</span><span className="truncate text-muted" title={current.camera ?? undefined}>{current.camera ?? "—"}</span></div>
                 </div>
               </div>
               <div className="flex shrink-0 justify-end border-t border-line px-4 py-3.5">

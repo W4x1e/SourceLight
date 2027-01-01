@@ -58,33 +58,33 @@ pub fn erase_fills_in(path: &Path) -> Result<std::collections::HashSet<String>> 
     Ok(names)
 }
 
-/// Puts photos' develop settings back from what a change left (`after`) to
-/// what they were (`before`), all or none: `None` is no edit. A photo edited
-/// since, in Develop or on a phone, keeps that edit, and one forgotten since is
-/// skipped. Returns the photos put back.
-pub fn restore_develop_settings(
-    conn: &mut Connection,
-    changed: &[SettingsChange],
-) -> Result<Vec<i32>> {
-    let tx = conn.transaction()?;
-    let mut restored = Vec::new();
-    for c in changed {
-        if get_develop_settings(&tx, c.id)? != c.after {
-            continue;
-        }
-        let stack = c.before.clone().unwrap_or_default();
-        set_develop_settings(&tx, c.id, &stack)?;
-        restored.push(c.id);
-    }
-    tx.commit()?;
-    Ok(restored)
-}
-
-/// A photo's develop settings either side of a change made to many.
+/// A photo's develop settings before and after something was copied onto it.
+/// `None` is no edit.
 pub struct SettingsChange {
     pub id: i32,
     pub before: Option<EditStack>,
     pub after: Option<EditStack>,
+}
+
+/// Puts photos' develop settings back as they were before `changes`, all or
+/// none, and says which it did. One edited since, in Develop or on a phone, is
+/// left alone: going back would lose that work. So is one forgotten since.
+pub fn restore_develop_settings(
+    conn: &mut Connection,
+    changes: &[SettingsChange],
+) -> Result<Vec<i32>> {
+    let tx = conn.transaction()?;
+    let mut restored = Vec::new();
+    for c in changes {
+        if !get_develop_settings(&tx, c.id).is_ok_and(|now| now == c.after) {
+            continue;
+        }
+        let before = c.before.clone().unwrap_or_default();
+        set_develop_settings(&tx, c.id, &before)?;
+        restored.push(c.id);
+    }
+    tx.commit()?;
+    Ok(restored)
 }
 
 /// Writes a photo's edit stack. A stack back at its defaults is stored as NULL,
@@ -207,7 +207,7 @@ pub fn save_preset(
     conn.execute(
         "INSERT INTO presets(name, settings, created_at) VALUES(?1, ?2, ?3)
          ON CONFLICT(name) DO UPDATE SET settings = excluded.settings",
-        params![name, value.to_string(), chrono::Utc::now().to_rfc3339()],
+        params![name, value.to_string(), crate::clock::utc_now()],
     )?;
     Ok(conn.query_row(
         "SELECT id FROM presets WHERE name = ?1",
@@ -709,7 +709,7 @@ mod tests {
     }
 
     /// Copied settings put back as each photo had them: its own edit,
-    /// or none at all. One edited again since keeps that edit.
+    /// or none at all. One edited since keeps that edit.
     #[test]
     fn develop_settings_are_restored_as_they_were() {
         let mut conn = open_memory().unwrap();
@@ -719,7 +719,6 @@ mod tests {
             ..Default::default()
         };
         set_develop_settings(&conn, 1, &own).unwrap();
-        let before = [1, 2, 3].map(|id| get_develop_settings(&conn, id).unwrap());
         let copied = EditStack {
             exposure: -1.0,
             ..Default::default()
@@ -731,25 +730,27 @@ mod tests {
             &[crate::develop::stack::Group::Light],
         )
         .unwrap();
-        let changed: Vec<_> = (1..)
-            .zip(before)
+        assert_ne!(get_develop_settings(&conn, 1).unwrap(), Some(own.clone()));
+        let changes: Vec<SettingsChange> = [(1, Some(own.clone())), (2, None), (3, None)]
+            .into_iter()
             .map(|(id, before)| SettingsChange {
                 id,
                 before,
                 after: get_develop_settings(&conn, id).unwrap(),
             })
             .collect();
-        let later = EditStack {
-            exposure: 0.2,
-            ..Default::default()
+        let since = EditStack {
+            warmth: 0.4,
+            ..copied
         };
-        set_develop_settings(&conn, 3, &later).unwrap();
-        assert_ne!(get_develop_settings(&conn, 1).unwrap(), Some(own.clone()));
+        set_develop_settings(&conn, 3, &since).unwrap();
 
-        let restored = restore_develop_settings(&mut conn, &changed).unwrap();
-        assert_eq!(restored, [1, 2]);
+        assert_eq!(
+            restore_develop_settings(&mut conn, &changes).unwrap(),
+            vec![1, 2]
+        );
         assert_eq!(get_develop_settings(&conn, 1).unwrap(), Some(own));
         assert_eq!(get_develop_settings(&conn, 2).unwrap(), None);
-        assert_eq!(get_develop_settings(&conn, 3).unwrap(), Some(later));
+        assert_eq!(get_develop_settings(&conn, 3).unwrap(), Some(since));
     }
 }

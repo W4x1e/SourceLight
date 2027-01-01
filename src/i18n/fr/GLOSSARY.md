@@ -46,3 +46,17 @@ Adresse : « vous ». Boutons à l’infinitif. Termes de développement : conve
 | Spot removal | Suppression des défauts |
 | Crop / Straighten | Recadrer / Redresser |
 | Feather | Contour progressif |
+
+App du téléphone (`mobile.ts`), avec les mots de Réglages → Téléphone :
+
+| English | Français |
+|---|---|
+| Phone | Téléphone |
+| Pair / Paired | Associer / Associé |
+| Relay | Relais |
+| Sync | Synchroniser |
+| GPS track | Trace GPS |
+| Gallery | Galerie |
+| Edit (verb) / Edits | Retoucher / Retouches |
+| Tap / Double-tap / Hold | Toucher / Toucher deux fois / Maintenir |
+| White balance picker | Pipette |

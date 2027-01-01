@@ -262,12 +262,10 @@ pub fn seed(conn: &mut Connection, shape: &Shape) -> Result<Stats> {
     // seconds later. Without this every seeded photo is scattered across six
     // years and no two ever share a burst window, which would make the
     // near-duplicate grouping test prove speed but never correctness.
-    use chrono::{Duration, NaiveDate, NaiveDateTime};
-    let base_dt: NaiveDateTime = NaiveDate::from_ymd_opt(2026, 1, 1)
-        .expect("valid date")
-        .and_hms_opt(0, 0, 0)
-        .expect("valid time");
-    let mut prev: Option<(NaiveDateTime, Vec<f32>)> = None;
+    use jiff::civil::{date, DateTime};
+    use jiff::SignedDuration;
+    let base_dt = date(2026, 1, 1).at(0, 0, 0, 0);
+    let mut prev: Option<(DateTime, Vec<f32>)> = None;
 
     for i in 0..shape.photos {
         // A burst frame continues the previous photo; anything else is a fresh
@@ -275,9 +273,9 @@ pub fn seed(conn: &mut Connection, shape: &Shape) -> Result<Stats> {
         // embeddings on, since a burst is defined by looking like its neighbour.
         let continues = shape.embeddings && prev.is_some() && rng.chance(BURST_CONTINUE_P);
 
-        let (capture_dt, raw_emb): (NaiveDateTime, Vec<f32>) = if continues {
+        let (capture_dt, raw_emb): (DateTime, Vec<f32>) = if continues {
             let (pt, pe) = prev.as_ref().unwrap();
-            let dt = *pt + Duration::seconds(1 + rng.below(3) as i64);
+            let dt = *pt + SignedDuration::from_secs(1 + rng.below(3) as i64);
             // A hair off the previous frame — comfortably inside the 0.92
             // duplicate threshold, so the burst groups.
             let e: Vec<f32> = pe.iter().map(|x| x + (rng.unit() - 0.5) * 0.03).collect();
@@ -287,15 +285,15 @@ pub fn seed(conn: &mut Connection, shape: &Shape) -> Result<Stats> {
             // Dates walk backwards from 2026 in irregular steps, so a year holds
             // more than a month and the date facet has something to bound.
             let day = rng.below((shape.years * 365) as usize);
-            let dt =
-                base_dt - Duration::days(day as i64) + Duration::seconds(rng.below(86_400) as i64);
+            let dt = base_dt - SignedDuration::from_hours(24 * day as i64)
+                + SignedDuration::from_secs(rng.below(86_400) as i64);
             let c = &centroids[rng.below(CENTROIDS)];
             // Jitter around the centroid: close enough to cluster, far enough
             // that ranking has to actually discriminate.
             let e: Vec<f32> = c.iter().map(|x| x + (rng.unit() - 0.5) * 0.6).collect();
             (dt, normalise(e))
         };
-        let capture = capture_dt.format("%Y-%m-%d %H:%M:%S").to_string();
+        let capture = capture_dt.strftime("%Y-%m-%d %H:%M:%S").to_string();
 
         let (camera, lens) = CAMERAS[rng.below(shape.cameras.min(CAMERAS.len()))];
         let (thumb, preview) = derivative_paths(shape, i);

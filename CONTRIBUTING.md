@@ -155,7 +155,9 @@ frontend and Rust tests, the bindings check and the dependency licences. CI
 runs most of these checks on every pull request and every push to `main`, on
 Windows and macOS. `.github/workflows/ci.yml` is the exact list. The gate is
 much quicker on a warm build, and it runs the GPU tests, which skip on CI's
-Windows runners because those have no GPU.
+Windows runners because those have no GPU. If a Rust job fails only in its last
+step, "The raw samples were there", the site the sample raws come from was
+down: nothing is wrong with your change, and the job can be run again later.
 
 ```bash
 ./scripts/check.sh            # the checks that gate a commit

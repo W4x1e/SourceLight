@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The prompts below are English. Their translations, and the same English
+	     again for iOS to choose between, are in each
+	     gen/apple/sourcelight-mobile_iOS/<language>.lproj/InfoPlist.strings. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SourceLight connects to SourceLight on your computer over this network, to sync your library and photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

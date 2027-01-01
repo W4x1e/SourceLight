@@ -756,6 +756,20 @@ and refuses to draft a release without one.
 - A photo rejected in Bridge or darktable (rated -1), and unflagged here after its reject
   was written to the sidecar, stays unflagged when that is read again. One rejected there
   after being picked here comes in rejected.
+- **Correcting distortion fills the frame with the photo.** It stretched the edge
+  pixels over the corners. Photos you already corrected keep their look.
+- **The phone app speaks German, French, Spanish and Japanese**, and lets you choose
+  its language.
+- Two people you gave different names are never joined when faces are grouped again.
+- Taking a keyword off a photo leaves its genre of the same name.
+- A folder name like 2019_iceland gives the keyword iceland on import.
+- A photo is found by its title as soon as it is given one.
+- An edit made on the phone to a photo whose drive is unplugged is kept. It was refused
+  and lost.
+- Escape drops a half-typed name in People.
+- People, faces or places that couldn't be read say so, with a way to try again. They
+  showed as if there were none.
+- A filter you chose stays in the sidebar when nothing matches it, so it can be taken off.
 - A new photo saved under the name of one deleted outside SourceLight is a
   photo of its own. It took over the deleted one's rating, reject flag and
   edits.

@@ -26,6 +26,7 @@ import {
   type Tool,
 } from "./EditPanels";
 import Histogram from "./Histogram";
+import { phoneText, share } from "./text";
 import { ConfirmSheet, Dropdown, IconButton, MenuItem } from "./ui";
 
 /** The tools in three groups along the bottom, as Photos has Adjust,
@@ -47,7 +48,7 @@ const groupOf = (tool: Tool) => GROUPS.find((g) => g.tools.includes(tool))!;
 export type EditSource = { kind: "device"; photo: DevicePhoto } | { kind: "library"; id: number };
 
 /** Why a library photo can't be edited here, as `edit_open_library` says
- *  it (mobile/src-tauri/src/link.rs), worded; anything else as it came. */
+ *  it (mobile/src-tauri/src/link.rs), worded; anything else as `phoneText` has it. */
 const LIBRARY_ERRORS = {
   gone: "mobile.libraryEdit.gone",
   raw: "mobile.libraryEdit.raw",
@@ -58,7 +59,7 @@ const LIBRARY_ERRORS = {
 } as const;
 export function libraryEditError(e: unknown): string {
   const code = String(e);
-  return code in LIBRARY_ERRORS ? t(LIBRARY_ERRORS[code as keyof typeof LIBRARY_ERRORS]) : code;
+  return code in LIBRARY_ERRORS ? t(LIBRARY_ERRORS[code as keyof typeof LIBRARY_ERRORS]) : phoneText(code);
 }
 
 /** How the photo is looked at: `k` times the size that fits it (1 is the
@@ -368,7 +369,7 @@ export default function Editor({
       // Kept for the next try, unless a newer change came meanwhile.
       latest.current ??= s;
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     }
   }, [reopen]);
   // One at a time, and whoever waits for one waits for those before it: Undo
@@ -416,7 +417,7 @@ export default function Editor({
       show(next, true);
     } catch (e) {
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     }
   };
 
@@ -453,7 +454,7 @@ export default function Editor({
       leave();
     } catch (e) {
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     } finally {
       setFinishing(false);
     }
@@ -514,7 +515,7 @@ export default function Editor({
       if (String(e) === "closed") {
         reopen();
         setError(t("mobile.edit.saveFailed"));
-      } else setError(String(e));
+      } else setError(phoneText(e));
     } finally {
       setSaving(false);
     }
@@ -529,7 +530,7 @@ export default function Editor({
       if (next) change(next, true);
     } catch (e) {
       if (String(e) === "closed") reopen();
-      else setError(String(e));
+      else setError(phoneText(e));
     } finally {
       setWorking(false);
     }
@@ -568,7 +569,7 @@ export default function Editor({
    *  lines up with the edit, zoomed or not. */
   const original = () => {
     const s = current();
-    return s ? { version: s.version, geometry: s.geometry } : {};
+    return s ? { version: s.version, geometry: s.geometry, lens: s.lens } : {};
   };
   const compareOn = () => {
     if (!stack || comparing) return;
@@ -766,7 +767,7 @@ export default function Editor({
       localStorage.setItem(CLIPBOARD, JSON.stringify(s));
       setNotice(t("mobile.edit.copied"));
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
   const pasteEdits = () =>
@@ -817,7 +818,7 @@ export default function Editor({
   const uncroppedAspect =
     size && g ? ((((g.quarterTurns ?? 0) % 4) + 4) % 4) % 2 === 1 ? size.height / size.width : size.width / size.height : 1;
   const info = TOOLS.find((x) => x.id === tool)!;
-  const toolButton = (on: boolean) => `${on ? "btn-accent" : "btn-solid"} min-h-10 gap-1.5 px-3 text-caption`;
+  const toolButton = (on: boolean) => `${on ? "btn-accent" : "btn-solid"} min-h-10 gap-1.5 px-3 text-caption narrow:px-2`;
 
   return (
     <div className="flex h-full flex-col bg-black beside:flex-row beside:pt-[var(--safe-top)]">
@@ -849,7 +850,7 @@ export default function Editor({
         {view.k > 1.01 && (
           // How far in, as a share of the photo's own pixels: 100% is one to one.
           <span className="pointer-events-none absolute top-2 right-2 rounded-sm bg-chip px-2 py-1 font-mono text-label tabular-nums text-white">
-            {Math.round((view.k / ownPixels()) * 100)}%
+            {share(view.k / ownPixels())}
           </span>
         )}
         {picking && (
@@ -862,7 +863,7 @@ export default function Editor({
             <p className="min-w-0 flex-1 text-caption text-white">{t("mobile.edit.frameFailed")}</p>
             <button
               className="btn-accent min-h-10 shrink-0 px-3 text-caption"
-              title={frameError}
+              title={phoneText(frameError)}
               onClick={() => show(current() ?? stack, true)}
             >
               {t("mobile.link.retry")}
@@ -887,7 +888,7 @@ export default function Editor({
           beside it when the phone is on its side. Upright, `contents` lets
           them join the outer column, placed by `order`. */}
       <div className="contents beside:order-2 beside:flex beside:w-80 beside:shrink-0 beside:flex-col beside:border-l beside:border-line beside:bg-base">
-        <div className="order-1 flex items-center gap-1 pt-[calc(var(--safe-top)+0.25rem)] pr-4 pb-1 pl-2 beside:pt-1 beside:pr-3">
+        <div className="order-1 flex items-center gap-1 pt-[calc(var(--safe-top)+0.25rem)] narrow:gap-0 pr-4 pb-1 pl-2 beside:pt-1 beside:pr-3">
           <IconButton icon="close" label={t("common.cancel")} onClick={() => void cancel()} />
           <IconButton icon="undo" label={t("common.undo")} disabled={!canUndo} onClick={() => void step("undo")} />
           <IconButton icon="redo" label={t("common.redo")} disabled={!canRedo} onClick={() => void step("redo")} />
@@ -942,7 +943,7 @@ export default function Editor({
         >
           {/* The tool's name, what it can work out, and its Reset, staying
               in view as its controls scroll. */}
-          <div className="sticky top-0 z-10 flex min-h-12 items-center gap-2 bg-base">
+          <div className="sticky top-0 z-10 flex min-h-12 items-center gap-2 bg-base narrow:gap-1.5">
             {/* On its side the column is narrow, and the strip below says
                 which tool this is. */}
             <h2 className="min-w-0 flex-1 truncate font-display text-title text-ink beside:sr-only">{t(info.label)}</h2>
@@ -966,7 +967,7 @@ export default function Editor({
               </>
             )}
             <button
-              className="btn-ghost min-h-10 shrink-0 px-2 text-caption text-muted disabled:opacity-40"
+              className="btn-ghost min-h-10 shrink-0 px-2 text-caption text-muted disabled:opacity-40 narrow:px-1.5"
               disabled={!stack || !isMoved(tool, stack)}
               onClick={() => stack && set(restOf(tool, stack), true)}
             >
@@ -1005,7 +1006,7 @@ export default function Editor({
                 <button
                   key={x.id}
                   data-tool={x.id}
-                  className={`flex min-h-14 w-[4.5rem] shrink-0 flex-col items-center justify-center gap-0.5 text-label ${tool === x.id ? "seg-on font-medium text-ink" : "text-muted"}`}
+                  className={`flex min-h-14 min-w-[4.25rem] shrink-0 flex-col items-center justify-center gap-0.5 px-1 text-label whitespace-nowrap ${tool === x.id ? "seg-on font-medium text-ink" : "text-muted"}`}
                   aria-current={tool === x.id ? "page" : undefined}
                   onClick={() => chooseTool(x.id)}
                 >

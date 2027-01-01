@@ -4,7 +4,7 @@ import { useStore, type AidPlace } from "../store";
 import { GRID_KINDS, PEAK_COLORS, peakRgb } from "../lib/composition";
 import { comboToLabel } from "../lib/keymap";
 import { Icon } from "../lib/icons";
-import { useEscape, useReturnFocus } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 
 /**
  * Focus peaking and the composition grid for one workspace: a toggle
@@ -34,7 +34,7 @@ export default function ViewAidsControl({
   const gridMenu = useRef<HTMLDivElement>(null);
   // Escape closed the Lightbox or Compare under the open list instead of it.
   useEscape(gridOpen, () => setGridOpen(false));
-  useReturnFocus(gridOpen, gridMenu);
+  useFocusReturn(gridOpen, gridMenu);
   useEffect(() => {
     if (!gridOpen) return;
     const onDown = (e: PointerEvent) => {

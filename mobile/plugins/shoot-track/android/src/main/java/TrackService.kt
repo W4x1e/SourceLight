@@ -36,6 +36,12 @@ class TrackService : Service(), LocationListener {
     companion object {
         const val EXTRA_FILE = "file"
         const val EXTRA_INTERVAL = "intervalMs"
+        /** The notification's words: they come with the start, in the app's language. */
+        const val EXTRA_CHANNEL = "channel"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_TEXT = "text"
+        const val EXTRA_STOPPED_TITLE = "stoppedTitle"
+        const val EXTRA_STOPPED_TEXT = "stoppedText"
         private const val CHANNEL = "shoot_track"
         private const val NOTIFICATION = 7041
         private const val STOPPED = 7042
@@ -76,10 +82,23 @@ class TrackService : Service(), LocationListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        prefs.edit().putString(EXTRA_FILE, path).putLong(EXTRA_INTERVAL, interval).apply()
+        val channel = intent?.getStringExtra(EXTRA_CHANNEL) ?: prefs.getString(EXTRA_CHANNEL, null) ?: "SourceLight"
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: prefs.getString(EXTRA_TITLE, null) ?: "SourceLight"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: prefs.getString(EXTRA_TEXT, null) ?: ""
+        val stoppedTitle = intent?.getStringExtra(EXTRA_STOPPED_TITLE) ?: prefs.getString(EXTRA_STOPPED_TITLE, null) ?: "SourceLight"
+        val stoppedText = intent?.getStringExtra(EXTRA_STOPPED_TEXT) ?: prefs.getString(EXTRA_STOPPED_TEXT, null) ?: ""
+        prefs.edit()
+            .putString(EXTRA_FILE, path)
+            .putLong(EXTRA_INTERVAL, interval)
+            .putString(EXTRA_CHANNEL, channel)
+            .putString(EXTRA_TITLE, title)
+            .putString(EXTRA_TEXT, text)
+            .putString(EXTRA_STOPPED_TITLE, stoppedTitle)
+            .putString(EXTRA_STOPPED_TEXT, stoppedText)
+            .apply()
 
         try {
-            startInForeground()
+            startInForeground(channel, title, text)
         } catch (e: RuntimeException) {
             // Only a restart is refused for being in the background: a
             // SecurityException, or not being allowed to start at all. Thrown
@@ -87,7 +106,7 @@ class TrackService : Service(), LocationListener {
             if (intent != null) throw e
             notifications().notify(
                 STOPPED,
-                notification("The track stopped", "Android closed SourceLight. Open it to keep the track so far and record on.")
+                notification(channel, stoppedTitle, stoppedText)
                     .setAutoCancel(true)
                     .build()
             )
@@ -147,10 +166,10 @@ class TrackService : Service(), LocationListener {
     private fun notifications() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     /** A notification that opens the app. */
-    private fun notification(title: String, text: String): Notification.Builder {
+    private fun notification(channel: String, title: String, text: String): Notification.Builder {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             notifications().createNotificationChannel(
-                NotificationChannel(CHANNEL, "Shoot track", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_LOW)
             )
         }
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -168,8 +187,8 @@ class TrackService : Service(), LocationListener {
             .setContentIntent(open)
     }
 
-    private fun startInForeground() {
-        val notification = notification("Recording a track", "SourceLight is noting where you are, for your photos.")
+    private fun startInForeground(channel: String, title: String, text: String) {
+        val notification = notification(channel, title, text)
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

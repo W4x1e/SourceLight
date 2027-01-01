@@ -106,8 +106,9 @@ pub fn named_people_by_photo(
 /// its faces — so naming survives a regroup after new photos are analysed.
 /// Returns the number of people found.
 ///
-/// Pairs of people the user said are not the same are kept apart by the
-/// clustering itself. Three things it does not know about are applied here:
+/// Pairs of people the user said are not the same, and people they gave
+/// different names, are kept apart by the clustering itself (names that differ
+/// only in case or spaces are one name). Three things it does not know about are applied here:
 /// faces too small or too weakly detected to trust are kept out of the vote
 /// entirely; faces the user has detached stay their own person; and the user's
 /// own "same person" links are forced on afterwards, so a merge done by hand
@@ -282,9 +283,26 @@ pub fn regroup_people_with(
         pairs(&mapped.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?)
     };
 
+    // Who each face is, where its person has a name: a number per name.
+    let names: Vec<Option<usize>> = {
+        let mut numbers: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let of_person: std::collections::HashMap<i64, usize> = old_names
+            .iter()
+            .map(|(&person, name)| {
+                let next = numbers.len();
+                (person, *numbers.entry(same_name(name)).or_insert(next))
+            })
+            .collect();
+        rows.iter()
+            .map(|r| of_person.get(&r.old_person?).copied())
+            .collect()
+    };
+
     let thresholds = crate::people::Thresholds::default();
     let embs: Vec<Vec<f32>> = rows.iter().map(|r| r.emb.clone()).collect();
-    let Some(labels) = crate::people::cluster_apart(&embs, thresholds, &apart, stop, progress)
+    let Some(labels) =
+        crate::people::cluster_apart(&embs, thresholds, &apart, &names, stop, progress)
     else {
         return Ok(None);
     };
@@ -493,6 +511,15 @@ pub fn regroup_people_with(
     }
     tx.commit()?;
     Ok(Some(n_people))
+}
+
+/// A name as it is compared with another: case and spacing do not make two
+/// people of "Anna Lee" and "anna  lee".
+fn same_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Which person id each new group keeps: the person most of its faces

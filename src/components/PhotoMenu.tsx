@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { toast } from "../lib/dialogs";
 import { batchSucceeded, sidecarReadSummary, sidecarSummary } from "../lib/export";
 import { Icon, type IconName } from "../lib/icons";
-import { useEscape, useReturnFocus } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { FILE_MANAGER, IS_MAC, trashName } from "../lib/platform";
 import { t } from "../i18n";
@@ -275,7 +275,7 @@ export default function PhotoMenu() {
   const [hoverStar, setHoverStar] = useState(0);
 
   useEscape(menu !== null, close);
-  useReturnFocus(!NATIVE && menu !== null, ref);
+  useFocusReturn(!NATIVE && menu !== null, ref);
 
   // Close on any click elsewhere, and on scroll or resize: a menu left
   // floating over content that has moved points at the wrong photo.

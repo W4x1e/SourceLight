@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
  * Escape closes the overlay — the innermost one only.
@@ -44,27 +44,6 @@ export function useEscape(active: boolean, onClose: () => void, own?: RefObject<
       stack.splice(stack.indexOf(token), 1);
     };
   }, [active, own]);
-}
-
-/**
- * Puts focus back where it was when a menu or popover closes, as `useModal`
- * does for a dialog. Without it the item that had focus went with the menu,
- * and the grid's arrow keys were dead until a photo was clicked. Left alone
- * when something else has taken focus meanwhile: the click that closed it.
- */
-export function useReturnFocus(active: boolean, menu: RefObject<HTMLElement | null>): void {
-  useEffect(() => {
-    if (!active) return;
-    const opener = document.activeElement as HTMLElement | null;
-    return () => {
-      const at = document.activeElement;
-      if (at && at !== document.body && !menu.current?.contains(at)) return;
-      // A right-click selects the photo first, and the grid laid out again for
-      // the selection panel may have drawn its tile afresh.
-      const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>('[role="gridcell"][tabindex="0"]');
-      back?.focus({ preventScroll: true });
-    };
-  }, [active, menu]);
 }
 
 /** Open overlays, newest last. */
@@ -145,6 +124,38 @@ export function useModal(active: boolean, card: RefObject<HTMLElement | null>, o
       if (opener?.isConnected) opener.focus();
     };
   }, [active, card]);
+}
+
+/**
+ * Focus goes back to what opened a menu when it closes. The menu held it, so it
+ * was left on nothing: the grid's arrow keys were dead after Escape on a
+ * photo's menu, and Tab started again from the top of the window. Not when it
+ * has been moved elsewhere by then. `root` is the menu, or a box around it.
+ */
+export function useFocusReturn(open: boolean, root: RefObject<HTMLElement | null>): void {
+  const opener = useRef<HTMLElement | null>(null);
+  // In the commit that opens and closes it: before the menu takes focus, and
+  // before a dialog one of its items opens asks where focus was.
+  useLayoutEffect(() => {
+    const el = root.current;
+    const back = () => {
+      const at = document.activeElement;
+      if (!opener.current || (at !== document.body && !el?.contains(at))) return;
+      // A right-click selects the photo first, and the grid laid out again for
+      // the selection panel may have drawn its tile afresh.
+      const to = opener.current.isConnected ? opener.current : document.querySelector<HTMLElement>('[role="gridcell"][tabindex="0"]');
+      to?.focus({ preventScroll: true });
+    };
+    if (open) {
+      opener.current = document.activeElement as HTMLElement | null;
+      // For a menu that goes from the page as it closes.
+      return back;
+    }
+    // For one that stays to fade out: React puts focus back in it after the
+    // clean-up above.
+    back();
+    opener.current = null;
+  }, [open, root]);
 }
 
 export function focusables(root: HTMLElement): HTMLElement[] {

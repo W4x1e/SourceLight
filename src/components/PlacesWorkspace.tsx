@@ -4,6 +4,7 @@ import { api, fileUrl } from "../lib/api";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
 import { confirm, prompt, toast } from "../lib/dialogs";
+import { errorText } from "../lib/aiReady";
 import { EMPTY_FILTER, type PhotoFilter, type TripCluster } from "../types";
 import type { Place } from "../bindings";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -211,7 +212,7 @@ export default function PlacesWorkspace() {
   // faithfully describing a query the user had forgotten making.
   const [places, setPlaces] = useState<Place[]>([]);
   const refreshPlaces = useCallback(
-    () => void api.listPlaces().then(setPlaces).catch(() => setPlaces([])),
+    () => void api.listPlaces().then(setPlaces).catch((e) => toast(errorText(e), "error")),
     [],
   );
   useEffect(() => refreshPlaces(), [refreshPlaces]);
@@ -490,8 +491,10 @@ export default function PlacesWorkspace() {
           open, so Back returns to the same scroll position and the names
           half-typed into other trips. */}
       <main className={`min-w-0 flex-1 flex-col ${viewing ? "hidden" : "flex"}`}>
+        {/* Two lines when the window is zoomed in: the longer splits were off
+            its edge. */}
         <div
-          className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4"
+          className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-panel px-4 py-2"
           data-tauri-drag-region="deep"
         >
           <div className="seg-group shrink-0">
@@ -505,7 +508,7 @@ export default function PlacesWorkspace() {
               </button>
             ))}
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 basis-0">
             {/* Whole or not at all: cut short at a narrow window it read as
                 "Photos grouped by w…". The trips and the map explain
                 themselves without it. */}
@@ -520,7 +523,7 @@ export default function PlacesWorkspace() {
             </div>
           </div>
           {view === "trips" && (
-            <label className="ml-auto flex shrink-0 items-center gap-2 text-caption text-faint">
+            <label className="ml-auto flex flex-wrap items-center gap-2 text-caption text-faint">
               {t("places.view.splitAfter")}
               <div className="seg-group">
                 {GAPS.map((g) => (
@@ -635,7 +638,7 @@ export default function PlacesWorkspace() {
                           {t("places.trips.allPlacedByGps")}
                         </div>
                       ) : (
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex max-w-full flex-wrap items-center gap-2">
                           {/* The phone already said where: one click puts the
                               camera's frames there too. */}
                           {tripSuggestion(c) && (

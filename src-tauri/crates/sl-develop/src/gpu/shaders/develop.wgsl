@@ -49,7 +49,8 @@ struct Params {
     detail: vec4<f32>,
     /// `[sharpen amount, sharpen radius, sharpen masking, noise reduction]`.
     sharpen: vec4<f32>,
-    /// `[distortion, vignetting, chromatic aberration, unused]`.
+    /// `[distortion, vignetting, chromatic aberration, scale that fills the
+    /// frame]`, the last 1 for an edit from before version 5.
     lens: vec4<f32>,
     /// `[colour-noise amount, chroma-blur lod, luma-coarse lod, sharpen detail]`.
     nr: vec4<f32>,
@@ -65,8 +66,10 @@ struct Params {
     /// colour intensity, then the output space's luminance weights for
     /// `gamut_map` (blue is the remainder; they sum to one).
     color: vec4<f32>,
-    /// `[perceptual mixer on, colour ranges read OkLCh, unused, unused]`, as 0
-    /// or 1: how a version-4 edit reads hue. See `apply_perceptual_mixer`.
+    /// `[perceptual mixer on, colour ranges read OkLCh, filters follow the
+    /// lens, unused]`, as 0 or 1: how a version-4 edit reads hue (see
+    /// `apply_perceptual_mixer`), and where a version-5 one looks around a
+    /// pixel (see `read_position`).
     hue: vec4<f32>,
 }
 
@@ -1194,16 +1197,32 @@ fn radius2(uv: vec2<f32>) -> f32 {
 /// The optical centre is the *sensor's* centre, so this belongs after `orient`
 /// and `crop` have mapped back to sensor space — correcting about the centre of
 /// a crop would bend the picture around the wrong point.
+///
+/// Without a branch: a spot's patch is read inside one, where a value that only
+/// some pixels of a quad compute has no derivative to choose a mip level by, and
+/// the rim of the patch came out wrong.
 fn lens_distort(uv: vec2<f32>, r2: f32) -> vec2<f32> {
     let k = params.lens.x;
-    if abs(k) < 1e-6 {
-        return uv;
-    }
     let size = vec2<f32>(textureDimensions(linear_rgb, 0));
     let d = (uv - vec2<f32>(0.5)) * size;
     // Reading from further out pulls the corners in, which is what corrects
     // barrel distortion — hence sampling at a *larger* radius for positive k.
-    return vec2<f32>(0.5) + d * (1.0 + k * r2) / size;
+    // That is past the photo's edge, so the whole picture is scaled to read
+    // from within it (`develop::lens::fill_scale`), unless the edit was made
+    // before it was.
+    let at = vec2<f32>(0.5) + d * (1.0 + k * r2) * params.lens.w / size;
+    // Exactly itself with nothing to correct, not a rounding away.
+    return select(at, uv, abs(k) < 1e-6);
+}
+
+/// Where the photo was read for the pixel at `uv`: what everything that looks
+/// around that pixel has to look around. An edit from before version 5 looks
+/// around `uv` itself, as if nothing had been corrected, and keeps that.
+fn read_position(uv: vec2<f32>, r2: f32) -> vec2<f32> {
+    if params.hue.z < 0.5 {
+        return uv;
+    }
+    return lens_distort(uv, r2);
 }
 
 /// Lateral chromatic aberration: red and blue land at slightly different
@@ -1238,16 +1257,16 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     // with its surroundings has to look around there: around `source`, with
     // distortion corrected, was another part of the picture, and sharpening
     // drew a ghost of it.
-    let base = lens_distort(source, r2);
+    let read = read_position(source, r2);
 
     // How many source pixels this output pixel spans, as a mip level. Computed
     // once at top level, where derivatives are valid, and handed to the
     // per-pixel filters so their taps match the base sample's scale.
     let size = vec2<f32>(textureDimensions(linear_rgb, 0));
-    let footprint = max(length(dpdx(source) * size), length(dpdy(source) * size));
+    let footprint = max(length(dpdx(read) * size), length(dpdy(read) * size));
     let lod = max(log2(max(footprint, 1e-6)), 0.0);
 
-    rgb = apply_pixel_detail(rgb, base, lod);
+    rgb = apply_pixel_detail(rgb, read, lod);
 
     // Spot removal: for a pixel under a spot, replace it with a patch sampled
     // from the spot's source location. Done first, so the rest of develop
@@ -1279,14 +1298,14 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
             let src_in_uv = in.uv + off / max(spots.view.xy, vec2<f32>(1e-4));
             let src_sensor = orient(crop(src_in_uv));
             let src_r2 = radius2(src_sensor);
-            let src_base = lens_distort(src_sensor, src_r2);
-            var fill = apply_pixel_detail(sample_corrected(src_sensor, src_r2), src_base, lod);
+            let src_read = read_position(src_sensor, src_r2);
+            var fill = apply_pixel_detail(sample_corrected(src_sensor, src_r2), src_read, lod);
             if heal > 0.5 {
                 // Heal: keep the source's detail but the target's local tone.
                 // Swap low frequencies via the mosaic mip chain — a cheap
                 // gradient-domain approximation.
-                let src_low = textureSampleLevel(linear_rgb, linear_sampler, src_base, 5.0).rgb;
-                let tgt_low = textureSampleLevel(linear_rgb, linear_sampler, base, 5.0).rgb;
+                let src_low = textureSampleLevel(linear_rgb, linear_sampler, src_read, 5.0).rgb;
+                let tgt_low = textureSampleLevel(linear_rgb, linear_sampler, read, 5.0).rgb;
                 fill = max(fill - src_low + tgt_low, vec3<f32>(0.0));
             }
             rgb = mix(rgb, fill, best);
@@ -1296,12 +1315,12 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     // 0. Dehaze, before clarity: it is the broadest veil-removal, and estimating
     //    the atmospheric light from the un-sharpened scene keeps the estimate
     //    stable. Scene-referred, where the additive-haze model holds.
-    rgb = apply_dehaze(rgb, base);
+    rgb = apply_dehaze(rgb, read);
 
     // 0b. Local contrast, before anything else touches the values: it is a
     //    statement about the scene's structure, and running it after the tone
     //    curve would make its strength depend on the exposure slider.
-    rgb = apply_detail(rgb, base);
+    rgb = apply_detail(rgb, read);
 
     //    Vignetting, once the filters that compare a pixel with its uncorrected
     //    surroundings are done: brightened first, a corner looked like detail
@@ -1310,7 +1329,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     //    it is a statement about how much of it the lens delivered.
     let vignette = params.lens.y;
     if abs(vignette) > 1e-6 {
-        rgb = rgb * (1.0 + vignette * r2);
+        rgb = rgb * (1.0 + vignette * radius2(read));
     }
 
     // 0c. Halation, while the frame is still scene-referred and additive.
@@ -1324,7 +1343,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     //
     //    The wide blur is one mip fetch. The chain already exists for clarity
     //    and noise reduction, so the whole effect costs a single extra sample.
-    rgb = apply_halation(rgb, base);
+    rgb = apply_halation(rgb, read);
 
     // 1. User white balance, in camera space while the channels still
     //    correspond to the sensor's own primaries.
@@ -1408,7 +1427,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
         for (var m = 0u; m < mask_count; m = m + 1u) {
             let a2 = masks.adjs[m * 3u + 2u];
             if a2.z != 0.0 || a2.w != 0.0 {
-                bands = detail_bands(base);
+                bands = detail_bands(read);
                 break;
             }
         }

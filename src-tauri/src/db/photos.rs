@@ -312,7 +312,7 @@ pub fn upsert_photo_keeping(
             p.thumb_path,
             p.preview_path,
             p.sharpness,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             p.gps.map(|g| g.0),
             p.gps.map(|g| g.1),
             p.brightness,
@@ -566,7 +566,7 @@ fn create_variant_in(tx: &Connection, photo_id: i32, name: Option<&str>) -> Resu
          FROM photos WHERE id = ?1",
         params![
             photo_id,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             next,
             master,
             name.map(str::trim).filter(|n| !n.is_empty()),
@@ -670,6 +670,7 @@ pub fn remove_photos_at(conn: &mut Connection, paths: &[String]) -> Result<usize
             "DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE path = ?1)",
             params![path],
         )?;
+        forget_phone_imports(&tx, "path = ?1", &[path])?;
         // Counted first: deleting the photo cascades to its copies, and SQLite
         // does not count cascaded rows among a statement's changes.
         let rows: i64 = tx.query_row(

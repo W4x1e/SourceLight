@@ -40,20 +40,24 @@ pub fn palette_backlog_count(conn: &Connection) -> Result<u32> {
     )? as u32)
 }
 
-/// Stores a photo's colours. One that could not be read stores an empty
-/// palette, so it is not tried on every pass. One deleted while its colours
-/// were being read stores nothing: refused by the catalogue, it stopped the
-/// whole pass, and the analysis after it.
+/// Stores a photo's colours, read from it as `edited` or not. One that could
+/// not be read stores an empty palette, so it is not tried on every pass.
+///
+/// Nothing is stored for a photo deleted since, which failed the whole pass,
+/// or first edited since, whose colours are then the unedited photo's: that
+/// one stays in the backlog.
 pub fn set_palette(
     conn: &Connection,
     photo_id: i32,
+    edited: bool,
     palette: &crate::palette::Palette,
 ) -> Result<()> {
     conn.execute(
         "INSERT INTO photo_palette (photo_id, swatches, signature)
-         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1)
+         SELECT id, ?2, ?3 FROM photos
+          WHERE id = ?1 AND (develop_settings IS NOT NULL) = ?4
          ON CONFLICT(photo_id) DO UPDATE SET swatches = excluded.swatches, signature = excluded.signature",
-        params![photo_id, palette.swatches, palette.signature],
+        params![photo_id, palette.swatches, palette.signature, edited],
     )?;
     Ok(())
 }
@@ -197,7 +201,7 @@ mod tests {
     fn painted(conn: &Connection, id: i32, parts: &[([u8; 3], usize)]) {
         let palette =
             crate::palette::read(parts.iter().flat_map(|&(c, n)| std::iter::repeat_n(c, n)));
-        set_palette(conn, id, &palette).unwrap();
+        set_palette(conn, id, false, &palette).unwrap();
     }
 
     const ORANGE: [u8; 3] = [250, 120, 30];
@@ -205,6 +209,24 @@ mod tests {
     const PURPLE: [u8; 3] = [110, 50, 140];
 
     const GREEN: [u8; 3] = [40, 110, 40];
+
+    /// A pass reads thousands of photos from a list made at its start. One
+    /// binned since failed it, and every automatic step after it; one edited
+    /// since kept the unedited photo's colours.
+    #[test]
+    fn colours_read_for_a_photo_since_deleted_or_edited_are_dropped() {
+        let conn = open_memory().unwrap();
+        add_photos(&conn, 1);
+        painted(&conn, 9, &[(ORANGE, 100)]);
+
+        conn.execute(
+            "UPDATE photos SET develop_settings = '{}', thumb_path = 't' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        painted(&conn, 1, &[(ORANGE, 100)]);
+        assert_eq!(palette_backlog_count(&conn).unwrap(), 1, "still to read");
+    }
 
     #[test]
     fn the_palette_filters_and_counts_by_named_colour() {

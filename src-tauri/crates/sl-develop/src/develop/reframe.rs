@@ -30,8 +30,10 @@
 //!   with coverage outside the old frame zero.
 //! - Value masks (luminance, colour range) have no geometry.
 //!
-//! Lens corrections are left out of the map, as in `stored_uv`: they move a
-//! pixel by a fraction of a percent near the corners.
+//! Lens corrections are not in the map: the crop is taken from the corrected
+//! picture, so they are the same on both sides of it. Changing distortion
+//! itself moves the photo under its masks and spots, which stay where they are
+//! in the frame.
 
 use crate::develop::geometry::Geometry;
 use crate::develop::mask::{self, MaskShape};

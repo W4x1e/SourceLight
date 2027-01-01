@@ -110,6 +110,7 @@ export default {
   "people.stage.facesProgress": "顔を検出中 {current}/{total}…",
   "people.failure.title": "人物の検出を完了できませんでした",
   "people.failure.message": "人物の検出を完了できませんでした：{error}",
+  "people.unread.title": "ライブラリの人物を読み取れませんでした",
   "people.menu.aria": "人物のその他の操作",
   "people.menu.regroup": "再グループ化",
   "people.menu.regroupHint": "検出済みの顔を、名前と統合を保ったままグループ化し直します",

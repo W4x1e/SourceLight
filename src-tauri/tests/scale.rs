@@ -393,7 +393,7 @@ fn catalogue_at_library_scale() {
             let palette = sourcelight_lib::palette::read(
                 std::iter::repeat_n(a, 60 + (*id as usize % 30)).chain(std::iter::repeat_n(b, 40)),
             );
-            db::set_palette(&conn, *id, &palette).unwrap();
+            db::set_palette(&conn, *id, false, &palette).unwrap();
         }
         conn.execute_batch("COMMIT").unwrap();
         let palette_only = sourcelight_lib::models::FacetGroups {

@@ -120,7 +120,7 @@ fn is_partner(p: &Path) -> bool {
 
 /// When a photo says it was taken, and by which camera, from the start of its
 /// file.
-fn taken_at(path: &Path) -> Option<(chrono::NaiveDateTime, Option<String>)> {
+fn taken_at(path: &Path) -> Option<(jiff::civil::DateTime, Option<String>)> {
     use std::io::Read;
     let mut head = Vec::new();
     std::fs::File::open(path)
@@ -134,8 +134,12 @@ fn taken_at(path: &Path) -> Option<(chrono::NaiveDateTime, Option<String>)> {
     } else {
         enrich_metadata(path, meta)
     };
-    let at = chrono::NaiveDateTime::parse_from_str(&meta.capture_date?, "%Y-%m-%d %H:%M:%S");
-    Some((at.ok()?, meta.camera))
+    let at = crate::clock::parse(&meta.capture_date?, "%Y-%m-%d %H:%M:%S")?;
+    Some((at, meta.camera))
+}
+
+fn seconds_apart(a: jiff::civil::DateTime, b: jiff::civil::DateTime) -> i64 {
+    (crate::clock::unix_seconds(a) - crate::clock::unix_seconds(b)).abs()
 }
 
 /// Whether a raw and a JPEG of one name are of different shots: a phone's
@@ -147,7 +151,7 @@ fn other_shot(a: &Path, b: &Path) -> bool {
     let (Some((a, camera)), Some((b, other))) = (taken_at(a), taken_at(b)) else {
         return false;
     };
-    let apart = (a - b).num_seconds().abs();
+    let apart = seconds_apart(a, b);
     let corrected =
         camera.is_some() && camera == other && apart <= 14 * 3600 + 2 && (apart + 2) % 1800 <= 4;
     apart > 2 && !corrected
@@ -812,7 +816,7 @@ fn follow_names<'a>(
     for name in &displaced {
         if let Some(was) = db::missing_photo_taken(conn, name)? {
             let now = taken_at(Path::new(name)).map(|(at, _)| at);
-            if now.is_some_and(|now| (now - was).num_seconds().abs() > 2) {
+            if now.is_some_and(|now| seconds_apart(now, was) > 2) {
                 wanted.insert(name);
             }
         }
@@ -953,6 +957,8 @@ fn may_read_later(e: &anyhow::Error) -> bool {
                     | NotConnected
                     | StaleNetworkFileHandle
                     | NotADirectory
+                    // Windows, for a file where the previews' folder should be.
+                    | AlreadyExists
                     | OutOfMemory
             ) || (cfg!(windows) && io.raw_os_error().is_some_and(|c| WINDOWS.contains(&c)))
         })

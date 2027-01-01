@@ -359,7 +359,7 @@ pub fn store_faces(
          WHERE id = ?1",
         params![
             photo_id,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             summary.count as i32,
             summary.primary_sharpness,
             summary.min_eye_open,

@@ -22,6 +22,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
+use crate::clock;
+
 /// The marker file: the running session's log name, removed on a clean exit.
 const MARKER: &str = "running";
 const SESSION: &str = "session-";
@@ -136,7 +138,7 @@ fn pump(from: impl io::Read, mut file: File, mut console: Option<File>) {
             continue;
         }
         let stamped = stamp_line(
-            &chrono::Local::now().format("%H:%M:%S%.3f").to_string(),
+            &clock::local_now().strftime("%H:%M:%S%.3f").to_string(),
             &line,
         );
         written += stamped.len() as u64;
@@ -231,7 +233,7 @@ pub fn server_log(dir: &Path, header: &str) -> io::Result<File> {
     writeln!(
         file,
         "\n--- {} {header}",
-        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        clock::local_now().strftime("%Y-%m-%d %H:%M:%S")
     )?;
     Ok(file)
 }

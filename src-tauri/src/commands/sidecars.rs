@@ -88,13 +88,16 @@ pub(crate) fn import_xmp(
 ) -> Result<XmpImport, String> {
     let mut conn = state.conn()?;
     let run = |total| SidecarRun::start(&app, &state, total);
-    let (out, change) = read_sidecars(
+    let read = read_sidecars(
         &mut conn,
         &state.db_path,
         &photo_ids,
         &state.people_edit,
         run,
-    )?;
+    );
+    // Their titles and captions are searched, those read before a failure too.
+    state.bump_search_gen();
+    let (out, change) = read?;
     if let Some(change) = change {
         push_undo(&state, UndoStep::Verdicts(change));
     }

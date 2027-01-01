@@ -296,21 +296,74 @@ const CORE_TILE: usize = 256;
 /// thread: handing a short search to the thread pool costs more than it saves.
 const MERGE_PARALLEL_FROM: usize = 2048;
 
-/// [`cluster_apart`] with nobody to keep apart.
+/// [`cluster_apart`] with nobody to keep apart, and nobody named.
 pub fn cluster_with(
     embeddings: &[Vec<f32>],
     t: Thresholds,
     stop: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<Vec<usize>> {
-    cluster_apart(embeddings, t, &[], stop, progress)
+    cluster_apart(embeddings, t, &[], &[], stop, progress)
 }
 
-/// [`cluster`], stoppable, and never joining two faces in `apart`: the user's
-/// "not the same person" answers, as index pairs. Without them, two people
-/// told apart at 0.38 were merged once a few more photos took their average
-/// over [`Thresholds::merge`]. A pair keeps the whole of its two groups apart,
-/// in the cores as well as the merge.
+/// The groups the pairwise pass is building, and what keeps two of them apart.
+/// `foes` and `name` are kept for each group's root.
+struct Cores {
+    parent: Vec<usize>,
+    /// The faces a group's members are apart from.
+    foes: std::collections::HashMap<usize, Vec<usize>>,
+    /// Whose name the group carries: at most one, since [`Self::join`] never
+    /// joins two.
+    name: Vec<Option<usize>>,
+}
+
+impl Cores {
+    /// Joins the groups of two faces, unless the user has said they are
+    /// different people: by an answer, or by naming them differently.
+    fn join(&mut self, i: usize, j: usize) {
+        let (a, b) = (find(&mut self.parent, i), find(&mut self.parent, j));
+        if a == b || differ(self.name[a], self.name[b]) {
+            return;
+        }
+        if let Some(f) = self.foes.get(&a) {
+            if f.iter().any(|&x| find(&mut self.parent, x) == b) {
+                return;
+            }
+        }
+        let name = self.name[a].or(self.name[b]);
+        union(&mut self.parent, a, b);
+        let root = find(&mut self.parent, a);
+        self.name[root] = name;
+        let theirs = [self.foes.remove(&a), self.foes.remove(&b)];
+        let theirs: Vec<usize> = theirs.into_iter().flatten().flatten().collect();
+        if !theirs.is_empty() {
+            self.foes.insert(root, theirs);
+        }
+    }
+}
+
+/// Whether two groups carry two different names. An unnamed group differs from
+/// nobody.
+fn differ(a: Option<usize>, b: Option<usize>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a != b)
+}
+
+/// [`cluster`], stoppable, and never joining two people the user has told
+/// apart, however alike their faces look.
+///
+/// `apart` are the "not the same person" answers, as index pairs. Without
+/// them, two people told apart at 0.38 were merged once a few more photos took
+/// their average over [`Thresholds::merge`]. A pair keeps the whole of its two
+/// groups apart, in the cores as well as the merge.
+///
+/// `names` says who each face is, where the user has named its person: a number
+/// for each different name, `None` for the rest (and for every face past its
+/// end). A group carries one name at most, so checking costs the same for two
+/// named people as for a thousand; as `apart` pairs they would be every named
+/// face against every other. Every face of a named person carries the name, not
+/// one that stands for them all, or half of someone could still be joined to
+/// somebody else. A face with no name that is near two people with different
+/// ones goes to the one it agrees with better.
 ///
 /// `stop` is asked between blocks of
 /// [`CORE_BLOCK`] rows of the pairwise pass and between merges — the two
@@ -321,6 +374,7 @@ pub fn cluster_apart(
     embeddings: &[Vec<f32>],
     t: Thresholds,
     apart: &[(usize, usize)],
+    names: &[Option<usize>],
     stop: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<Vec<usize>> {
@@ -337,54 +391,83 @@ pub fn cluster_apart(
     // memory once for the block rather than once per row — 20,000 faces are
     // 40 MB, more than the cache holds.
     use rayon::prelude::*;
-    let mut parent: Vec<usize> = (0..n).collect();
-    // For each group, by its root, the faces its members are apart from.
-    let mut foes: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let name_of = |i: usize| names.get(i).copied().flatten();
+    let mut cores = Cores {
+        parent: (0..n).collect(),
+        foes: std::collections::HashMap::new(),
+        name: (0..n).map(name_of).collect(),
+    };
     for &(a, b) in apart.iter().filter(|&&(a, b)| a != b && a < n && b < n) {
-        foes.entry(a).or_default().push(b);
-        foes.entry(b).or_default().push(a);
+        cores.foes.entry(a).or_default().push(b);
+        cores.foes.entry(b).or_default().push(a);
     }
+    // Named faces first, so that by the end of their rows every other face has
+    // met all of them and its closest is known. Joined as they were found, a
+    // face near two named people went to whichever was in the library first.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| name_of(i).is_none());
+    let named = order.partition_point(|&i| name_of(i).is_some());
+    // For each unnamed face, the named groups it links to: how well, and the
+    // face it links through.
+    let mut near: std::collections::BTreeMap<usize, Vec<(f32, usize)>> =
+        std::collections::BTreeMap::new();
     let mut start = 0;
     while start < n {
         if stop() {
             return None;
         }
-        let rows = start..(start + CORE_BLOCK).min(n);
-        let links: Vec<(usize, usize)> = (rows.start + 1..n)
+        let end = (start + CORE_BLOCK).min(if start < named { named } else { n });
+        let rows = start..end;
+        let links: Vec<(usize, usize, f32)> = (rows.start + 1..n)
             .into_par_iter()
             .step_by(CORE_TILE)
             .flat_map_iter(|from| {
                 let tile = from..(from + CORE_TILE).min(n);
-                rows.clone().flat_map(move |i| {
-                    tile.clone()
-                        .filter(move |&j| j > i && cosine(&embeddings[i], &embeddings[j]) >= t.core)
-                        .map(move |j| (i, j))
+                let order = &order;
+                rows.clone().flat_map(move |x| {
+                    tile.clone().filter(move |&y| y > x).filter_map(move |y| {
+                        let (i, j) = (order[x], order[y]);
+                        let s = cosine(&embeddings[i], &embeddings[j]);
+                        (s >= t.core && !differ(name_of(i), name_of(j))).then_some((i, j, s))
+                    })
                 })
             })
             .collect();
-        for (i, j) in links {
-            if foes.is_empty() {
-                union(&mut parent, i, j);
+        for (i, j, s) in links {
+            if name_of(i).is_none() || name_of(j).is_some() {
+                cores.join(i, j);
                 continue;
             }
-            let (a, b) = (find(&mut parent, i), find(&mut parent, j));
-            let told_apart = foes
-                .get(&a)
-                .is_some_and(|f| f.iter().any(|&x| find(&mut parent, x) == b));
-            if a != b && !told_apart {
-                union(&mut parent, a, b);
-                let theirs = [foes.remove(&a), foes.remove(&b)];
-                let theirs: Vec<usize> = theirs.into_iter().flatten().flatten().collect();
-                if !theirs.is_empty() {
-                    foes.insert(find(&mut parent, a), theirs);
+            let root = find(&mut cores.parent, i);
+            let near = near.entry(j).or_default();
+            match near
+                .iter_mut()
+                .find(|(_, k)| find(&mut cores.parent, *k) == root)
+            {
+                Some(best) if best.0 < s => *best = (s, i),
+                Some(_) => {}
+                None => near.push((s, i)),
+            }
+        }
+        if end == named {
+            for (j, mut near) in std::mem::take(&mut near) {
+                near.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                // The best first, which names it; then the rest of that name.
+                for (_, i) in near {
+                    cores.join(i, j);
                 }
             }
         }
-        for i in rows.clone() {
+        for i in rows {
             progress(i, n);
         }
-        start = rows.end;
+        start = end;
     }
+    let Cores {
+        mut parent,
+        mut foes,
+        name,
+    } = cores;
     let mut groups: Vec<Vec<usize>> = {
         let mut by_root: std::collections::HashMap<usize, Vec<usize>> =
             std::collections::HashMap::new();
@@ -402,10 +485,13 @@ pub fn cluster_apart(
     // Stage 2 — average-linkage merge, to a fixed point. Only the surviving
     // group's sum is updated, so a merge costs one vector add.
     let mut sums: Vec<Vec<f32>> = groups.iter().map(|g| sum_of(embeddings, g)).collect();
-    let mut foes: Vec<Vec<usize>> = groups
+    let (mut foes, mut names): (Vec<Vec<usize>>, Vec<Option<usize>>) = groups
         .iter()
-        .map(|g| foes.remove(&find(&mut parent, g[0])).unwrap_or_default())
-        .collect();
+        .map(|g| {
+            let root = find(&mut parent, g[0]);
+            (foes.remove(&root).unwrap_or_default(), name[root])
+        })
+        .unzip();
     loop {
         let mut merged = false;
         let mut a = 0;
@@ -414,11 +500,13 @@ pub fn cluster_apart(
                 return None;
             }
             let mut from = a + 1;
-            while let Some(b) = next_to_join(&groups, &sums, &foes[a], a, from, t.merge) {
+            while let Some(b) = next_to_join(&groups, &sums, &foes, &names, a, from, t.merge) {
                 let moved = groups.remove(b);
                 let moved_sum = sums.remove(b);
                 let moved_foes = foes.remove(b);
                 foes[a].extend(moved_foes);
+                let moved_name = names.remove(b);
+                names[a] = names[a].or(moved_name);
                 groups[a].extend(moved);
                 groups[a].sort_unstable();
                 for (s, v) in sums[a].iter_mut().zip(&moved_sum) {
@@ -465,21 +553,40 @@ pub fn cluster_apart(
 /// The first group from `from` on whose members agree with group `a`'s on
 /// average at `merge` — looked for in parallel when there are many, but always
 /// the first in order, so each merge is the one a scan from left to right
-/// makes, against the same sum. A group holding one of `foes`, the faces `a`
-/// is to be kept apart from, is passed over.
+/// makes, against the same sum. Passed over are a group holding one of the
+/// faces `a` is to be kept apart from, one with another name, and, where one of
+/// the two is unnamed, one it would join although somebody with another name
+/// agrees with it better.
 fn next_to_join(
     groups: &[Vec<usize>],
     sums: &[Vec<f32>],
-    foes: &[usize],
+    foes: &[Vec<usize>],
+    names: &[Option<usize>],
     a: usize,
     from: usize,
     merge: f32,
 ) -> Option<usize> {
     use rayon::prelude::*;
+    let link =
+        |a: usize, b: usize| average_link(&sums[a], groups[a].len(), &sums[b], groups[b].len());
     // A group's members are in order, so looking for a foe is a binary search.
-    let joins = |b: &usize| {
-        average_link(&sums[a], groups[a].len(), &sums[*b], groups[*b].len()) >= merge
-            && !foes.iter().any(|f| groups[*b].binary_search(f).is_ok())
+    let told_apart = |a: usize, b: usize| {
+        differ(names[a], names[b]) || foes[a].iter().any(|f| groups[b].binary_search(f).is_ok())
+    };
+    // Only asked of a pair about to join, so it is not a search per pair.
+    let has_closer = |unnamed: usize, by: usize, s: f32| {
+        (0..groups.len())
+            .any(|c| differ(names[c], names[by]) && link(unnamed, c) > s && !told_apart(unnamed, c))
+    };
+    let joins = |&b: &usize| {
+        let s = link(a, b);
+        s >= merge
+            && !told_apart(a, b)
+            && match (names[a], names[b]) {
+                (None, Some(_)) => !has_closer(a, b, s),
+                (Some(_), None) => !has_closer(b, a, s),
+                _ => true,
+            }
     };
     let rest = from..groups.len();
     if rest.len() < MERGE_PARALLEL_FROM {
@@ -724,6 +831,27 @@ mod tests {
             labels[0], labels[4],
             "the two identities must stay apart despite the bridge: {labels:?}"
         );
+    }
+
+    /// An unnamed face near two people with different names goes to the closer
+    /// one, not to the one who was in the library first, and brings nobody
+    /// with it: both by a direct link and by the average.
+    #[test]
+    fn a_face_between_two_named_people_goes_to_the_closer() {
+        let at = |deg: f32| vec![deg.to_radians().cos(), deg.to_radians().sin()];
+        let t = Thresholds::default();
+        for (bea, between, unnamed) in [
+            (50.0, 35.0, [0, 0, 0, 0, 0]),
+            (125.0, 65.0, [0, 0, 1, 1, 0]),
+        ] {
+            let e = vec![at(0.0), at(1.0), at(bea), at(bea - 1.0), at(between)];
+            let group = |names: &[Option<usize>]| {
+                cluster_apart(&e, t, &[], names, &|| false, &mut |_, _| {}).unwrap()
+            };
+            assert_eq!(group(&[]), unnamed, "or this would prove nothing");
+            let named = [Some(0), Some(0), Some(1), Some(1), None];
+            assert_eq!(group(&named), [0, 0, 1, 1, 1]);
+        }
     }
 
     #[test]

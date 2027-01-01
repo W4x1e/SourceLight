@@ -456,6 +456,10 @@ fn count_people(
               GROUP BY fa.person_id"
         ))?;
     }
+    // Whoever is chosen stays listed, so they can be let go of.
+    for &id in &f.person_ids {
+        counts.entry(id).or_insert(0);
+    }
     let mut out: Vec<PersonFacet> = counts
         .into_iter()
         .filter_map(|(id, count)| {
@@ -631,7 +635,7 @@ pub fn facets(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> 
         restrict_to("pp.photo_id", &place_where)
     );
     let mut stmt = conn.prepare(&place_sql)?;
-    let places = stmt
+    let mut places = stmt
         .query_map(rusqlite::params_from_iter(place_params), |r| {
             Ok(PlaceFacet {
                 id: r.get(0)?,
@@ -640,6 +644,19 @@ pub fn facets(conn: &Connection, f: &PhotoFilter, whitelist: Option<&[i32]>) -> 
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    // A chosen place the other filters leave no photos keeps its row: without
+    // one it could not be let go of, and its chip had no name to show.
+    for &id in &f.place_ids {
+        if places.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let name = conn
+            .query_row("SELECT name FROM places WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        if let Some(name) = name {
+            places.push(PlaceFacet { id, name, count: 0 });
+        }
+    }
 
     let flags = count_column_facet(conn, &clause_without, "flag", "flag")?;
     let color_labels = count_column_facet(conn, &clause_without, "color", "color_label")?;
@@ -890,6 +907,30 @@ mod tests {
         assert!(got.conditions.is_empty());
     }
 
+    /// The rail lists the places, so one chosen needs a row to be let go by,
+    /// and its chip a name, whatever else the filter asks for.
+    #[test]
+    fn a_chosen_place_keeps_its_row_when_nothing_matches() {
+        let mut conn = open_memory().unwrap();
+        let ids = photos(&conn, 2);
+        let coast = upsert_place(&conn, "Coast", None, None).unwrap();
+        let alps = upsert_place(&conn, "Alps", None, None).unwrap();
+        assign_place(&mut conn, &ids[0..1], coast).unwrap();
+        assign_place(&mut conn, &ids[1..2], alps).unwrap();
+        let f = PhotoFilter {
+            place_ids: vec![coast],
+            search: Some("no such name".into()),
+            ..Default::default()
+        };
+        let places: Vec<(String, i32)> = facets(&conn, &f, None)
+            .unwrap()
+            .places
+            .into_iter()
+            .map(|p| (p.name, p.count))
+            .collect();
+        assert_eq!(places, vec![("Coast".into(), 0)]);
+    }
+
     fn facets_for_nothing(conn: &Connection) -> Facets {
         facets(conn, &PhotoFilter::default(), None).unwrap()
     }
@@ -1045,6 +1086,16 @@ mod tests {
             .map(|p| (p.name.clone(), p.count))
             .collect();
         assert_eq!(people, vec![("Ada".into(), 3), ("Bo".into(), 2)]);
+
+        // Whoever is chosen keeps a row when nothing matches, to be let go by.
+        let none = PhotoFilter {
+            person_ids: vec![7],
+            search: Some("no such name".into()),
+            ..Default::default()
+        };
+        let fc = extra_facets(&conn, &none, None, ALL).unwrap();
+        let left: Vec<(i32, i32)> = fc.people.iter().map(|p| (p.id, p.count)).collect();
+        assert_eq!(left, vec![(7, 0)]);
 
         // A saved view from before `person_ids` still matches.
         let old = PhotoFilter {

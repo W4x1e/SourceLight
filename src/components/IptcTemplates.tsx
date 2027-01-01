@@ -99,7 +99,11 @@ export default function IptcTemplates() {
       danger: true,
     });
     if (!ok) return;
-    await api.deleteIptcTemplate(tpl.id);
+    try {
+      await api.deleteIptcTemplate(tpl.id);
+    } catch (e) {
+      toast(String(e).replace(/^Error: /, ""), "error");
+    }
     load();
   };
 
