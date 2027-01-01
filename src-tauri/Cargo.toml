@@ -248,7 +248,7 @@ windows-sys = { version = "0.61", features = [
 # HEIF and HEVC extensions are installed. And the job object that ends the
 # local AI servers with the app (`sidecar::die_with_app`): plain FFI, but this
 # crate's `Result`s and `Owned` handles keep its error paths short.
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Networking_Connectivity",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
