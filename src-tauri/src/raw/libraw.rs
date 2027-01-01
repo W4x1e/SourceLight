@@ -8,7 +8,7 @@
 //! That boundary is not just architectural tidiness. LibRaw's better demosaic
 //! algorithms (AMaZE, DCB and friends) ship as separately **GPL**-licensed
 //! packs; never entering the processing path keeps them out of the build
-//! entirely, which is what allows this application to stay MIT and sellable.
+//! entirely, which is what lets this application be MPL-2.0 and combined with other code.
 //! See `build.rs` for the matching dynamic-linking requirement.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -638,9 +638,8 @@ pub struct RawMetadata {
 /// type in their own terms. Matches what `exif_read` produces from EXIF, which
 /// is already local — mixing the two would put a photo in the wrong day.
 fn format_timestamp(secs: i64) -> String {
-    use chrono::{Local, TimeZone};
-    match Local.timestamp_opt(secs, 0).single() {
-        Some(dt) => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+    match crate::clock::local(secs) {
+        Some(at) => at.strftime("%Y-%m-%d %H:%M:%S").to_string(),
         None => String::new(),
     }
 }

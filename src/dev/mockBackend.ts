@@ -648,6 +648,7 @@ const HANDLERS: Record<string, (args: Record<string, unknown>) => unknown> = {
     missing: 1,
     firstFailure: null,
   }),
+  tagging_status: () => PHOTOS.filter((p) => !p.tagged).length,
   caption_status: () => 0,
   search_index_status: () => 0,
   backup_catalogue_if_due: () => null,

@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/api", () => ({
   api: {
     checkForUpdate: vi.fn(),
+    downloadUpdate: vi.fn(async () => null),
     installUpdate: vi.fn(),
     licenceText: vi.fn(),
     thirdPartyLicences: vi.fn(),
@@ -11,10 +12,12 @@ vi.mock("../lib/api", () => ({
 }));
 
 import { api } from "../lib/api";
+import { DialogHost } from "../lib/dialogs";
 import { useStore } from "../store";
 import AboutSection from "./AboutSection";
 
 const checkForUpdate = vi.mocked(api.checkForUpdate);
+const downloadUpdate = vi.mocked(api.downloadUpdate);
 const installUpdate = vi.mocked(api.installUpdate);
 const licenceText = vi.mocked(api.licenceText);
 const thirdPartyLicences = vi.mocked(api.thirdPartyLicences);
@@ -69,8 +72,8 @@ describe("AboutSection", () => {
     expect(screen.getByText(/Version 0.2.0 is available/)).toBeTruthy();
     expect(screen.getByText(/the crop box/)).toBeTruthy();
     fireEvent.click(screen.getByText("Install and restart"));
-    expect(installUpdate).toHaveBeenCalledOnce();
     expect(await screen.findByText("Installing…")).toBeTruthy();
+    await waitFor(() => expect(installUpdate).toHaveBeenCalledOnce());
   });
 
   it("asks before an install would cut off an export", async () => {
@@ -93,8 +96,33 @@ describe("AboutSection", () => {
     render(<AboutSection />);
     fireEvent.click(screen.getByText("Install and restart"));
     await Promise.resolve();
-    expect(installUpdate).not.toHaveBeenCalled();
+    expect(downloadUpdate).not.toHaveBeenCalled();
     useStore.setState({ exportJob: null });
+  });
+
+  it("asks again about an import started while the update downloaded", async () => {
+    useStore.setState({
+      update: {
+        configured: true,
+        currentVersion: "0.1.0",
+        available: { version: "0.2.0", notes: null, date: null },
+      },
+    });
+    downloadUpdate.mockImplementationOnce(async () => {
+      useStore.getState().setJob("import", { label: "Importing", current: 3, total: 90, unit: "count" });
+      return null;
+    });
+    render(
+      <>
+        <AboutSection />
+        <DialogHost />
+      </>,
+    );
+    fireEvent.click(screen.getByText("Install and restart"));
+    fireEvent.click(await screen.findByText("Keep Importing"));
+    await waitFor(() => expect((screen.getByText("Install and restart") as HTMLButtonElement).disabled).toBe(false));
+    expect(installUpdate).not.toHaveBeenCalled();
+    useStore.getState().setJob("import", null);
   });
 
   it("says so when an install fails, and lets it be retried", async () => {

@@ -293,8 +293,24 @@ pub fn delete_keyword(conn: &mut Connection, name: &str) -> Result<usize> {
 
 /// Points saved views that chose, or left out, keyword `old` at `new` instead,
 /// so renaming or merging a keyword doesn't quietly change a smart collection.
-/// A view whose JSON can't be read is left exactly as it is.
 fn rename_in_saved_views(conn: &Connection, old: &str, new: &str) -> Result<()> {
+    // Chosen or left out, a keyword is named the same way.
+    replace_in_saved_views(
+        conn,
+        &["subjects", "excludeSubjects"],
+        &old.into(),
+        &new.into(),
+    )
+}
+
+/// Puts `new` where a saved view's `lists` hold `old`, once each. A view whose
+/// JSON can't be read is left exactly as it is.
+pub(super) fn replace_in_saved_views(
+    conn: &Connection,
+    lists: &[&str],
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+) -> Result<()> {
     let views: Vec<(i32, String)> = {
         let mut stmt = conn.prepare("SELECT id, filter FROM smart_collections")?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -305,26 +321,21 @@ fn rename_in_saved_views(conn: &Connection, old: &str, new: &str) -> Result<()> 
             continue;
         };
         let mut changed = false;
-        // Chosen or left out, a keyword is named the same way.
-        for list in ["subjects", "excludeSubjects"] {
-            let Some(names) = filter.get_mut(list).and_then(|s| s.as_array_mut()) else {
+        for list in lists {
+            let Some(values) = filter.get_mut(*list).and_then(|s| s.as_array_mut()) else {
                 continue;
             };
-            if !names.iter().any(|s| s.as_str() == Some(old)) {
+            if !values.contains(old) {
                 continue;
             }
-            let mut renamed: Vec<serde_json::Value> = Vec::new();
-            for s in names.iter() {
-                let s = if s.as_str() == Some(old) {
-                    serde_json::Value::from(new)
-                } else {
-                    s.clone()
-                };
-                if !renamed.contains(&s) {
-                    renamed.push(s);
+            let mut replaced: Vec<serde_json::Value> = Vec::new();
+            for v in values.iter() {
+                let v = if v == old { new } else { v };
+                if !replaced.contains(v) {
+                    replaced.push(v.clone());
                 }
             }
-            *names = renamed;
+            *values = replaced;
             changed = true;
         }
         if changed {

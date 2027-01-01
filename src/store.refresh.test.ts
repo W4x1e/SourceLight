@@ -10,6 +10,7 @@ vi.mock("./lib/api", () => ({
     openDevelop: vi.fn(async (id: number) => ({ photoId: id, stack: {} })),
     addTag: vi.fn(async () => undefined),
     listKeywords: vi.fn(async () => []),
+    importXmp: vi.fn(async () => ({ read: 2, times: [] })),
   },
 }));
 vi.mock("./lib/dialogs", () => ({ toast: vi.fn(), confirm: vi.fn() }));
@@ -53,5 +54,10 @@ describe("refreshPhotos", () => {
     await useStore.getState().closeDevelop();
     expect(api.getPhotosByIds).toHaveBeenCalledWith(expect.arrayContaining([1, 3]));
     expect(api.getPhotos).not.toHaveBeenCalled();
+  });
+
+  it("reloads the page after the whole library's sidecars are read", async () => {
+    await useStore.getState().importXmp([]);
+    expect(api.getPhotos).toHaveBeenCalledOnce();
   });
 });

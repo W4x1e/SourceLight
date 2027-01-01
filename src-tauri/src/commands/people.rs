@@ -614,12 +614,18 @@ pub(crate) struct FaceDataErased {
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn erase_face_data(state: State<'_, AppState>) -> Result<FaceDataErased, String> {
+    // A pass under way is reading faces this erases. Waiting for it to end took
+    // hours in a large library being analysed.
+    state.jobs.cancel("faces");
+    state.jobs.cancel("people");
     let _one_at_a_time = lock_recover(&state.people_work);
     let _no_edits = lock_recover(&state.people_edit);
     let mut conn = state.conn()?;
     db::erase_face_data(&mut conn).map_err(err)?;
     let _ = std::fs::remove_dir_all(state.cache_dir.join("faces"));
     *lock_recover(&state.people_suggestions) = None;
+    // Undoing it would bring back the names just erased.
+    *lock_recover(&state.last_merge) = None;
     let (scrubbed, kept) = backup::scrub_face_data(&state.db_path).map_err(err)?;
     Ok(FaceDataErased {
         scrubbed: count(scrubbed),

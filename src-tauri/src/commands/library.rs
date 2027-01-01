@@ -27,7 +27,7 @@ pub(crate) fn list_library_folders(
 ///
 /// Only a folder: a path can now arrive by drag and drop as well as from the
 /// folder picker, and a dropped photo is a file.
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn add_library_folder(state: State<'_, AppState>, path: String) -> Result<i32, String> {
     if !std::path::Path::new(&path).is_dir() {
@@ -117,6 +117,7 @@ pub(crate) async fn scan_library(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
+    retry_failed: bool,
 ) -> Result<ScanResult, String> {
     let db_path = state.db_path.clone();
     let cache_dir = state.cache_dir.clone();
@@ -132,22 +133,33 @@ pub(crate) async fn scan_library(
     };
     let root = PathBuf::from(&path);
     let root_str = path.clone();
+    let failures = if retry_failed {
+        scan::Failures::Retry
+    } else {
+        scan::Failures::Skip
+    };
 
     // Scanning is CPU- and I/O-bound; keep it off the async runtime's threads.
     let counts =
         tauri::async_runtime::spawn_blocking(move || -> Result<scan::ScanCounts, String> {
             let mut conn = db::connect(&db_path).map_err(err)?;
-            let counts = scan::scan_library(&mut conn, &root, &cache_dir, |done, total, label| {
-                let _ = app.emit(
-                    "scan-progress",
-                    ScanProgress {
-                        phase: "scan".into(),
-                        current: count(done),
-                        total: count(total),
-                        message: label.to_string(),
-                    },
-                );
-            })
+            let counts = scan::scan_library(
+                &mut conn,
+                &root,
+                &cache_dir,
+                failures,
+                |done, total, label| {
+                    let _ = app.emit(
+                        "scan-progress",
+                        ScanProgress {
+                            phase: "scan".into(),
+                            current: count(done),
+                            total: count(total),
+                            message: label.to_string(),
+                        },
+                    );
+                },
+            )
             .map_err(err)?;
             db::assign_folder(&conn, folder_id, &root_str).map_err(err)?;
             // New photos with a position get their town now.

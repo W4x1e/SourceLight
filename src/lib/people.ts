@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { ensureAi } from "./aiReady";
-import type { FacesStatus, FacesSummary } from "../bindings";
+import type { FacesStatus, FacesSummary, PhotoFilter } from "../bindings";
 import { intlLocale, t } from "../i18n";
 
 /**
@@ -101,6 +101,19 @@ export function describePeopleRun(run: PeopleRun): {
         : t("people.run.foundGrouped", { faces, photos, people: grouped });
   }
   return { text, tone: "success" };
+}
+
+/** `f` with the people merged into `into` replaced by them; `f` itself when it
+ *  chose none of them. */
+export function followMerge(f: PhotoFilter, merged: readonly number[], into: number): PhotoFilter {
+  const now = (id: number) => (merged.includes(id) ? into : id);
+  const chosen = f.personIds ?? [];
+  if (!merged.some((id) => id !== into && (chosen.includes(id) || f.personId === id))) return f;
+  return {
+    ...f,
+    personId: f.personId == null ? f.personId : now(f.personId),
+    personIds: [...new Set(chosen.map(now))],
+  };
 }
 
 /** How the People page orders everyone. */

@@ -178,6 +178,8 @@ export default {
   "transfer.import.notCopied": { one: "{count} de {total} fotos no se copió. No formatees esta tarjeta.", other: "{count} de {total} fotos no se copiaron. No formatees esta tarjeta." },
   "transfer.import.notBackedUp": { one: "{count} foto está en la biblioteca pero aún no en la copia de seguridad. No formatees esta tarjeta hasta que termine la copia.", other: "{count} fotos están en la biblioteca pero aún no en la copia de seguridad. No formatees esta tarjeta hasta que termine la copia." },
   "transfer.import.leftBehindWarning": "Todas las fotos están en la biblioteca, pero esta tarjeta también tiene archivos que SourceLight no importa: {what}. Cópialos tú antes de formatear.",
+  "transfer.import.partOfCard":
+    "Las fotos de {source} están copiadas, pero esa carpeta es solo una parte de la tarjeta. Importa el resto de la tarjeta antes de formatearla.",
   "transfer.import.stoppedNote": "Importación detenida.",
   "transfer.import.videos": { one: "{count} vídeo", other: "{count} vídeos" },
   "transfer.import.audio": { one: "{count} grabación de sonido", other: "{count} grabaciones de sonido" },
@@ -201,4 +203,5 @@ export default {
   "transfer.phone.send": "Enviar al móvil",
   "transfer.phone.sendTitle": "Exportar las fotos seleccionadas con estos ajustes a la galería del móvil",
   "transfer.phone.sent": { one: "{count} foto está lista para tu móvil. Llegará cuando el móvil se conecte.", other: "{count} fotos están listas para tu móvil. Llegarán cuando el móvil se conecte." },
+  "transfer.phone.tooLarge": { one: "{count} foto es demasiado grande para enviarla. Expórtala en JPEG o a menor tamaño.", other: "{count} fotos son demasiado grandes para enviarlas. Expórtalas en JPEG o a menor tamaño." },
 } satisfies Catalogue;

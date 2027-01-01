@@ -54,6 +54,7 @@ pub use folders::*;
 pub use insights::*;
 pub use iptc::*;
 pub use keywords::*;
+pub use migrations::is_from_a_newer_version;
 pub use people::*;
 pub use people_edits::*;
 pub use phone::*;
@@ -122,12 +123,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     forget_retired_settings(&conn)?;
     repair_drive_roots(&conn)?;
-    // A restored catalogue can name previews deleted since it was backed up:
-    // the next scan makes them again.
-    if restored {
-        if let Err(e) = rederive_missing(&conn) {
-            eprintln!("could not check the restored catalogue's previews: {e:#}");
-        }
+    // A restored catalogue can name previews deleted since it was backed up,
+    // and one copied from another computer names that one's folder: the next
+    // scan makes them again.
+    if restored || previews_are_elsewhere(&conn)? {
+        ask_for_missing_previews(&conn);
     }
     // An optimisation, not a precaution: a catalogue that cannot be analysed
     // right now is still perfectly usable, just slower to filter.
@@ -157,10 +157,35 @@ pub fn open_or_recover(path: &Path) -> Result<(Connection, Option<crate::backup:
         Err(e) if is_damage(&e) => {
             eprintln!("catalogue is damaged ({e:#}); restoring the newest good backup");
             let recovery = crate::backup::recover_damaged(path)?;
-            Ok((open(path)?, Some(recovery)))
+            let conn = open(path)?;
+            ask_for_missing_previews(&conn);
+            Ok((conn, Some(recovery)))
         }
         Err(e) => Err(e),
     }
+}
+
+/// [`rederive_missing`], for a catalogue just put back from a backup. A failure
+/// costs thumbnails, not the catalogue.
+fn ask_for_missing_previews(conn: &Connection) {
+    if let Err(e) = rederive_missing(conn) {
+        eprintln!("could not check the restored catalogue's previews: {e:#}");
+    }
+}
+
+/// Whether the catalogue's thumbnails are in a folder this computer hasn't got.
+fn previews_are_elsewhere(conn: &Connection) -> Result<bool> {
+    let one: Option<String> = conn
+        .query_row(
+            "SELECT thumb_path FROM photos WHERE thumb_path IS NOT NULL LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(one
+        .as_deref()
+        .and_then(|p| Path::new(p).parent())
+        .is_some_and(|dir| !dir.exists()))
 }
 
 /// Reads the whole schema: where this catalogue's damage was, and cheap.

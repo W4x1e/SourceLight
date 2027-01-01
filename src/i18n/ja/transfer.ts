@@ -175,6 +175,8 @@ export default {
   "transfer.import.notCopied": { other: "{total}枚のうち{count}枚がコピーされていません。このカードはフォーマットしないでください。" },
   "transfer.import.notBackedUp": { other: "{count}枚はライブラリにありますが、まだバックアップにありません。バックアップが終わるまでこのカードはフォーマットしないでください。" },
   "transfer.import.leftBehindWarning": "すべての写真はライブラリにありますが、このカードにはSourceLightが読み込まないファイルもあります：{what}。フォーマットする前にご自身でコピーしてください。",
+  "transfer.import.partOfCard":
+    "{source}の写真はコピーしましたが、このフォルダーはカードの一部です。フォーマットする前に、カードの残りも読み込んでください。",
   "transfer.import.stoppedNote": "読み込みを停止しました。",
   "transfer.import.videos": { other: "動画{count}件" },
   "transfer.import.audio": { other: "録音{count}件" },
@@ -198,4 +200,5 @@ export default {
   "transfer.phone.send": "スマホに送る",
   "transfer.phone.sendTitle": "選択した写真をこの設定で書き出し、スマホのギャラリーに送ります",
   "transfer.phone.sent": { other: "{count}枚の写真をスマホに送る準備ができました。スマホが次に接続したときに届きます。" },
+  "transfer.phone.tooLarge": { other: "{count}枚の写真はサイズが大きすぎて送れません。JPEGで、または小さいサイズで書き出してください。" },
 } satisfies Catalogue;

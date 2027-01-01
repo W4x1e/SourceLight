@@ -45,6 +45,8 @@ export default {
   "core.msg.noPhotoOpen": "Aucune photo n’est ouverte",
   "core.msg.noBackup": "Aucune sauvegarde ne passe le contrôle d’intégrité",
   "core.msg.backupGone": "Cette sauvegarde n’existe plus : {path}",
+  "core.msg.backupIsDestination":
+    "Le dossier de sauvegarde est celui dans lequel vous importez. Choisissez-en un sur un autre disque.",
   "core.msg.schemaNewer":
     "La base de données de la bibliothèque est au schéma v{current}, mais cette version ne comprend que jusqu’à v{target} : mettez l’app à jour",
   "core.msg.updatesNotSetUp": "Les mises à jour ne sont pas configurées pour cette version.",

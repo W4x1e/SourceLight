@@ -46,6 +46,7 @@ async function scanOnce(
   set: (partial: Partial<State>) => void,
   get: () => State,
   targets: string[],
+  asked: boolean,
 ): Promise<void> {
   let added = 0;
   let relinked = 0;
@@ -56,11 +57,14 @@ async function scanOnce(
   // saying the scan "found nothing" until every photo was in, while the tour
   // played over it. Only from empty, so a launch rescan doesn't churn.
   const fromEmpty = get().photos.length === 0;
-  const trickle = fromEmpty ? setInterval(() => void get().reload(), 3000) : null;
+  // Not while the last look is still loading: a new one stops it, so where a
+  // load takes longer than this no photos showed until the scan was over.
+  const look = () => void (get().loading || get().reload());
+  const trickle = fromEmpty ? setInterval(look, 3000) : null;
   for (const target of targets) {
     set({ scanning: { phase: "scan", current: 0, total: 0, message: t("store.scan.starting") } });
     try {
-      const result = await api.scanLibrary(target);
+      const result = await api.scanLibrary(target, asked);
       added += result.added;
       relinked += result.relinked;
       missing += result.missing;
@@ -99,7 +103,8 @@ async function scanOnce(
   }
   // Photos that couldn't be read: say why, once. Failures usually share a
   // cause (HEIC without Windows' codec), and the reason says how to fix it.
-  if (failed > 0 && firstFailure && firstFailure !== lastFailure) {
+  // A rescan someone asked for always answers: they may think it is fixed.
+  if (failed > 0 && firstFailure && (asked || firstFailure !== lastFailure)) {
     toast(t("store.scan.failed", { count: failed, reason: translateCoreError(firstFailure) }), "error");
   }
   lastFailure = firstFailure;
@@ -137,6 +142,8 @@ let extraSeq = 0;
  *  the main thread, side by side, so a slow one (a text search over a large
  *  library) can finish after the quick one asked for after it. */
 let reloadSeq = 0;
+/** What the last load that failed said, for the next one that works to take down. */
+let loadFailure: string | null = null;
 /** This page's number for its grid loads, new each time it loads, so
  *  the catalogue can tell a reloaded page's first load from an old one. */
 const VIEW_PAGE = Math.floor(Math.random() * 2 ** 32);
@@ -241,8 +248,26 @@ export interface LibrarySlice {
   locateLibraryFolder: (folder: LibraryFolder) => Promise<void>;
   /** Confirms, then forgets photos that belong to no library folder. */
   forgetUnfiledPhotos: () => Promise<void>;
-  /** Scans one folder, or every folder that is reachable. */
-  runScan: (root?: string) => Promise<void>;
+  /** Scans one folder, or every folder that is reachable. `asked` when the
+   *  person pressed for it: photos that failed before are then tried again,
+   *  since whatever stopped them may have been put right. */
+  runScan: (root?: string, asked?: boolean) => Promise<void>;
+}
+
+/**
+ * Keeps an open Lightbox on its photo when the grid behind it is reloaded. It is
+ * an index into the grid's photos, and a scan or an analysis pass that finishes
+ * reloads them: new photos went in ahead of it, and the next key judged another
+ * one. A photo the reload left out, judged out of the filter, keeps the set it
+ * was in.
+ */
+function keepLightbox(s: State, next: Photo[]): Partial<State> {
+  const at = s.lightboxIndex;
+  if (at === null || s.lightboxSet || s.searchResults) return {};
+  const shown = s.photos[at];
+  if (!shown || next[at]?.id === shown.id) return {};
+  const to = next.findIndex((p) => p.id === shown.id);
+  return to >= 0 ? { lightboxIndex: to } : { lightboxSet: s.photos };
 }
 
 export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
@@ -359,7 +384,14 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
           similar && api.getPhotosByIds(similar.map((p) => p.id)).catch(() => null),
         ]);
         if (mine !== reloadSeq) return null;
-        set({ photos: land(photos), facets });
+        const rows = land(photos);
+        set({
+          photos: rows,
+          facets,
+          ...keepLightbox(get(), rows),
+          ...(loadFailure !== null && get().error === loadFailure ? { error: null } : {}),
+        });
+        loadFailure = null;
         const shown = get().searchResults;
         // Photos deleted since are not among them, and leave the view.
         if (alike && similar && shown && sameIds(shown, similar)) set({ searchResults: land(alike) });
@@ -372,7 +404,8 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     } catch (e) {
       if (mine !== reloadSeq) return;
       console.error("load failed", e);
-      set({ error: String(e) });
+      loadFailure = String(e);
+      set({ error: loadFailure });
     } finally {
       if (mine === reloadSeq) set({ loading: false });
     }
@@ -514,7 +547,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
     await get().reload();
   },
 
-  runScan: async (root) => {
+  runScan: async (root, asked = false) => {
     // Serialise. The launch scan starts unprompted, so adding a folder or a
     // manual re-scan can land on top of it — and `scan_library` opens its
     // own SQLite connection, so two at once would be two writers and two
@@ -525,7 +558,7 @@ export const createLibrarySlice: Slice<LibrarySlice> = (set, get, store) => ({
       // would find nothing and mark every photo in it missing, which the
       // folder list already says more precisely.
       const targets = root ? [root] : folders.filter((f) => f.online).map((f) => f.path);
-      if (targets.length > 0) await scanOnce(set, get, targets);
+      if (targets.length > 0) await scanOnce(set, get, targets, asked);
     });
     scanQueue = run.catch(() => undefined);
     return run;

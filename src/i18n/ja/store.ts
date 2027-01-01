@@ -39,6 +39,7 @@ export default {
   "store.folderKeywords.none": "追加するフォルダー名はありません。すべて日付やカメラのフォルダーか、追加済みです。",
   "store.folderKeywords.removed": { other: "{count}枚からフォルダー名のキーワードを外しました。" },
   "store.folderKeywords.noneToRemove": "外すフォルダー名のキーワードはありません。",
+  "store.export.selectFirst": "先に書き出す写真を選択してください。",
   "store.keywords.confirmed": { other: "タガーのキーワード{count}件を確定しました。" },
   "store.keywords.deleted": "「{name}」を削除しました。",
   "store.keywords.deletedFrom": { other: "「{name}」を削除し、{count}枚から外しました。" },

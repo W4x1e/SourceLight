@@ -190,7 +190,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-  MIT License: 435
+  MIT License: 436
   Apache License 2.0: 26
   ISC License: 26
   Unicode License v3: 20
@@ -10066,38 +10066,6 @@ MIT License (MIT)
 ================================================================================
 
 Used by:
-  - zip 4.6.1
-
-The MIT License (MIT)
-
-Copyright (c) 2014 Mathijs van de Nes
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Some files in the "tests/data" subdirectory of this repository are under other
-licences; see files named LICENSE.*.txt for details.
-
-================================================================================
-MIT License (MIT)
-================================================================================
-
-Used by:
   - typenum 1.20.1
 
 The MIT License (MIT)
@@ -10195,6 +10163,8 @@ Used by:
   - byteorder-lite 0.1.0
   - byteorder 1.5.0
   - jiff-core 1.1.1
+  - jiff-tzdb-platform 1.0.0
+  - jiff-tzdb 1.0.0
   - jiff 1.1.1
   - memchr 2.8.3
   - walkdir 2.5.0

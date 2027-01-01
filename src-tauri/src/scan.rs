@@ -92,25 +92,121 @@ pub fn is_photo_file(path: &Path) -> bool {
 /// grid twice. A TIFF or PNG there is an editor's work and stays: nothing else
 /// lists it, and an import that dropped it called the card safe to format.
 pub(crate) fn without_raw_partners(files: Vec<PathBuf>) -> Vec<PathBuf> {
-    let key = |p: &Path| {
-        let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
-        (p.parent().map(Path::to_path_buf), stem)
-    };
-    let is_partner = |p: &Path| {
-        p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
-            crate::shell::PARTNER_EXTENSIONS
-                .iter()
-                .any(|e| x.eq_ignore_ascii_case(e))
-        })
-    };
     let raws: std::collections::HashSet<_> = files
         .iter()
         .filter(|p| !crate::raster::is_raster(p))
-        .map(|p| key(p))
+        .map(|p| frame_key(p))
         .collect();
     files
         .into_iter()
-        .filter(|p| !is_partner(p) || !raws.contains(&key(p)))
+        .filter(|p| !is_partner(p) || !raws.contains(&frame_key(p)))
+        .collect()
+}
+
+/// What a raw and the JPEG beside it share: their folder and name.
+fn frame_key(p: &Path) -> (Option<PathBuf>, Option<String>) {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+    (p.parent().map(Path::to_path_buf), stem)
+}
+
+/// Whether this is a JPEG or HEIF, which a raw of its name takes for its own.
+fn is_partner(p: &Path) -> bool {
+    p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+        crate::shell::PARTNER_EXTENSIONS
+            .iter()
+            .any(|e| x.eq_ignore_ascii_case(e))
+    })
+}
+
+/// When a photo says it was taken, and by which camera, from the start of its
+/// file.
+fn taken_at(path: &Path) -> Option<(jiff::civil::DateTime, Option<String>)> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(RAW_HEAD)
+        .read_to_end(&mut head)
+        .ok()?;
+    let meta = exif_read::read(&head);
+    let meta = if crate::raster::is_raster(path) {
+        meta
+    } else {
+        enrich_metadata(path, meta)
+    };
+    let at = crate::clock::parse(&meta.capture_date?, "%Y-%m-%d %H:%M:%S")?;
+    Some((at, meta.camera))
+}
+
+fn seconds_apart(a: jiff::civil::DateTime, b: jiff::civil::DateTime) -> i64 {
+    (crate::clock::unix_seconds(a) - crate::clock::unix_seconds(b)).abs()
+}
+
+/// Whether a raw and a JPEG of one name are of different shots: a phone's
+/// IMG_1234 and a camera's, in one day's folder. Only when both say when they
+/// were taken; a camera gives its raw and JPEG the same time. One camera's a
+/// whole number of half hours apart are one shot still, whose time was
+/// corrected in one of the files: a camera left on another time zone.
+fn other_shot(a: &Path, b: &Path) -> bool {
+    let (Some((a, camera)), Some((b, other))) = (taken_at(a), taken_at(b)) else {
+        return false;
+    };
+    let apart = seconds_apart(a, b);
+    let corrected =
+        camera.is_some() && camera == other && apart <= 14 * 3600 + 2 && (apart + 2) % 1800 <= 4;
+    apart > 2 && !corrected
+}
+
+/// Whether `src`, copied to `to`, would be paired there with another shot: a
+/// raw with a JPEG that is not its own, or a JPEG with such a raw. The library
+/// lists only the raw of a pair, so one of the two photos would vanish from it.
+pub(crate) fn pairs_with_another(src: &Path, to: &Path) -> bool {
+    let partners: &[&str] = if is_partner(src) {
+        raw::SUPPORTED_EXTENSIONS
+    } else if crate::raster::is_raster(src) {
+        return false;
+    } else {
+        &crate::shell::PARTNER_EXTENSIONS
+    };
+    partners.iter().any(|ext| {
+        // Upper case is the same file where names have no case.
+        let upper = (!cfg!(any(windows, target_os = "macos"))).then(|| ext.to_uppercase());
+        std::iter::once(ext.to_string())
+            .chain(upper)
+            .map(|ext| to.with_extension(ext))
+            .any(|beside| beside.is_file() && other_shot(src, &beside))
+    })
+}
+
+/// `paths` as the library will list them: a JPEG or HEIF that landed beside
+/// its raw is that raw's. A camera with two slots can write raws to one card
+/// and JPEGs to the other, and a shoot of the second card's own files would
+/// hold no photo at all.
+pub(crate) fn as_listed(paths: Vec<String>) -> Vec<String> {
+    let mut raws: std::collections::HashMap<_, String> = Default::default();
+    let dirs: std::collections::BTreeSet<PathBuf> = paths
+        .iter()
+        .map(Path::new)
+        .filter(|p| is_partner(p))
+        .filter_map(|p| p.parent().map(Path::to_path_buf))
+        .collect();
+    for entry in dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        if is_photo_file(&path) && !crate::raster::is_raster(&path) {
+            raws.insert(frame_key(&path), path.to_string_lossy().to_string());
+        }
+    }
+    paths
+        .into_iter()
+        .map(|p| match raws.get(&frame_key(Path::new(&p))) {
+            Some(raw) if is_partner(Path::new(&p)) => raw.clone(),
+            _ => p,
+        })
         .collect()
 }
 
@@ -388,9 +484,21 @@ fn only_time_moved(
     let Some((hash, Some((size, then)))) = known else {
         return false;
     };
-    *size == now.0
+    // A row waiting for its previews has a mark for a size; the hash holds
+    // the size as well.
+    (*size == now.0 || *size == db::REDERIVE)
         && *then != now.1
         && quick_hashes(path, &[then - now.1]).is_ok_and(|h| h.first() == Some(hash))
+}
+
+/// Whether the file at `path` is the photo catalogued with `hash` and modified
+/// time `then`, whatever its time is now: moving a library to another drive or
+/// computer does not always keep times.
+pub(crate) fn is_photo(path: &Path, hash: &str, then: Option<i64>) -> bool {
+    let shift = then
+        .zip(file_stamp(path))
+        .map_or(0, |(then, (_, now))| then - now);
+    quick_hashes(path, &[0, shift]).is_ok_and(|h| h.iter().any(|h| h == hash))
 }
 
 /// The camera-rendered preview, by whichever route the container allows.
@@ -633,7 +741,11 @@ fn ingest_one(
 /// nowhere, that photo is set aside under a free name, so the scan marks it
 /// missing with its work kept, and finds it again if its file comes back.
 ///
-/// A photo saved over in place is found nowhere either, and stays. `stamps` has
+/// A photo saved over in place is found nowhere either, and stays. Not so one
+/// an earlier scan found gone, whose name a file of another time now has: that
+/// is a new shot under a deleted one's name, and the old photo is set aside too.
+///
+/// `None` when nothing changed, else how many photos moved. `stamps` has
 /// every known file's, and `hashes` the quick hash of each whose stamp moved;
 /// those read here are added, for the scan to use.
 fn follow_names<'a>(
@@ -643,7 +755,7 @@ fn follow_names<'a>(
     known: &std::collections::HashMap<String, (String, Option<db::FileStamp>)>,
     stamps: &std::collections::HashMap<&'a Path, Option<db::FileStamp>>,
     hashes: &mut std::collections::HashMap<&'a Path, String>,
-) -> Result<usize> {
+) -> Result<Option<usize>> {
     use std::collections::{HashMap, HashSet};
 
     // Names that hold other content than their photo's.
@@ -668,7 +780,7 @@ fn follow_names<'a>(
         }
     }
     if displaced.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
     let mut seen: HashSet<String> = HashSet::new();
     for path in files {
@@ -700,9 +812,18 @@ fn follow_names<'a>(
         }
     }
     let leaving: HashSet<&String> = moves.iter().map(|(from, _)| from).collect();
+    let mut wanted: HashSet<&String> = moves.iter().map(|(_, to)| to).collect();
+    for name in &displaced {
+        if let Some(was) = db::missing_photo_taken(conn, name)? {
+            let now = taken_at(Path::new(name)).map(|(at, _)| at);
+            if now.is_some_and(|now| seconds_apart(now, was) > 2) {
+                wanted.insert(name);
+            }
+        }
+    }
     let mut taken: HashSet<String> = HashSet::new();
     let mut aside: Vec<(String, String)> = Vec::new();
-    for (_, to) in &moves {
+    for to in wanted {
         if displaced.contains(to) && !leaving.contains(to) {
             let path = Path::new(to);
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -728,8 +849,62 @@ fn follow_names<'a>(
             aside.push((to.clone(), free));
         }
     }
+    if moves.is_empty() && aside.is_empty() {
+        return Ok(None);
+    }
+    db::rename_photos(conn, &aside, &moves)?;
+    Ok(Some(moves.len()))
+}
+
+/// Hands a photo that is a JPEG or HEIF to the raw that has turned up beside
+/// it, before the scan reads the raw as a new photo.
+///
+/// The JPEG is the raw's companion from then on and not listed
+/// ([`without_raw_partners`]), so its photo was marked missing with its file
+/// there, and its rating, edits and shoot stayed on it: the raws from a
+/// camera's second card, imported after the JPEGs from its first. Not when the
+/// raw is a photo already, or one that has moved here with work of its own, or
+/// is of another shot: its rating and edits are not for that picture.
+fn follow_raws(
+    conn: &mut Connection,
+    root: &Path,
+    files: &[PathBuf],
+    known: &std::collections::HashMap<String, (String, Option<db::FileStamp>)>,
+    unlisted: &dyn Fn(&str) -> bool,
+) -> Result<usize> {
+    let waiting: std::collections::HashMap<_, &String> = known
+        .keys()
+        .filter(|p| {
+            let path = Path::new(p.as_str());
+            path.starts_with(root) && is_partner(path) && unlisted(p) && path.is_file()
+        })
+        .map(|p| (frame_key(Path::new(p)), p))
+        .collect();
+    if waiting.is_empty() {
+        return Ok(0);
+    }
+    let mut taken = std::collections::HashSet::new();
+    let mut moves: Vec<(String, String)> = Vec::new();
+    for raw in files.iter().filter(|p| !crate::raster::is_raster(p)) {
+        let to = raw.to_string_lossy().to_string();
+        let Some(from) = waiting.get(&frame_key(raw)) else {
+            continue;
+        };
+        if known.contains_key(&to) || taken.contains(from) {
+            continue;
+        }
+        let Ok(hash) = quick_hash(raw) else {
+            continue;
+        };
+        if db::relink_candidate(conn, &to, &hash, unlisted)?.is_none()
+            && !other_shot(raw, Path::new(from))
+        {
+            taken.insert(*from);
+            moves.push((from.to_string(), to));
+        }
+    }
     if !moves.is_empty() {
-        db::rename_photos(conn, &aside, &moves)?;
+        db::rename_photos(conn, &[], &moves)?;
     }
     Ok(moves.len())
 }
@@ -749,11 +924,62 @@ pub struct ScanCounts {
     pub first_failure: Option<String>,
 }
 
+/// Whether a photo failed to read for a reason that is not in the photo: the
+/// drive dropped out, the disk holding the previews filled up, or another
+/// program had the file open. Remembered as the file's fault, any of these
+/// kept it out of the library until it changed, which a photo never does.
+///
+/// Not a missing HEIC codec, though that can be put right too: every launch
+/// would read every HEIC again and say the same thing. Installing the codec
+/// is followed by a Rescan, which tries them all ([`Failures::Retry`]).
+fn may_read_later(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::*;
+    // Windows: locked or in use, a network name gone, and a cloud file that
+    // can't be fetched, which have no `ErrorKind` of their own.
+    const WINDOWS: [i32; 9] = [32, 33, 53, 55, 59, 64, 121, 362, 1117];
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|io| {
+            matches!(
+                io.kind(),
+                PermissionDenied
+                    | NotFound
+                    | TimedOut
+                    | StorageFull
+                    | QuotaExceeded
+                    | ReadOnlyFilesystem
+                    | ResourceBusy
+                    | NetworkDown
+                    | NetworkUnreachable
+                    | HostUnreachable
+                    | ConnectionReset
+                    | ConnectionAborted
+                    | NotConnected
+                    | StaleNetworkFileHandle
+                    | NotADirectory
+                    // Windows, for a file where the previews' folder should be.
+                    | AlreadyExists
+                    | OutOfMemory
+            ) || (cfg!(windows) && io.raw_os_error().is_some_and(|c| WINDOWS.contains(&c)))
+        })
+}
+
+/// Whether a scan reads again the files earlier ones couldn't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failures {
+    /// Not while they are unchanged: a scan the app started itself.
+    Skip,
+    /// Again: a scan the person asked for, perhaps because they have just
+    /// fixed what was wrong. Still not a file the app went down on twice.
+    Retry,
+}
+
 /// Scans `root`, calling `on_progress(done, total, label)` as it goes.
 pub fn scan_library<F>(
     conn: &mut Connection,
     root: &Path,
     cache_dir: &Path,
+    failures: Failures,
     mut on_progress: F,
 ) -> Result<ScanCounts>
 where
@@ -803,12 +1029,17 @@ where
     }
     // One that fails leaves every photo where it was, as a scan always did.
     match follow_names(conn, root, &files, &known, &times, &mut hashes) {
-        Ok(0) => {}
-        Ok(n) => {
+        Ok(None) => {}
+        Ok(Some(n)) => {
             counts.relinked += n;
             known = db::known_files(conn)?;
         }
         Err(e) => eprintln!("could not follow photos whose names changed: {e:#}"),
+    }
+    match follow_raws(conn, root, &files, &known, &unlisted) {
+        Ok(0) => {}
+        Ok(_) => known = db::known_files(conn)?,
+        Err(e) => eprintln!("could not give JPEGs' photos to their raws: {e:#}"),
     }
     // Files earlier scans couldn't read.
     let attempts = db::scan_attempts(conn)?;
@@ -847,7 +1078,12 @@ where
             let tried = attempts
                 .get(path_str.as_ref())
                 .filter(|a| Some(a.stamp) == stamp);
-            if let Some(a) = tried.filter(|a| a.reason.is_some() || a.attempts >= 2) {
+            // A stored reason means the read ended, so the count isn't of crashes.
+            let given_up = |a: &&db::ScanAttempt| match a.reason {
+                Some(_) => failures == Failures::Skip,
+                None => a.attempts >= 2,
+            };
+            if let Some(a) = tried.filter(given_up) {
                 let why = a
                     .reason
                     .as_deref()
@@ -859,7 +1095,8 @@ where
                 counts.skipped += 1;
                 continue;
             }
-            let suspect = tried.is_some();
+            // One that failed outright is no danger to the files read beside it.
+            let suspect = tried.is_some_and(|a| a.reason.is_none());
             match hashes
                 .remove(path.as_path())
                 .map_or_else(|| quick_hash(path), Ok)
@@ -878,14 +1115,24 @@ where
                         if let Some(stamp) = stamp {
                             stamps.push((path_str.to_string(), stamp));
                         }
-                    } else if let Some(stamp) =
-                        stamp.filter(|&s| !rederive && only_time_moved(path, row, s))
-                    {
+                    } else if let Some(stamp) = stamp.filter(|&s| only_time_moved(path, row, s)) {
                         // The same content, its time moved: not an edit, so
                         // nothing worked out from it is forgotten. The
                         // hash and stamp follow the file.
-                        counts.skipped += 1;
-                        restamped.push((path_str.to_string(), hash, stamp));
+                        if rederive {
+                            // Its previews are still to be made, and its new
+                            // hash must be on the row by then, or it is taken
+                            // for a changed file.
+                            let marked = (db::REDERIVE, stamp.1);
+                            let row = (path_str.to_string(), hash.clone(), marked);
+                            if let Err(e) = db::restamp_files(conn, &[row]) {
+                                eprintln!("could not record a moved file time: {e:#}");
+                            }
+                            todo.push((path.clone(), hash, Some(stamp)));
+                        } else {
+                            counts.skipped += 1;
+                            restamped.push((path_str.to_string(), hash, stamp));
+                        }
                     } else if let Some(id) =
                         db::relink_candidate(conn, &path_str, &hash, &unlisted).unwrap_or(None)
                     {
@@ -900,7 +1147,11 @@ where
                         match db::relink(conn, id, &path_str, &name) {
                             Ok(()) => {
                                 counts.relinked += 1;
-                                if let Some(stamp) = stamp {
+                                // Its previews are wanted again too: stamped
+                                // as seen, it would never be given them.
+                                if db::wants_previews(conn, id).unwrap_or(false) {
+                                    todo.push((path.clone(), hash, stamp));
+                                } else if let Some(stamp) = stamp {
                                     stamps.push((path_str.to_string(), stamp));
                                 }
                             }
@@ -964,7 +1215,10 @@ where
             .map(|(p, res)| {
                 (
                     p.to_string_lossy().to_string(),
-                    res.as_ref().err().map(|e| format!("{e:#}")),
+                    res.as_ref()
+                        .err()
+                        .filter(|e| !may_read_later(e))
+                        .map(|e| format!("{e:#}")),
                 )
             })
             .collect();
@@ -973,10 +1227,17 @@ where
         }
 
         // ...but write serially: one SQLite connection, one writer.
+        let mut stale = Vec::new();
+        let mut written = Vec::new();
+        let mut files = Vec::new();
         for (path, res) in results {
             match res {
-                Ok(photo) => match db::upsert_photo(conn, &photo) {
-                    Ok(_) => counts.added += 1,
+                Ok(photo) => match db::upsert_photo_keeping(conn, &photo, &mut stale) {
+                    Ok(_) => {
+                        counts.added += 1;
+                        files.push([photo.thumb_path, photo.preview_path]);
+                        written.push((path, photo.file_hash));
+                    }
                     Err(e) => {
                         eprintln!("index failed {}: {e}", photo.path);
                         counts.failed += 1;
@@ -993,6 +1254,20 @@ where
             }
         }
 
+        // A photo deleted meanwhile can have taken the files of an identical
+        // one read here: made again, now that its row keeps them.
+        for i in db::missing_derivatives(&files) {
+            let (path, hash) = &written[i];
+            if let Err(e) = ingest_guarded(path, cache_dir, hash.clone(), None) {
+                eprintln!("could not remake previews of {}: {e:#}", path.display());
+            }
+        }
+
+        // Previews left behind cost disk, not the scan.
+        if let Err(e) = db::drop_unused_derivatives(conn, &stale) {
+            eprintln!("could not drop old previews: {e:#}");
+        }
+
         on_progress(done, total, "Indexing");
     }
 
@@ -1000,6 +1275,31 @@ where
     counts.missing = db::mark_missing(conn, root, &seen)?;
 
     Ok(counts)
+}
+
+/// A photo taken at `when` ("2026:06:01 10:11:12") by a "Cam": a JPEG, or the
+/// start of a raw, which is a TIFF.
+#[cfg(test)]
+pub(crate) fn dated(when: &str, jpeg: bool) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x02\0".to_vec();
+    tiff.extend_from_slice(&[0x10, 0x01, 2, 0, 4, 0, 0, 0, b'C', b'a', b'm', 0]); // Model
+    tiff.extend_from_slice(&[0x32, 0x01, 2, 0, 20, 0, 0, 0, 38, 0, 0, 0]); // DateTime
+    tiff.extend_from_slice(&[0; 4]);
+    tiff.extend_from_slice(when.as_bytes());
+    tiff.push(0);
+    if !jpeg {
+        return tiff;
+    }
+    let mut plain = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 60]))
+        .write_to(&mut plain, image::ImageFormat::Jpeg)
+        .unwrap();
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend_from_slice(&(tiff.len() as u16 + 8).to_be_bytes());
+    out.extend_from_slice(b"Exif\0\0");
+    out.extend_from_slice(&tiff);
+    out.extend_from_slice(&plain.into_inner()[2..]);
+    out
 }
 
 #[cfg(test)]
@@ -1120,7 +1420,14 @@ mod tests {
         sixteen.save(photos.join("scan.tif")).unwrap();
 
         let mut conn = db::open_memory().unwrap();
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.added, counts.failed), (3, 0));
 
         let size = |name: &str| -> (i64, i64) {
@@ -1207,7 +1514,14 @@ mod tests {
         std::fs::write(photos.join("IMG_0002.HEIC"), b"truncated").unwrap();
 
         let mut conn = db::open_memory().unwrap();
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.added, counts.failed), (1, 1));
         let reason = counts.first_failure.unwrap();
         assert!(reason.starts_with("IMG_0002.HEIC: "), "{reason}");
@@ -1222,6 +1536,65 @@ mod tests {
             )
             .unwrap();
         assert_eq!((w, h, o), (32, 64, 1));
+    }
+
+    /// JPEGs from one card, rated, then the raws from the camera's other card
+    /// beside them: one photo still, the raw, with the rating.
+    #[test]
+    fn a_raw_arriving_beside_a_known_jpeg_takes_over_its_photo() {
+        let root = scratch("raw-later");
+        let photos = root.join("day");
+        std::fs::create_dir_all(&photos).unwrap();
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 60]))
+            .save(photos.join("DSC00001.JPG"))
+            .unwrap();
+        let mut conn = db::open_memory().unwrap();
+        let cache = root.join("cache");
+        scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        conn.execute("UPDATE photos SET rating = 4", []).unwrap();
+
+        fake_raw(&photos.join("DSC00001.ARW"));
+        let counts =
+            scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        assert_eq!(counts.missing, 0);
+        let rows: Vec<(String, i64)> = conn
+            .prepare("SELECT filename, rating FROM photos")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows, [("DSC00001.ARW".to_string(), 4)]);
+    }
+
+    /// A phone's IMG_0001 rated, and a camera's raw of that name copied beside
+    /// it: the raw is another picture, and the rating isn't for it.
+    #[test]
+    fn a_raw_of_another_shot_does_not_take_over_a_jpegs_photo() {
+        let root = scratch("raw-of-another");
+        let photos = root.join("day");
+        std::fs::create_dir_all(&photos).unwrap();
+        let jpeg = photos.join("IMG_0001.JPG");
+        std::fs::write(&jpeg, dated("2026:06:01 10:11:12", true)).unwrap();
+        let mut conn = db::open_memory().unwrap();
+        let cache = root.join("cache");
+        scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        conn.execute("UPDATE photos SET rating = 4", []).unwrap();
+        let raw = photos.join("IMG_0001.ARW");
+        std::fs::write(&raw, dated("2026:06:01 15:40:00", false)).unwrap();
+        scan_library(&mut conn, &photos, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        let rated: String = conn
+            .query_row("SELECT filename FROM photos WHERE rating = 4", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(rated, "IMG_0001.JPG");
+        // Its own raw, of the same second, does.
+        std::fs::write(&raw, dated("2026:06:01 10:11:12", false)).unwrap();
+        assert!(!other_shot(&raw, &jpeg));
+        // And with the clock put right in the JPEG alone, two hours on.
+        std::fs::write(&raw, dated("2026:06:01 08:11:12", false)).unwrap();
+        assert!(!other_shot(&raw, &jpeg));
     }
 
     /// The commonest thing anyone does to a photo folder: rename it in
@@ -1244,7 +1617,14 @@ mod tests {
         std::fs::rename(root.join("Karoo"), root.join("Karoo trip")).unwrap();
         let after = root.join("Karoo trip").join("DSC00001.ARW");
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!(counts.relinked, 1);
         assert_eq!((counts.added, counts.failed, counts.missing), (0, 0, 0));
 
@@ -1280,7 +1660,14 @@ mod tests {
         change(&old, &new);
         assert!(old.join("DSC00001.ARW").exists(), "opened by its old name");
 
-        let counts = scan_library(&mut conn, root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.relinked, counts.failed, counts.missing), (1, 0, 0));
         assert_eq!(
             path_of(&conn, 1),
@@ -1308,6 +1695,42 @@ mod tests {
             std::fs::rename(old, new).unwrap();
             std::os::unix::fs::symlink(new, old).unwrap();
         });
+    }
+
+    /// A new shot under a deleted photo's name is a photo of its own, not the
+    /// deleted one come back with its rating and edits. The same shot there
+    /// again, saved over, still is.
+    #[test]
+    fn a_new_shot_under_a_deleted_photos_name_starts_afresh() {
+        let root = scratch("name-again");
+        let (lib, cache) = (root.join("lib"), root.join("cache"));
+        std::fs::create_dir_all(&lib).unwrap();
+        let file = lib.join("IMG_1.jpg");
+        let mut conn = db::open_memory().unwrap();
+        let mut shoot = |when: &str, more: &[u8]| -> Vec<(i32, bool)> {
+            let _ = std::fs::remove_file(&file);
+            let scan = |conn: &mut Connection| {
+                scan_library(conn, &lib, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+            };
+            scan(&mut conn);
+            std::fs::write(&file, [dated(when, true).as_slice(), more].concat()).unwrap();
+            scan(&mut conn);
+            let mut rows = conn
+                .prepare("SELECT rating, missing FROM photos ORDER BY id")
+                .unwrap();
+            let rows = rows
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            conn.execute("UPDATE photos SET rating = 4 WHERE rating = 0", [])
+                .unwrap();
+            rows
+        };
+        assert_eq!(shoot("2026:06:01 10:11:12", b""), [(0, false)]);
+        assert_eq!(shoot("2026:06:01 10:11:12", b"more"), [(4, false)]);
+        let after = shoot("2026:08:20 09:00:00", b"");
+        assert_eq!(after, [(4, true), (0, false)]);
     }
 
     /// A stand-in raw whose content is `what`, catalogued as photo `id` with
@@ -1348,14 +1771,28 @@ mod tests {
         std::fs::rename(&b, &a).unwrap();
         std::fs::rename(root.join("c"), &b).unwrap();
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.relinked, counts.skipped), (2, 2));
         assert_eq!((counts.failed, counts.missing), (0, 0));
         assert_eq!(content_of(&conn, 1), "the first frame");
         assert_eq!(content_of(&conn, copy), "the first frame");
         assert_eq!(content_of(&conn, 2), "another frame");
         // Settled: nothing left to do.
-        let again = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let again = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((again.relinked, again.skipped), (0, 2));
     }
 
@@ -1372,7 +1809,14 @@ mod tests {
         std::fs::create_dir_all(&july).unwrap();
         std::fs::write(july.join("DSC1.ARW"), "somewhere else").unwrap();
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!(content_of(&conn, 1), "skye");
         // The other is new: read, and a stand-in raw can't be.
         assert_eq!((counts.relinked, counts.failed, counts.missing), (1, 1, 0));
@@ -1394,7 +1838,14 @@ mod tests {
             std::fs::rename(at(n), at(n - 1)).unwrap();
         }
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.relinked, counts.failed, counts.missing), (3, 0, 1));
         for n in 2..=4 {
             assert_eq!(content_of(&conn, n), format!("frame {n}"));
@@ -1407,7 +1858,14 @@ mod tests {
             params![quick_hash(&root.join("DSC9.ARW")).unwrap()],
         )
         .unwrap();
-        scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!(content_of(&conn, 1), "frame 1");
         assert!(!missing(&conn, 1));
     }
@@ -1440,10 +1898,127 @@ mod tests {
         std::fs::write(&a, "one more").unwrap();
         std::fs::write(&b, "and another").unwrap();
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!(counts.relinked, 0);
         assert_eq!(path_of(&conn, 1), a.to_string_lossy());
         assert_eq!(path_of(&conn, 2), b.to_string_lossy());
+    }
+
+    /// While a scan is still adding photos they are in their folder already:
+    /// the menu offers to forget the ones in none.
+    #[test]
+    fn a_photo_is_in_its_library_folder_as_soon_as_it_is_added() {
+        let root = scratch("filed");
+        let mut conn = db::open_memory().unwrap();
+        let folder = root.join("Photos");
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = db::add_library_folder(&mut conn, &folder.to_string_lossy()).unwrap();
+        // Beside it, and not in it.
+        db::add_library_folder(&mut conn, &root.join("Pho").to_string_lossy()).unwrap();
+        image::RgbImage::new(64, 48)
+            .save(folder.join("a.png"))
+            .unwrap();
+        scan_library(
+            &mut conn,
+            &folder,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
+        let filed: Option<i32> = conn
+            .query_row("SELECT folder_id FROM photos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(filed, Some(id));
+    }
+
+    /// A photo that moved while its previews were wanted again gets them in
+    /// the scan that follows it.
+    #[test]
+    fn a_moved_photo_still_gets_the_previews_it_was_marked_for() {
+        let root = scratch("moved-rederive");
+        let mut conn = db::open_memory().unwrap();
+        let lib = root.join("Photos");
+        std::fs::create_dir_all(&lib).unwrap();
+        let (from, to) = (lib.join("a.png"), lib.join("b.png"));
+        image::RgbImage::new(64, 48).save(&from).unwrap();
+        let scan = |conn: &mut Connection| {
+            scan_library(
+                conn,
+                &lib,
+                &root.join("cache"),
+                Failures::Skip,
+                |_, _, _| {},
+            )
+            .unwrap()
+        };
+        scan(&mut conn);
+        let thumb: String = conn
+            .query_row("SELECT thumb_path FROM photos", [], |r| r.get(0))
+            .unwrap();
+        std::fs::remove_file(&thumb).unwrap();
+        db::rederive_missing(&conn).unwrap();
+        std::fs::rename(&from, &to).unwrap();
+
+        assert_eq!(scan(&mut conn).relinked, 1);
+        assert_eq!(path_of(&conn, 1), to.to_string_lossy());
+        assert!(Path::new(&thumb).exists());
+        assert_eq!(scan(&mut conn).skipped, 1, "and it is settled");
+    }
+
+    /// A library moved to another computer: the catalogue copied over, naming
+    /// thumbnails in a folder that isn't there, and the photos by a copy that
+    /// didn't keep their times. Locate finds them, and they keep their work.
+    #[test]
+    fn a_library_moved_to_another_computer_keeps_its_work() {
+        let root = scratch("new-computer");
+        let (old, new) = (root.join("old"), root.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        image::RgbImage::new(64, 48)
+            .save(old.join("a.png"))
+            .unwrap();
+        let db_path = root.join("library.db");
+        let scan = |conn: &mut Connection, lib: &Path, cache: &str| {
+            scan_library(conn, lib, &root.join(cache), Failures::Skip, |_, _, _| {}).unwrap()
+        };
+        let id = {
+            let mut conn = db::open(&db_path).unwrap();
+            let id = db::add_library_folder(&mut conn, &old.to_string_lossy()).unwrap();
+            scan(&mut conn, &old, "cache");
+            conn.execute("UPDATE photos SET caption = 'a fox by a wall'", [])
+                .unwrap();
+            id
+        };
+        let bytes = std::fs::read(old.join("a.png")).unwrap();
+        std::fs::write(new.join("a.png"), bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(new.join("a.png"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        std::fs::remove_dir_all(&old).unwrap();
+        std::fs::remove_dir_all(root.join("cache")).unwrap();
+
+        let mut conn = db::open(&db_path).unwrap();
+        db::relocate_library_folder(&mut conn, id, &new.to_string_lossy()).unwrap();
+        scan(&mut conn, &new, "cache-here");
+        let (caption, thumb): (Option<String>, String) = conn
+            .query_row("SELECT caption, thumb_path FROM photos", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(caption.as_deref(), Some("a fox by a wall"));
+        assert!(Path::new(&thumb).exists());
+        assert_eq!(scan(&mut conn, &new, "cache-here").skipped, 1);
     }
 
     /// The pinned hash is the one every catalogue already holds: the
@@ -1479,7 +2054,14 @@ mod tests {
         )
         .unwrap();
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.skipped, counts.failed), (1, 0));
         let stamp: (Option<i64>, Option<i64>) = conn
             .query_row(
@@ -1494,7 +2076,13 @@ mod tests {
         );
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {});
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        );
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let counts = counts.unwrap();
         assert_eq!(
@@ -1518,7 +2106,14 @@ mod tests {
             params![file.to_string_lossy(), hash],
         )
         .unwrap();
-        scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
 
         let size = std::fs::metadata(&file).unwrap().len() as usize;
         std::fs::write(&file, vec![b'x'; size]).unwrap();
@@ -1530,7 +2125,14 @@ mod tests {
             .set_modified(later)
             .unwrap();
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         // Not skipped: read and sent to be indexed, where a stand-in raw
         // cannot be decoded.
         assert_eq!((counts.skipped, counts.failed), (0, 1));
@@ -1552,7 +2154,14 @@ mod tests {
             params![file.to_string_lossy(), hash],
         )
         .unwrap();
-        scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
 
         let an_hour_on = std::fs::metadata(&file).unwrap().modified().unwrap()
             + std::time::Duration::from_secs(3600);
@@ -1563,7 +2172,14 @@ mod tests {
             .set_modified(an_hour_on)
             .unwrap();
 
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         // Skipped, not read: a stand-in raw sent to be indexed fails.
         assert_eq!((counts.skipped, counts.failed), (1, 0));
         let (caption, stored): (String, String) = conn
@@ -1576,7 +2192,14 @@ mod tests {
         assert_eq!(caption, "a fox by a wall");
         assert_eq!(stored, quick_hash(&file).unwrap());
         // And the next scan knows it by its stamp again.
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.skipped, counts.failed), (1, 0));
     }
 
@@ -1600,14 +2223,28 @@ mod tests {
         let elsewhere = scratch("missing-elsewhere");
         let away = elsewhere.join("DSC00002.ARW");
         std::fs::rename(&file, &away).unwrap();
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!(counts.missing, 1);
         assert!(missing(&conn, 1));
 
         // Back again (the drive reconnected): found, unmarked, and its rating
         // was never at risk.
         std::fs::rename(&away, &file).unwrap();
-        let counts = scan_library(&mut conn, &root, &root.join("cache"), |_, _, _| {}).unwrap();
+        let counts = scan_library(
+            &mut conn,
+            &root,
+            &root.join("cache"),
+            Failures::Skip,
+            |_, _, _| {},
+        )
+        .unwrap();
         assert_eq!((counts.missing, counts.skipped), (0, 1));
         assert!(!missing(&conn, 1));
         let rating: i64 = conn
@@ -1695,20 +2332,25 @@ mod tests {
         let cache = scratch("fails-once-cache");
         let mut conn = db::open_memory().unwrap();
 
-        let first = scan_library(&mut conn, &root, &cache, |_, _, _| {}).unwrap();
+        let first = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
         assert_eq!((first.added, first.failed), (0, 1));
         let tried = db::scan_attempts(&conn).unwrap();
         let attempt = &tried[bad.to_string_lossy().as_ref()];
         assert!(attempt.reason.is_some(), "{attempt:?}");
 
-        let second = scan_library(&mut conn, &root, &cache, |_, _, _| {}).unwrap();
+        let second = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
         assert_eq!((second.failed, second.skipped), (0, 1), "not tried again");
+
+        // Asked for by hand, it is tried again, and still remembered.
+        let asked = scan_library(&mut conn, &root, &cache, Failures::Retry, |_, _, _| {}).unwrap();
+        assert_eq!((asked.failed, asked.skipped), (1, 0));
+        assert_eq!(db::scan_attempts(&conn).unwrap().len(), 1);
 
         // Fixed: a real JPEG in its place is read, and forgotten as a failure.
         image::RgbImage::from_pixel(8, 8, image::Rgb([90, 90, 90]))
             .save(&bad)
             .unwrap();
-        let third = scan_library(&mut conn, &root, &cache, |_, _, _| {}).unwrap();
+        let third = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
         assert_eq!(third.added, 1);
         assert!(db::scan_attempts(&conn).unwrap().is_empty());
     }
@@ -1729,13 +2371,13 @@ mod tests {
 
         // Begun and never ended: what a crash mid-read leaves.
         db::begin_scan_attempts(&mut conn, &[(key.clone(), stamp)]).unwrap();
-        let next = scan_library(&mut conn, &root, &cache, |_, _, _| {}).unwrap();
+        let next = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
         assert_eq!(next.added, 1, "tried again, alone, and fine");
 
         let mut conn = db::open_memory().unwrap();
         db::begin_scan_attempts(&mut conn, &[(key.clone(), stamp)]).unwrap();
         db::begin_scan_attempts(&mut conn, &[(key, stamp)]).unwrap();
-        let next = scan_library(&mut conn, &root, &cache, |_, _, _| {}).unwrap();
+        let next = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
         assert_eq!((next.added, next.skipped), (0, 1), "down twice: skipped");
     }
 
@@ -1766,7 +2408,14 @@ mod tests {
         let mut added = Vec::new();
         for spelling in [picked.clone(), trimmed.clone(), picked.clone()] {
             let (id, stored) = db::folder_for_scan(&mut conn, &spelling).unwrap();
-            let counts = scan_library(&mut conn, Path::new(&stored), &cache, |_, _, _| {}).unwrap();
+            let counts = scan_library(
+                &mut conn,
+                Path::new(&stored),
+                &cache,
+                Failures::Skip,
+                |_, _, _| {},
+            )
+            .unwrap();
             db::assign_folder(&conn, id, &stored).unwrap();
             assert_eq!(counts.missing, 0, "scanning {spelling:?} as {stored:?}");
             added.push(counts.added);
@@ -1784,5 +2433,29 @@ mod tests {
             let _ = std::fs::remove_dir_all(&photos);
             let _ = std::fs::remove_file(base.join("IMG_0002.jpg"));
         }
+    }
+
+    /// A failure that isn't the photo's own — here the previews' folder can't
+    /// be made, as on a full or missing disk — is not held against the photo:
+    /// the next scan, even one nobody asked for, reads it.
+    #[test]
+    fn a_photo_is_not_blamed_for_the_disk() {
+        let root = scratch("disk-trouble");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([90, 90, 90]))
+            .save(root.join("IMG_0001.jpg"))
+            .unwrap();
+        let elsewhere = scratch("disk-trouble-cache");
+        let blocked = elsewhere.join("appdata");
+        let cache = blocked.join("thumbs");
+        std::fs::write(&blocked, b"a file where the folder should be").unwrap();
+        let mut conn = db::open_memory().unwrap();
+
+        let first = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        assert_eq!((first.added, first.failed), (0, 1));
+        assert!(db::scan_attempts(&conn).unwrap().is_empty());
+
+        std::fs::remove_file(&blocked).unwrap();
+        let next = scan_library(&mut conn, &root, &cache, Failures::Skip, |_, _, _| {}).unwrap();
+        assert_eq!((next.added, next.failed), (1, 0));
     }
 }

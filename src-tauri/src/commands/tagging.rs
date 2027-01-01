@@ -46,11 +46,13 @@ pub(crate) fn cancel_tagging(state: State<'_, AppState>) {
 /// than one at a time, and even at a limit of 1 the next photo is read while
 /// the model works. No new job starts once `cancelled()` is true or `on_done`
 /// returns `false`; jobs already running finish and are still reported, so no
-/// completed work is thrown away.
+/// completed work is thrown away. Nor does one start while `held()` is true:
+/// the batch waits there, and goes on by itself.
 async fn run_bounded<I, T, Fut>(
-    items: impl IntoIterator<Item = I>,
+    items: impl IntoIterator<Item = I, IntoIter: ExactSizeIterator>,
     limit: usize,
     cancelled: impl Fn() -> bool,
+    held: impl Fn() -> bool,
     work: impl Fn(I) -> Fut,
     mut on_done: impl FnMut(T) -> bool,
 ) where
@@ -65,6 +67,14 @@ async fn run_bounded<I, T, Fut>(
             if cancelled() {
                 stopping = true;
                 break;
+            }
+            if held() && items.len() > 0 {
+                // What is running is seen out first.
+                if !jobs.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                continue;
             }
             match items.next() {
                 Some(item) => {
@@ -110,6 +120,7 @@ async fn run_batch<I, T, Fut, Probe>(
     items: Vec<I>,
     limit: usize,
     cancelled: impl Fn() -> bool,
+    held: impl Fn() -> bool,
     work: impl Fn(I) -> Fut,
     mut on_done: impl FnMut(T) -> Landed,
     works: impl Fn() -> Probe,
@@ -123,7 +134,7 @@ where
     loop {
         let mut consecutive_failures = 0usize;
         let mut suspect: Option<String> = None;
-        run_bounded(&mut items, limit, &cancelled, &work, |result| {
+        run_bounded(&mut items, limit, &cancelled, &held, &work, |result| {
             match on_done(result) {
                 Landed::Done => consecutive_failures = 0,
                 Landed::Unread => {}
@@ -379,6 +390,7 @@ pub(crate) async fn start_tagging(
         queue,
         engine.max_concurrency(),
         || state.cancel_tagging.load(Ordering::Relaxed) || kept.failure().is_some(),
+        || state.develop_open.load(Ordering::Relaxed),
         |(photo_id, image_path)| {
             let engine = engine.clone();
             let db_path = db_path.clone();
@@ -481,6 +493,16 @@ pub(crate) async fn start_tagging(
     }
 }
 
+/// How many photos still need tagging, in the whole library.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn tagging_status(state: State<'_, AppState>) -> Result<u32, String> {
+    let conn = state.conn()?;
+    db::untagged_count(&conn)
+        .map(|n| n.max(0) as u32)
+        .map_err(err)
+}
+
 /// How many photos still need a caption — the "N to caption" status line.
 #[tauri::command(async)]
 #[specta::specta]
@@ -563,6 +585,7 @@ pub(crate) async fn start_captioning(
                 || described.load(Ordering::Relaxed) >= limit
                 || kept.failure().is_some()
         },
+        || state.develop_open.load(Ordering::Relaxed),
         |(photo_id, image_path)| {
             let engine = engine.clone();
             // A photo with no tags yet is tagged in the same request: the
@@ -703,6 +726,7 @@ mod tests {
             0..12,
             3,
             || false,
+            || false,
             |i: usize| {
                 let (running, peak) = (running.clone(), peak.clone());
                 async move {
@@ -735,6 +759,7 @@ mod tests {
         let ended = run_batch(
             items,
             1,
+            || false,
             || false,
             |id| async move { id },
             |id| {
@@ -804,6 +829,7 @@ mod tests {
             0..100,
             4,
             || false,
+            || false,
             |i: usize| async move { i },
             |_| {
                 seen += 1;
@@ -822,6 +848,7 @@ mod tests {
             0..10,
             2,
             || cancel.load(Ordering::Relaxed),
+            || false,
             |i: usize| async move { i },
             |_| {
                 ran += 1;
@@ -830,5 +857,51 @@ mod tests {
         )
         .await;
         assert_eq!(ran, 0, "a batch cancelled before it starts runs nothing");
+    }
+
+    /// Held, as while a photo is open in Develop, a batch starts nothing; let
+    /// go, it does the rest; and a cancel is heard while it waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_bounded_waits_while_held() {
+        use std::sync::Arc;
+        let held = Arc::new(AtomicBool::new(false));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let release = {
+            let (held, seen) = (held.clone(), seen.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                let so_far = seen.lock().unwrap().len();
+                held.store(false, Ordering::Relaxed);
+                so_far
+            })
+        };
+        run_bounded(
+            0..4,
+            1,
+            || false,
+            || held.load(Ordering::Relaxed),
+            |i: usize| async move { i },
+            |i| {
+                seen.lock().unwrap().push(i);
+                if i == 1 {
+                    held.store(true, Ordering::Relaxed);
+                }
+                true
+            },
+        )
+        .await;
+        assert_eq!(release.await.unwrap(), 2, "nothing started while held");
+        assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3]);
+
+        let cancel = AtomicBool::new(false);
+        run_bounded(
+            [0],
+            1,
+            || cancel.swap(true, Ordering::Relaxed),
+            || true,
+            |i: usize| async move { i },
+            |_| panic!("ran while held"),
+        )
+        .await;
     }
 }

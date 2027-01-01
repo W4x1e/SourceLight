@@ -534,6 +534,245 @@ and refuses to draft a release without one.
 - A built-in LUT cut short while it was first written is no longer left broken.
 - With high contrast on in Windows, colour labels, ratings, focus meters and
   slider tracks can be seen, and screen readers say which filters are on.
+- **The edges of Select subject and Click to select masks are finer** in the
+  picture and in exports.
+- **Tagging and descriptions wait while Develop is open**, as the rest of
+  automatic analysis does.
+- **A typed description that matches no name offers the search by content**,
+  with a button for it, instead of telling you to clear a filter.
+- **Rescanning tries again what couldn't be read before.** Photos that failed for
+  want of the HEIC apps, a full disk or a drive that dropped out stayed out of
+  the library even once that was put right.
+- **Export exports the photo in front of you** in Develop, Cull and the Lightbox.
+  Ctrl+Shift+E took whatever was selected in Browse.
+- AI noise reduction keeps the colour of small bright lights at night, and on a
+  Mac shows its progress on the photo again.
+- The cross on a keyword takes it off all the selected photos, not just one.
+- People: a face in profile on a tilted head no longer helps decide who is who.
+- A panel that runs into an error, such as Settings or Export, says so and can
+  be closed, instead of taking the window with it.
+- Sharpening, texture and noise reduction work properly with lens corrections:
+  no ghost outlines where distortion is corrected, and no corners brightened
+  twice. Sharpening no longer brings back what a spot covered.
+- Closing the Lightbox leaves the grid on the photo you were last looking at, and
+  new photos arriving behind it no longer move it on to another one.
+- Develop opened from Cull steps through Cull's photos, in Cull's order.
+- Automatic analysis that fails says why, once.
+- An export whose name matches a camera's own JPEG beside a raw no longer
+  replaces it.
+- A backup file that isn't a SourceLight catalogue is refused before anything is
+  replaced.
+- The phone app's key and its copy of the library stay out of Android backups.
+- On a flipped photo, Rotate and Straighten turn it the way they say. They ran
+  backwards.
+- A diagonal gradient mask stays put when a crop changes the photo's shape. It
+  swung round to another angle.
+- Auto and Auto white balance leave your own white balance alone on a photo with
+  nothing grey to judge by. They set it back to zero.
+- A logo watermark keeps its colours in Display P3 and Adobe RGB exports, and has
+  no dark line round its edge.
+- LUTs exported from DaVinci Resolve can be imported. A line it writes in them
+  was not understood.
+- Binning or deleting photos, and taking a folder out of the library, no longer
+  takes seconds or minutes in a library of tens of thousands.
+- The filter counts in a large library appear up to four times sooner when a
+  filter leaves most of the photos in, or a word is typed in the search box.
+- Duplicates and the culling suggestions open sooner in a library full of bursts.
+- Changing the keywords, places, captions or collections of thousands of photos
+  at once no longer freezes the window.
+- The Library menu no longer says photos a scan is still adding are in no library
+  folder, with a button to forget them.
+- After a backup is restored, or a damaged catalogue replaced by one, photos
+  moved or renamed since get their thumbnails back. Some stayed blank.
+- Deleting a photo while colours are being read no longer stops the automatic
+  analysis.
+- Deleting a photo while its faces are being found no longer leaves them behind
+  in People.
+- When an import can't copy the JPEG or sidecar beside a raw, the raw joins the
+  shoot and the backup, and trying again copies what is missing. It called the
+  card safe to format with the JPEG still only there.
+- New photos are tagged automatically whatever the grid is filtered to. A filter
+  with no untagged photos in it made the step skip them, and a virtual copy left
+  Settings offering to tag one photo for ever.
+- Switching off a step of automatic analysis stops it if it is running, and the
+  steps after it carry on. It used to run anyway.
+- Automatic analysis switched off and on again while Develop is open runs once
+  Develop closes. It did nothing until the next scan.
+- Typing "émile" or "österreich" in the search box finds Émile and Österreich,
+  and "_DSC" only the names with an underscore. Naming a face or a place that way
+  uses the one there is, not a second.
+- A saved view of a place still shows its photos after that place is merged into
+  another. After renaming a keyword, a saved view with it no longer comes up empty
+  until the app is restarted.
+- Undo after merging people twice in a row takes back the merge it names. The
+  first message's Undo took back the second merge.
+- Going back to People or Places after naming a face or deleting photos there
+  shows the new names and counts.
+- Erasing face data stops a face pass that is running. It waited for the pass to
+  finish, which could take hours.
+- Insights opened on a content search counts the photos it found, not the whole
+  library.
+- Compare's Select extras selects from the duplicates on screen. At another
+  similarity it selected photos that were never shown.
+- Compare stays closed when it is closed while another similarity loads.
+- Similar shows the photo last asked about. Two in quick succession could show
+  the first one's results under the second one's name.
+- Typing Japanese, the Enter that accepts a word no longer runs the search, adds
+  the keyword or answers the dialog with it half written.
+- An AI app that uses Auto or Undo at the same moment as another edit no longer
+  loses one of the two.
+- A phone that was removed on the computer can be paired again without forgetting
+  the computer first, which threw away the ratings and edits waiting to send.
+  Forget computer now says so when there are any.
+- The phone's "Can't reach" banner no longer comes and goes every ten seconds, moving
+  the photos under it, while the computer is off.
+- The guided tour closes Develop first. Started from there, it pointed at controls
+  hidden under it.
+- Quitting while a card is being imported says so when a model is also downloading.
+  It only mentioned the download.
+- An AI app is told when a LUT it names isn't installed, and that one of your own
+  presets has no amount or AI noise reduction its own tool. Each was reported as
+  applied and did nothing.
+- Colour masks an AI app makes pick the colour it asked for: the guide it reads now
+  says which scale hues are on, and that a radial mask's angle is in radians.
+- Undoing pasted Develop settings leaves alone any photo edited again since, in
+  Develop or on a phone. That newer edit was lost.
+- A photo over 256 MB sent to or added from a phone no longer stops everything after it
+  from syncing. Send to phone says which can't go, and the phone marks the photo
+  as not added.
+- Reading every sidecar shows what it read straight away. The grid kept the old ratings
+  and labels until something else reloaded it, and an open Title and caption section
+  the old text.
+- Leaving out the AI's keywords leaves out the keywords they are filed under too. A guessed
+  "france" stayed out of a file while "europe" went in, and reading the sidecar back
+  made it your own.
+- Reading sidecars brings in Lightroom's picks and rejects, and darktable's colour labels.
+  Both were passed over.
+- Windows: a photo imported to a path of 260 characters or more is no longer copied and
+  then reported as failed.
+- Finishing a backup twice no longer copies a photo again as -1, -2 when the backup holds
+  another photo of the same name.
+- A catalogue backup made by a newer version is refused when you choose to restore it.
+  It was put in place, and the app then wouldn't start.
+- A photo saved over in another program no longer leaves its old edited preview on the
+  disk.
+- Deleting a photo while an identical one is being scanned no longer leaves the new one
+  without a thumbnail.
+- Settings copied to other selected photos from Develop show in the grid at once. Those
+  photos kept their old look until the library was reloaded.
+- Undoing a crop or pasting one while something is selected to erase clears the
+  selection. It stayed where it was in the frame, and Erase took out something else.
+- AI noise reduction shows on the photo as it works on a Mac too, and cancelling it puts
+  the whole photo back at once.
+- LUT files with an accented or © character in an older encoding, or saved by an editor
+  that marks its text files, can be imported. They were refused as unreadable.
+- Cropping, straightening, turning or resetting a photo on the phone keeps the masks and
+  retouching made on the computer on what they were put on. They stayed in place in the
+  frame, so a mask on a face landed beside it, on the phone and the computer.
+- Browse filtered on a person who is merged into another shows who they are now. It
+  came back empty, for an unnamed person.
+- Renaming someone to a name another person has asks once whether they are the same.
+  It could ask again about merging two different names.
+- Tag now, pressed as automatic tagging starts, no longer tags the same photos twice.
+- Activity counts the library's photos as a scan adds them and as photos are deleted,
+  and offers Re-tag everything whatever the grid is filtered to. One virtual copy hid
+  it for good.
+- Insights opened on a Similar view counts those photos, not the whole library.
+- Allowing a phone more than two minutes after it asked says it is not paired and to
+  make a new code. It did nothing.
+- Installing an update asks again about an export or import started while it
+  downloaded, instead of cutting it off.
+- A rating or edit waiting on a phone for a photo deleted on the computer can't reach
+  the next photo added there.
+- Opening Crop, Mask or Retouch while picking a neutral for the white balance puts the
+  picker away. It stayed over the tool, and the next click changed the colours.
+- Copying an edit to the selected photos in Develop, opened from Cull, reaches the
+  frames chosen there. It went to the photos selected in Browse, out of sight.
+- To N selected in Develop, and Done in an import's report, are no longer cut off at the
+  window's edge in German, French, Spanish or Japanese.
+- Stopping Finish the backup says which photos are not on the backup yet. It said they
+  all were, and that the card could be formatted.
+- Importing the JPEGs from a camera's second card after the raws from its first makes a
+  shoot of those photos. It stayed empty, "still scanning", and Cull did nothing.
+- Raws imported after the JPEGs of the same shots, from a camera's other card, take over
+  their photos, with the ratings, edits and shoot. The JPEGs' photos were marked missing
+  with their files there, and the raws came in unrated.
+- Finish the backup in an import's report also copies the photos that were in the library
+  already. It left them out and said the card could be formatted.
+- Quitting during the first AI download no longer means it is never offered again, and
+  Analyse now sets AI up after an earlier Not now. It did nothing.
+- A library moved to another computer can be located even if copying changed its files'
+  dates, keeps its descriptions and AI keywords, and gets its thumbnails back.
+- Colour labels from a Lightroom in German, French, Spanish or Japanese ("Rot", "Grün")
+  are read from its sidecars, and kept as it wrote them.
+- A photo picked or rejected in Lightroom after SourceLight wrote its sidecar comes in with
+  the new flag, and one unflagged here stays unflagged when its sidecar is read again.
+- Android 14 and later: a track recording whose app Android closed no longer crashes it
+  again on restarting. A notification says the track stopped, and what was recorded is kept.
+- Finishing a backup copies the JPEG beside a raw even when another photo's JPEG has its
+  name there. It was left out and counted as backed up.
+- Trying an import's failures again copies the photos in a folder that couldn't be read
+  before, and says so when the card in the reader is another one. Both ended with "safe
+  to format".
+- A phone's IMG_1234.JPG and a camera's IMG_1234 raw imported into one folder stay two
+  photos. Only the raw was listed, and the JPEG's rating and edits could move to it.
+- A shoot remembers which photos its import left, not only how many. Import the rest with
+  another card in no longer clears the first card's warning, a JPEG missing beside its raw
+  is fetched, and Finish backup includes photos that were in the library already.
+- A backup can be made of a card whose photos are all in the library. Import stayed off.
+- An import refuses to back up to the folder it copies into, and no longer takes a copy on
+  the backup for one in the library. Either way it said both were made with one there.
+- Importing one folder of a card no longer ends with the whole card "safe to format".
+  Raws outside its DCIM folder, and folders there that can't be read, are named too.
+- Finishing a backup after making room on a full drive asks for room for the photos still
+  to copy. It wanted enough for the whole shoot again.
+- A raw imported where another photo's JPEG has its name keeps its own JPEG beside it.
+  The JPEG was numbered apart, and finishing the backup left it out.
+- With photos of different ratings and flags selected, the selection panel's Reject button
+  (and in German its Pick button too) was pushed off the edge of the window.
+- In Japanese, a photo's genre no longer breaks over three lines when its tile is hovered
+  and its place has a long name.
+- Escape with the composition grid's list open closes the list. It closed the Lightbox or
+  Compare underneath and left the list no way to be put away but choosing from it.
+- The arrow keys work in the grid again after closing a photo's right-click menu or the
+  command palette, and move through that menu when the right-click also selected the photo.
+  The library menu, keyword menu, date picker and Add to collection list give focus back too.
+- A person's photo count, and those on the map's list of unplaced places, are written in
+  your language's number format (1,234), as counts are elsewhere.
+- On the phone, Back closes a search and shows the whole library again. It left the app. An
+  answer that comes after the search was closed no longer narrows the library either.
+- On the phone, going Back while choosing photos to add stops choosing, instead
+  of leaving the app.
+- With a keyboard, the arrow keys move the phone editor's sliders off zero. Each step snapped
+  back.
+- In German, French and Spanish, the phone editor's Flip button no longer runs off a narrow
+  screen's edge.
+- The map in Places moves with a trackpad's scroll and zooms smoothly with a pinch. Any
+  swipe over it jumped between the whole world and the closest zoom.
+- A first scan shows photos as it reads them however slowly the grid loads. Where a load
+  took over three seconds, each was stopped by the next until the scan ended.
+- A colour label written to its sidecar here and then cleared no longer comes back from
+  darktable's own label when the sidecar is read again.
+- A photo rejected in Bridge or darktable (rated -1), and unflagged here after its reject
+  was written to the sidecar, stays unflagged when that is read again. One rejected there
+  after being picked here comes in rejected.
+- **Correcting distortion fills the frame with the photo.** It stretched the edge
+  pixels over the corners. Photos you already corrected keep their look.
+- **The phone app speaks German, French, Spanish and Japanese**, and lets you choose
+  its language.
+- Two people you gave different names are never joined when faces are grouped again.
+- Taking a keyword off a photo leaves its genre of the same name.
+- A folder name like 2019_iceland gives the keyword iceland on import.
+- A photo is found by its title as soon as it is given one.
+- An edit made on the phone to a photo whose drive is unplugged is kept. It was refused
+  and lost.
+- Escape drops a half-typed name in People.
+- People, faces or places that couldn't be read say so, with a way to try again. They
+  showed as if there were none.
+- A filter you chose stays in the sidebar when nothing matches it, so it can be taken off.
+- A new photo saved under the name of one deleted outside SourceLight is a
+  photo of its own. It took over the deleted one's rating, reject flag and
+  edits.
 
 ## [0.2.1] - 2026-10-02
 

@@ -10,12 +10,14 @@ import {
   presetGroupName,
   presetName,
 } from "../../src/lib/content";
+import { seenAngle, turnedBy } from "../../src/lib/cropView";
 import { SAT_GRADIENT, TEMP_GRADIENT, TINT_GRADIENT } from "../../src/lib/developCues";
 import { sentenceCase } from "../../src/lib/format";
 import {
   ASPECT_PRESETS,
   BAND_NAMES,
   DEFAULT_STACK,
+  lensPatch,
   GRADE_RANGES,
   type Band8,
   type CurvePt,
@@ -25,6 +27,7 @@ import {
 } from "../../src/types";
 import { api, editFrameUrl, type LookInfo, type PresetGroupInfo } from "./api";
 import Slider, { hundred, percent } from "./Slider";
+import { decimals, share } from "./text";
 
 /**
  * The phone editor's tools (`Editor`), each a panel of the desktop's own
@@ -81,7 +84,7 @@ export function restOf(tool: Tool, stack: Stack): Partial<Stack> {
     case "effects":
       return { detail: { ...stack.detail, texture: 0, clarity: 0, dehaze: 0 }, effects: D.effects };
     case "optics":
-      return { lens: D.lens };
+      return lensPatch(stack, D.lens);
     case "crop":
       return { geometry: D.geometry };
     case "presets": {
@@ -192,7 +195,7 @@ function Segments<T extends string>({
   );
 }
 
-const signedEv = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`;
+const signedEv = (v: number) => `${v > 0 ? "+" : ""}${decimals(v, 2)} EV`;
 
 // ------------------------------------------------------------------ Light
 
@@ -396,7 +399,7 @@ export function DetailPanel({ stack, set }: PanelProps) {
     <>
       <Heading>{t("develop.detail.sharpening")}</Heading>
       <Slider label={t("develop.detail.amount")} value={d.sharpen} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setDetail({ sharpen: v }, now)} />
-      <Slider label={t("develop.detail.radius")} value={d.sharpenRadius} min={0.5} max={3} step={0.1} resetTo={D.detail.sharpenRadius} format={(v) => v.toFixed(1)} onChange={(v, now) => setDetail({ sharpenRadius: v }, now)} />
+      <Slider label={t("develop.detail.radius")} value={d.sharpenRadius} min={0.5} max={3} step={0.1} resetTo={D.detail.sharpenRadius} format={(v) => decimals(v, 1)} onChange={(v, now) => setDetail({ sharpenRadius: v }, now)} />
       <Slider label={t("develop.detail.detail")} value={d.sharpenDetail} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setDetail({ sharpenDetail: v }, now)} />
       <Slider label={t("develop.detail.masking")} value={d.sharpenMasking} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setDetail({ sharpenMasking: v }, now)} />
       <Heading>{t("develop.detail.noiseReduction")}</Heading>
@@ -423,7 +426,7 @@ export function EffectsPanel({ stack, set }: PanelProps) {
       <Slider label={t("develop.effects.midpoint")} value={e.vignetteMidpoint} min={0} max={1} step={0.01} resetTo={D.effects.vignetteMidpoint} format={hundred} onChange={(v, now) => setEffects({ vignetteMidpoint: v }, now)} />
       <Heading>{t("develop.effects.grainHeading")}</Heading>
       <Slider label={t("develop.effects.amount")} value={e.grain} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setEffects({ grain: v }, now)} />
-      <Slider label={t("develop.effects.grainSize")} value={e.grainSize} min={0.3} max={3} step={0.05} resetTo={D.effects.grainSize} format={(v) => v.toFixed(2)} onChange={(v, now) => setEffects({ grainSize: v }, now)} />
+      <Slider label={t("develop.effects.grainSize")} value={e.grainSize} min={0.3} max={3} step={0.05} resetTo={D.effects.grainSize} format={(v) => decimals(v, 2)} onChange={(v, now) => setEffects({ grainSize: v }, now)} />
       <Slider label={t("develop.effects.cleanHighlights")} value={e.grainHighlightRolloff} min={0} max={1} step={0.01} resetTo={D.effects.grainHighlightRolloff} format={hundred} onChange={(v, now) => setEffects({ grainHighlightRolloff: v }, now)} />
       <Heading>{t("develop.effects.halationHeading")}</Heading>
       <Slider label={t("develop.effects.amount")} value={e.halation} min={0} max={1} step={0.01} format={hundred} onChange={(v, now) => setEffects({ halation: v }, now)} />
@@ -445,7 +448,7 @@ export function OpticsPanel({ stack, set }: PanelProps) {
           ["chromatic", "develop.optics.fringing"],
         ] as const
       ).map(([k, label]) => (
-        <Slider key={k} label={t(label)} value={l[k]} min={-1} max={1} step={0.01} format={percent} onChange={(v, now) => set({ lens: { ...l, [k]: v } }, now)} />
+        <Slider key={k} label={t(label)} value={l[k]} min={-1} max={1} step={0.01} format={percent} onChange={(v, now) => set(lensPatch(stack, { ...l, [k]: v }), now)} />
       ))}
     </>
   );
@@ -489,21 +492,21 @@ export function CropPanel({
           </button>
         ))}
       </div>
-      <div className="mt-3 flex gap-2">
-        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 3) % 4 } }, true)}>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: turnedBy(g, -1) } }, true)}>
           <Icon name="rotate-left" size={18} />
           {t("tools.crop.rotateLeftTitle")}
         </button>
-        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: ((g.quarterTurns ?? 0) + 1) % 4 } }, true)}>
+        <button className="btn-solid min-h-12 flex-1 gap-2 text-caption" onClick={() => set({ geometry: { ...g, quarterTurns: turnedBy(g, 1) } }, true)}>
           <Icon name="rotate-right" size={18} />
           {t("tools.crop.rotateRightTitle")}
         </button>
-        <button className={`min-h-12 flex-1 gap-2 text-caption ${g.flip ? "btn-accent" : "btn-solid"}`} aria-pressed={g.flip} onClick={() => set({ geometry: { ...g, flip: !g.flip } }, true)}>
-          <Icon name="flip" size={18} />
+        <button className={`min-h-12 flex-auto shrink-0 px-2 text-caption ${g.flip ? "btn-accent" : "btn-solid"}`} aria-pressed={g.flip} onClick={() => set({ geometry: { ...g, flip: !g.flip } }, true)}>
+          <Icon name="flip" size={18} className="shrink-0" />
           {t("tools.crop.flip")}
         </button>
       </div>
-      <Slider label={t("tools.crop.straighten")} value={g.straighten ?? 0} min={-15} max={15} step={0.1} format={(v) => `${v.toFixed(1)}°`} onChange={(v, now) => set({ geometry: { ...g, straighten: v } }, now)} />
+      <Slider label={t("tools.crop.straighten")} value={seenAngle(g, g.straighten ?? 0)} min={-15} max={15} step={0.1} format={(v) => `${decimals(v, 1)}°`} onChange={(v, now) => set({ geometry: { ...g, straighten: seenAngle(g, v) } }, now)} />
     </>
   );
 }
@@ -608,7 +611,7 @@ export function PresetsPanel({
             max={1.5}
             step={0.01}
             resetTo={1}
-            format={(v) => `${Math.round(v * 100)}%`}
+            format={share}
             onChange={setAmount}
           />
         </div>
@@ -649,7 +652,7 @@ export function PresetsPanel({
                       {presetGroupName(g.id, g.name)}
                       {on?.id === g.id && <span className="ml-1.5 inline-block size-1.5 rounded-full bg-accent align-middle" />}
                     </span>
-                    <span className="block truncate text-label text-muted">{presetGroupDescription(g.id, g.description)}</span>
+                    <span className="block text-label text-muted">{presetGroupDescription(g.id, g.description)}</span>
                   </span>
                   <span className="shrink-0 text-label tabular-nums text-faint">{g.presets.length}</span>
                   <Icon name="chevron" size={18} className="shrink-0 -rotate-90 text-faint" />
@@ -697,7 +700,7 @@ export function LutsPanel({ stack, set, looks }: PanelProps & { looks: LookInfo[
           max={1}
           step={0.01}
           resetTo={1}
-          format={(v) => `${Math.round(v * 100)}%`}
+          format={share}
           onChange={(v, now) => set({ lut: { ...stack.lut, intensity: v } }, now)}
         />
       )}
@@ -759,7 +762,7 @@ function Card({
           />
         )}
       </span>
-      <span className={`truncate text-label ${selected ? "text-ink" : "text-muted"}`}>{label}</span>
+      <span className={`text-label leading-tight break-words ${selected ? "text-ink" : "text-muted"}`}>{label}</span>
     </button>
   );
 }

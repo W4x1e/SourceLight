@@ -178,6 +178,8 @@ export default {
   "transfer.import.notCopied": { one: "{count} von {total} Fotos wurde nicht kopiert. Formatieren Sie diese Karte nicht.", other: "{count} von {total} Fotos wurden nicht kopiert. Formatieren Sie diese Karte nicht." },
   "transfer.import.notBackedUp": { one: "{count} Foto ist in der Bibliothek, aber noch nicht im Backup. Formatieren Sie diese Karte erst, wenn das Backup fertig ist.", other: "{count} Fotos sind in der Bibliothek, aber noch nicht im Backup. Formatieren Sie diese Karte erst, wenn das Backup fertig ist." },
   "transfer.import.leftBehindWarning": "Alle Fotos sind in der Bibliothek, aber auf dieser Karte liegen auch Dateien, die SourceLight nicht importiert: {what}. Kopieren Sie sie selbst, bevor Sie formatieren.",
+  "transfer.import.partOfCard":
+    "Die Fotos aus {source} sind kopiert, aber dieser Ordner ist nur ein Teil der Karte. Importieren Sie auch den Rest der Karte, bevor Sie sie formatieren.",
   "transfer.import.stoppedNote": "Import angehalten.",
   "transfer.import.videos": { one: "{count} Video", other: "{count} Videos" },
   "transfer.import.audio": { one: "{count} Tonaufnahme", other: "{count} Tonaufnahmen" },
@@ -201,4 +203,5 @@ export default {
   "transfer.phone.send": "Ans Handy senden",
   "transfer.phone.sendTitle": "Die ausgewählten Fotos mit diesen Einstellungen in die Galerie Ihres Handys exportieren",
   "transfer.phone.sent": { one: "{count} Foto ist für Ihr Handy bereit. Es kommt an, sobald sich das Handy das nächste Mal verbindet.", other: "{count} Fotos sind für Ihr Handy bereit. Sie kommen an, sobald sich das Handy das nächste Mal verbindet." },
+  "transfer.phone.tooLarge": { one: "{count} Foto ist zu groß zum Senden. Exportieren Sie es als JPEG oder in kleinerer Größe.", other: "{count} Fotos sind zu groß zum Senden. Exportieren Sie sie als JPEG oder in kleinerer Größe." },
 } satisfies Catalogue;

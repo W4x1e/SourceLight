@@ -5,7 +5,8 @@
 //! starting from scratch. That is the DAM metadata, and it is what portably
 //! crosses between tools. What crosses, and where it goes:
 //!
-//! - rating and colour label: `xmp:Rating`, `xmp:Label`;
+//! - rating and colour label: `xmp:Rating`, `xmp:Label`. darktable's own
+//!   `darktable:colorlabels` is read where there is no `xmp:Label`;
 //! - keywords: `dc:subject`, flat — the subjects, and the genre and conditions
 //!   too, since the flat list is all most tools read;
 //! - genre and conditions again as `lr:hierarchicalSubject` paths under
@@ -16,8 +17,8 @@
 //!   (`mwg-rs:Regions`) for each named face with a box — the form other
 //!   editors and exiftool keep face names in;
 //! - pick or reject: `sourcelight:Flag` ([`APP_NS`]), `pick` or `reject`.
-//!   There is no standard field — other editors keep flags in their catalogues — so
-//!   only this app reads it back. digiKam's `digiKam:PickLabel` is read too;
+//!   There is no standard field, so only this app reads it back. Lightroom's
+//!   `xmpDM:pick` and digiKam's `digiKam:PickLabel` are read too;
 //! - where it was taken: written only, see below;
 //! - a title, and the rights: `dc:title`, `dc:creator`, `dc:rights`,
 //!   `photoshop:Credit` and `xmpRights:UsageTerms`.
@@ -91,10 +92,13 @@
 //! our names still reach it through `PersonInImage`.
 
 use anyhow::Result;
+use jiff::civil::DateTime;
 use quick_xml::escape::unescape;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{LocalName, NamespaceResolver, ResolveResult};
 use quick_xml::{NsReader, Writer};
+
+use crate::clock;
 
 const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
@@ -105,6 +109,8 @@ const MWG_RS_NS: &str = "http://www.metadataworkinggroup.com/schemas/regions/";
 const ST_DIM_NS: &str = "http://ns.adobe.com/xap/1.0/sType/Dimensions#";
 const ST_AREA_NS: &str = "http://ns.adobe.com/xmp/sType/Area#";
 const DIGIKAM_NS: &str = "http://www.digikam.org/ns/1.0/";
+const DARKTABLE_NS: &str = "http://darktable.sf.net/";
+const XMP_DM_NS: &str = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
 const EXIF_NS: &str = "http://ns.adobe.com/exif/1.0/";
 const PHOTOSHOP_NS: &str = "http://ns.adobe.com/photoshop/1.0/";
 const XMP_RIGHTS_NS: &str = "http://ns.adobe.com/xap/1.0/rights/";
@@ -135,10 +141,17 @@ const SYNCED_CREDIT: &str = "SyncedCredit";
 const SYNCED_USAGE: &str = "SyncedUsageTerms";
 const SYNCED_CAPTURED: &str = "SyncedCaptured";
 const SYNCED_LOCATION: &str = "SyncedLocation";
+/// Another editor's pick (1, -1, or 0 for none) as it was when we wrote:
+/// Lightroom's, digiKam's, or a reject rated -1. One that differs now was changed
+/// there since, and counts over our flag.
+const SYNCED_PICK: &str = "SyncedPick";
+/// darktable's own label (1 to 5, as the catalogue numbers them) when the label
+/// was cleared here: theirs stays in the file, and counts again once it differs.
+const SYNCED_DARKTABLE_LABEL: &str = "SyncedDarktableLabel";
 /// Every field this app writes in its namespace, each rewritten on every
 /// export. A field some later version adds is not among them, so an older
 /// build leaves it alone.
-const APP_FIELDS: [&str; 15] = [
+const APP_FIELDS: [&str; 17] = [
     FLAG,
     SYNCED_RATING,
     SYNCED_LABEL,
@@ -154,6 +167,8 @@ const APP_FIELDS: [&str; 15] = [
     SYNCED_USAGE,
     SYNCED_CAPTURED,
     SYNCED_LOCATION,
+    SYNCED_PICK,
+    SYNCED_DARKTABLE_LABEL,
 ];
 
 /// How a capture time is written: ISO 8601 with no zone, as the camera recorded
@@ -163,12 +178,10 @@ const DATE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 /// A date field's value as a time, or `None` for one without a whole time
 /// (`2025-06-14` alone). A zone or fraction after the seconds is ignored: the
 /// catalogue's times are the camera's local ones.
-fn parse_date(value: &str) -> Option<chrono::NaiveDateTime> {
+fn parse_date(value: &str) -> Option<DateTime> {
     let v = value.trim();
     let head = v.get(..19)?;
-    chrono::NaiveDateTime::parse_from_str(head, DATE_FORMAT)
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(head, "%Y:%m:%d %H:%M:%S"))
-        .ok()
+    clock::parse(head, DATE_FORMAT).or_else(|| clock::parse(head, "%Y:%m:%d %H:%M:%S"))
 }
 
 /// Which of the location's properties `n` is, by the name it is written with.
@@ -250,11 +263,11 @@ pub struct XmpMeta {
     pub text: XmpText,
     /// When it was taken. Written only when the user corrected it;
     /// read from `exif:DateTimeOriginal`, else `photoshop:DateCreated`.
-    pub captured: Option<chrono::NaiveDateTime>,
+    pub captured: Option<DateTime>,
     /// The file's own time, beside a corrected `captured`: a sidecar date that
     /// still says this is the camera's, not someone's correction, so it may be
     /// replaced. Written only; [`parse`] leaves it `None`.
-    pub captured_original: Option<chrono::NaiveDateTime>,
+    pub captured_original: Option<DateTime>,
 }
 
 /// What a written file says beyond the camera's own record, each a
@@ -599,6 +612,10 @@ pub fn read(xml: &str) -> Result<Sidecar> {
 struct Synced {
     rating: Option<i32>,
     label: Option<i32>,
+    /// See [`SYNCED_PICK`].
+    pick: Option<i32>,
+    /// See [`SYNCED_DARKTABLE_LABEL`].
+    darktable_label: Option<i32>,
     /// The lists, lower-cased — each is matched without regard to case.
     keywords: Vec<String>,
     hierarchy: Vec<String>,
@@ -610,7 +627,7 @@ struct Synced {
     /// Fingerprints of the title and rights fields written, by record.
     text: std::collections::BTreeMap<&'static str, String>,
     /// The capture time written, when it was a correction.
-    captured: Option<chrono::NaiveDateTime>,
+    captured: Option<DateTime>,
     /// Fingerprints of the location properties written, by property.
     location: std::collections::BTreeMap<&'static str, String>,
 }
@@ -629,6 +646,12 @@ impl Synced {
         if let Some(l) = self.label.and_then(label_to_string) {
             out.push_str(&format!("{sep}{}=\"{l}\"", app(SYNCED_LABEL)));
         }
+        if let Some(p) = self.pick {
+            out.push_str(&format!("{sep}{}=\"{p}\"", app(SYNCED_PICK)));
+        }
+        if let Some(l) = self.darktable_label {
+            out.push_str(&format!("{sep}{}=\"{l}\"", app(SYNCED_DARKTABLE_LABEL)));
+        }
         if let Some(d) = &self.description {
             out.push_str(&format!("{sep}{}=\"{d}\"", app(SYNCED_DESCRIPTION)));
         }
@@ -642,7 +665,7 @@ impl Synced {
             out.push_str(&format!(
                 "{sep}{}=\"{}\"",
                 app(SYNCED_CAPTURED),
-                t.format(DATE_FORMAT)
+                t.strftime(DATE_FORMAT)
             ));
         }
         if !self.location.is_empty() {
@@ -704,17 +727,40 @@ fn our_regions(regions: &[Region]) -> Option<String> {
 /// catalog we do not have.
 const LABELS: [&str; 5] = ["Red", "Yellow", "Green", "Blue", "Purple"];
 
+/// The same five in the app's other languages: Lightroom writes a label
+/// in the language it runs in, so a German one's sidecars say "Rot".
+const LOCAL_LABELS: [&[&str]; 5] = [
+    &["rot", "rouge", "rojo", "レッド", "赤"],
+    &["gelb", "jaune", "amarillo", "イエロー", "黄"],
+    &["grün", "vert", "verde", "グリーン", "緑"],
+    &["blau", "bleu", "azul", "ブルー", "青"],
+    &[
+        "lila",
+        "violett",
+        "violet",
+        "pourpre",
+        "púrpura",
+        "morado",
+        "violeta",
+        "パープル",
+        "紫",
+    ],
+];
+
 /// Maps our colour-label integer to Adobe's string. 0 (or out of range) → none.
 pub fn label_to_string(label: i32) -> Option<&'static str> {
     LABELS.get((label - 1) as usize).copied()
 }
 
-/// Maps an Adobe label string to our integer, case-insensitively. Unknown
-/// strings (a renamed label) return `None` rather than guessing.
+/// Maps an Adobe label string to our integer, case-insensitively and in any of
+/// the app's languages. Unknown strings (a renamed label) return `None` rather
+/// than guessing.
 pub fn label_from_string(s: &str) -> Option<i32> {
+    let name = s.trim().to_lowercase();
     LABELS
         .iter()
-        .position(|l| l.eq_ignore_ascii_case(s.trim()))
+        .zip(LOCAL_LABELS)
+        .position(|(l, local)| l.eq_ignore_ascii_case(&name) || local.contains(&name.as_str()))
         .map(|i| i as i32 + 1)
 }
 
@@ -777,18 +823,37 @@ struct Scan {
     /// The `dc:subject` keywords as the file spells them — case kept, so a
     /// rewrite hands back "Holiday" rather than the "holiday" `meta` holds.
     keywords: Vec<String>,
+    /// The colour label as the file spells it, for a rewrite to hand back:
+    /// the Lightroom that wrote "Rot" doesn't know "Red".
+    label: Option<String>,
     synced: Synced,
+    /// Our own flag, and the pick another editor has there (1 or -1):
+    /// `meta.flag` is what the two come to.
+    flag: Option<i32>,
+    pick: Option<i32>,
+    /// Rated -1, as Bridge and darktable reject.
+    rated_reject: bool,
+    /// The first of darktable's labels: it allows several, the catalogue one.
+    darktable_label: Option<i32>,
     /// A fingerprint of every region the packet has — named or not, faces or
     /// not, which `meta.regions` leaves out — or `None` when it has none.
     regions: Option<String>,
     /// Every capture-date field's value, `None` for one that isn't a whole
     /// time: a merge replaces them only if each is one it may.
-    dates: Vec<Option<chrono::NaiveDateTime>>,
+    dates: Vec<Option<DateTime>>,
     /// The location properties the packet has, as it spells their values.
     location: std::collections::BTreeMap<&'static str, String>,
     /// The caption, title, rights and terms in languages besides the default
     /// one, (language, text), by their record's name.
     translations: Translations,
+}
+
+impl Scan {
+    /// The pick another editor has there: its own field, or else the reject its
+    /// rating gives, while that `rating` stays.
+    fn their_pick(&self, rating: bool) -> Option<i32> {
+        self.pick.or((rating && self.rated_reject).then_some(-1))
+    }
 }
 
 type Translations = std::collections::BTreeMap<&'static str, Vec<(String, String)>>;
@@ -807,9 +872,10 @@ enum List {
     SyncedKeywords,
     SyncedHierarchy,
     SyncedPeople,
+    DarktableLabels,
 }
 
-const LISTS: [(List, &str, &str); 11] = [
+const LISTS: [(List, &str, &str); 12] = [
     (List::Keywords, DC_NS, "subject"),
     (List::Hierarchy, LR_NS, "hierarchicalSubject"),
     (List::People, IPTC_EXT_NS, "PersonInImage"),
@@ -821,16 +887,20 @@ const LISTS: [(List, &str, &str); 11] = [
     (List::SyncedKeywords, APP_NS, SYNCED_KEYWORDS),
     (List::SyncedHierarchy, APP_NS, SYNCED_HIERARCHY),
     (List::SyncedPeople, APP_NS, SYNCED_PEOPLE),
+    (List::DarktableLabels, DARKTABLE_NS, "colorlabels"),
 ];
 
 /// Simple properties read wherever they appear.
-const SIMPLE: [(&str, &str); 18] = [
+const SIMPLE: [(&str, &str); 21] = [
     (XMP_NS, "Rating"),
     (XMP_NS, "Label"),
     (APP_NS, FLAG),
     (DIGIKAM_NS, "PickLabel"),
+    (XMP_DM_NS, "pick"),
     (APP_NS, SYNCED_RATING),
     (APP_NS, SYNCED_LABEL),
+    (APP_NS, SYNCED_PICK),
+    (APP_NS, SYNCED_DARKTABLE_LABEL),
     (APP_NS, SYNCED_DESCRIPTION),
     (APP_NS, SYNCED_REGIONS),
     (PHOTOSHOP_NS, "Credit"),
@@ -875,10 +945,10 @@ struct Draft {
 #[derive(Default)]
 struct Scanner {
     out: Scan,
-    /// Our flag and digiKam's pick label, kept apart so ours wins.
+    /// Our flag, Lightroom's and digiKam's pick label, kept apart so ours wins.
     flag: Option<i32>,
+    lightroom_pick: Option<i32>,
     pick_label: Option<i32>,
-    rated_reject: bool,
     /// `dc:description`'s alternatives, (language, text); likewise the
     /// title's, the rights' and the usage terms'. The creators, in order.
     descriptions: Vec<(String, String)>,
@@ -893,8 +963,8 @@ struct Scanner {
     dims: (Option<u32>, Option<u32>),
     /// `exif:DateTimeOriginal` and `photoshop:DateCreated`, kept apart so the
     /// first wins.
-    date_original: Option<chrono::NaiveDateTime>,
-    date_created: Option<chrono::NaiveDateTime>,
+    date_original: Option<DateTime>,
+    date_created: Option<DateTime>,
 }
 
 impl Scanner {
@@ -907,13 +977,14 @@ impl Scanner {
             // Some browsers and culling tools rate a reject -1: a verdict, not a
             // rating to clear.
             match v.parse::<f32>() {
-                Ok(x) if x < 0.0 => self.rated_reject = true,
+                Ok(x) if x < 0.0 => self.out.rated_reject = true,
                 Ok(x) => meta.rating = Some((x.round() as i32).clamp(0, 5)),
                 Err(_) => {}
             }
         } else if n.is(XMP_NS, "Label") {
             if let Some(l) = label_from_string(v) {
                 meta.color_label = Some(l);
+                self.out.label = Some(v.to_string());
             }
         } else if n.is(APP_NS, FLAG) {
             self.flag = flag_from_string(v);
@@ -924,10 +995,17 @@ impl Scanner {
                 "3" => Some(1),
                 _ => None,
             };
+        } else if n.is(XMP_DM_NS, "pick") {
+            // 1 picked, -1 rejected, 0 neither.
+            self.lightroom_pick = v.parse().ok().filter(|p| matches!(p, 1 | -1));
         } else if n.is(APP_NS, SYNCED_RATING) {
             synced.rating = v.parse().ok();
         } else if n.is(APP_NS, SYNCED_LABEL) {
             synced.label = label_from_string(v);
+        } else if n.is(APP_NS, SYNCED_PICK) {
+            synced.pick = v.parse().ok();
+        } else if n.is(APP_NS, SYNCED_DARKTABLE_LABEL) {
+            synced.darktable_label = v.parse().ok();
         } else if n.is(APP_NS, SYNCED_DESCRIPTION) {
             synced.description = Some(v.to_string()).filter(|s| !s.is_empty());
         } else if n.is(APP_NS, SYNCED_REGIONS) {
@@ -1029,6 +1107,11 @@ impl Scanner {
             List::SyncedKeywords => push_unique(&mut synced.keywords, text.to_lowercase()),
             List::SyncedHierarchy => push_unique(&mut synced.hierarchy, text.to_lowercase()),
             List::SyncedPeople => push_unique(&mut synced.people, text.to_lowercase()),
+            // 0 red to 4 purple, in the order the catalogue numbers from 1.
+            List::DarktableLabels => {
+                let label = text.parse::<i32>().ok().filter(|l| (0..5).contains(l));
+                self.out.darktable_label = self.out.darktable_label.or(label.map(|l| l + 1));
+            }
         }
     }
 
@@ -1086,10 +1169,19 @@ impl Scanner {
         self.out.meta.text.rights = default(&self.rights);
         self.out.meta.text.usage_terms = default(&self.usage);
         self.out.meta.text.creator = (!self.creators.is_empty()).then(|| self.creators.join("; "));
-        self.out.meta.flag = self
-            .flag
-            .or(self.pick_label)
-            .or(self.rated_reject.then_some(-1));
+        self.out.flag = self.flag;
+        self.out.pick = self.lightroom_pick.or(self.pick_label);
+        let theirs = self.out.their_pick(true);
+        self.out.meta.flag = match self.out.synced.pick {
+            // As it was when we wrote: ours stands, cleared or not.
+            Some(p) if p == theirs.unwrap_or(0) => self.flag,
+            Some(_) => theirs,
+            None => self.flag.or(theirs),
+        };
+        // Unless it is the one cleared here.
+        let darktable = (self.out.darktable_label)
+            .filter(|_| self.out.darktable_label != self.out.synced.darktable_label);
+        self.out.meta.color_label = self.out.meta.color_label.or(darktable);
         if let (Some(w), Some(h)) = self.dims {
             self.out.meta.region_dims = Some((w, h));
         }
@@ -1275,7 +1367,8 @@ pub fn write(meta: &XmpMeta) -> String {
 /// - a caption or regions the sidecar has from elsewhere are kept as they are;
 /// - each part of the location we have replaces the sidecar's, and one we
 ///   don't is taken out only while it is still what this app wrote;
-/// - the flag is this app's alone, and always matches the catalogue.
+/// - the flag is this app's alone, and always matches the catalogue, with
+///   the pick another editor has there noted beside it ([`SYNCED_PICK`]).
 ///
 /// Falls back to a fresh packet when the existing one has no `rdf:Description`
 /// to update. Fails when it is not well-formed XML, so the caller leaves the
@@ -1319,6 +1412,9 @@ struct Plan<'a> {
     meta: &'a XmpMeta,
     rating: Change<Option<i32>>,
     label: Change<Option<i32>>,
+    /// The label's name to write: the sidecar's own word for that colour if it
+    /// has one, else Adobe's.
+    label_name: Option<String>,
     /// The whole `dc:subject` list to write, or `Keep` to leave the bag alone;
     /// likewise the other lists.
     keywords: Change<Vec<String>>,
@@ -1330,7 +1426,7 @@ struct Plan<'a> {
     text: std::collections::BTreeMap<&'static str, Change<Option<String>>>,
     /// Both date fields together, `exif:DateTimeOriginal` and
     /// `photoshop:DateCreated`.
-    captured: Change<Option<chrono::NaiveDateTime>>,
+    captured: Change<Option<DateTime>>,
     /// The location properties to replace, each with what goes in its place, or
     /// nothing. One not here is left as it is.
     location: Vec<(&'static str, Option<String>)>,
@@ -1440,9 +1536,23 @@ impl<'a> Plan<'a> {
             }
             out
         };
+        let pick = found.their_pick(rating.is_none()).unwrap_or(0);
+        let flagged = meta.flag.and_then(flag_to_string).is_some();
+        // Cleared here, when we had a flag there and theirs hasn't changed since.
+        let cleared = pick != 0
+            && match found.synced.pick {
+                Some(p) => p == pick,
+                None => found.flag.is_some(),
+            };
+        // Likewise the label, whose darktable field stays as it is.
+        let unlabelled = label.is_none()
+            && (found.synced.label.is_some()
+                || found.synced.darktable_label == found.darktable_label);
         let synced = Synced {
             rating,
             label,
+            darktable_label: found.darktable_label.filter(|_| unlabelled),
+            pick: (flagged || cleared).then_some(pick),
             keywords: added(&meta.keywords, &found.keywords, &found.synced.keywords),
             hierarchy: added(
                 &meta.hierarchy,
@@ -1483,6 +1593,11 @@ impl<'a> Plan<'a> {
             meta,
             rating: owned_change(rating, found.meta.rating, found.synced.rating),
             label: owned_change(label, found.meta.color_label, found.synced.label),
+            label_name: found
+                .label
+                .clone()
+                .filter(|l| label_from_string(l) == label)
+                .or_else(|| label.and_then(label_to_string).map(str::to_string)),
             keywords: merged_list(&found.keywords, &found.synced.keywords, &meta.keywords),
             hierarchy: merged_list(
                 &found.meta.hierarchy,
@@ -1618,16 +1733,15 @@ fn owned_text(
 /// this very one — never a date someone set elsewhere, or one we can't read.
 /// With no correction, dates are taken out only while they are still ours.
 fn dated_change(
-    ours: Option<chrono::NaiveDateTime>,
-    original: Option<chrono::NaiveDateTime>,
-    theirs: &[Option<chrono::NaiveDateTime>],
-    wrote: Option<chrono::NaiveDateTime>,
-) -> Change<Option<chrono::NaiveDateTime>> {
+    ours: Option<DateTime>,
+    original: Option<DateTime>,
+    theirs: &[Option<DateTime>],
+    wrote: Option<DateTime>,
+) -> Change<Option<DateTime>> {
     match ours {
         Some(t) => {
-            let ours_to_replace = |d: &Option<chrono::NaiveDateTime>| {
-                d.is_some() && [wrote, original, ours].contains(d)
-            };
+            let ours_to_replace =
+                |d: &Option<DateTime>| d.is_some() && [wrote, original, ours].contains(d);
             if theirs.iter().all(ours_to_replace) {
                 Change::Replace(Some(t))
             } else {
@@ -1828,10 +1942,8 @@ fn rewrite_description(
         if let Change::Replace(Some(r)) = &plan.rating {
             content.push_str(&format!("{ATTR_SEP}xmp:Rating=\"{}\"", (*r).clamp(0, 5)));
         }
-        if let Change::Replace(Some(l)) = &plan.label {
-            if let Some(l) = label_to_string(*l) {
-                content.push_str(&format!("{ATTR_SEP}xmp:Label=\"{l}\""));
-            }
+        if let (Change::Replace(Some(_)), Some(l)) = (&plan.label, &plan.label_name) {
+            content.push_str(&format!("{ATTR_SEP}xmp:Label=\"{}\"", escape(l)));
         }
         if let Some(f) = plan.meta.flag.and_then(flag_to_string) {
             content.push_str(&format!("{ATTR_SEP}{}=\"{f}\"", app(FLAG)));
@@ -1846,7 +1958,7 @@ fn rewrite_description(
             ));
         }
         if let Change::Replace(Some(t)) = &plan.captured {
-            let t = t.format(DATE_FORMAT);
+            let t = t.strftime(DATE_FORMAT);
             content.push_str(&format!("{ATTR_SEP}exif:DateTimeOriginal=\"{t}\""));
             content.push_str(&format!("{ATTR_SEP}photoshop:DateCreated=\"{t}\""));
         }
@@ -2068,6 +2180,24 @@ pub(crate) mod tests {
              </rdf:RDF>
             </x:xmpmeta>"#;
         assert_eq!(parse(xml).unwrap(), XmpMeta::default());
+    }
+
+    /// A German Lightroom writes "Grün": the label is read, and a write that
+    /// doesn't change it hands the word back, since "Green" means nothing there.
+    #[test]
+    fn a_label_in_another_language_is_read_and_kept() {
+        let sidecar = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Grün"/></rdf:RDF></x:xmpmeta>"#;
+        assert_eq!(parse(sidecar).unwrap().color_label, Some(3));
+        let labelled = |label| XmpMeta {
+            rating: Some(4),
+            color_label: Some(label),
+            ..Default::default()
+        };
+        let same = merge(sidecar, &labelled(3)).unwrap();
+        assert!(same.contains(r#"xmp:Label="Grün""#), "{same}");
+        let changed = merge(sidecar, &labelled(1)).unwrap();
+        assert!(changed.contains(r#"xmp:Label="Red""#), "{changed}");
+        assert!(!changed.contains("Grün"), "{changed}");
     }
 
     /// An unrecognised (renamed) label is dropped rather than guessed.
@@ -2750,6 +2880,100 @@ pub(crate) mod tests {
             None,
             "pending is no verdict"
         );
+        let lightroom = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmpDM:pick="-1" xmpDM:good="False"/>"#;
+        for (pick, flag) in [("-1", Some(-1)), ("1", Some(1)), ("0", None)] {
+            let xml = lightroom.replace("\"-1\"", &format!("\"{pick}\""));
+            assert_eq!(parse(&xml).unwrap().flag, flag, "Lightroom's {pick}");
+        }
+    }
+
+    /// The catalogue's flag, once written out, stands over the pick Lightroom
+    /// left there, cleared too, until Lightroom changes it.
+    #[test]
+    fn a_pick_changed_in_lightroom_since_we_wrote_is_read() {
+        let lightroom = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmpDM:pick="1"/></rdf:RDF>"#;
+        let flagged = |flag| XmpMeta {
+            flag,
+            ..Default::default()
+        };
+        let flag_in = |xml: &str| parse(xml).unwrap().flag;
+        let now = |xml: &str, pick: &str| {
+            let was = r#"xmpDM:pick="1""#;
+            assert!(xml.contains(was), "{xml}");
+            xml.replace(was, &format!(r#"xmpDM:pick="{pick}""#))
+        };
+
+        let rejected = merge(lightroom, &flagged(Some(-1))).unwrap();
+        assert_eq!(flag_in(&rejected), Some(-1));
+        let picked = merge(lightroom, &flagged(Some(1))).unwrap();
+        assert_eq!(flag_in(&now(&picked, "-1")), Some(-1));
+
+        let cleared = merge(&picked, &flagged(None)).unwrap();
+        assert_eq!(flag_in(&cleared), None);
+        let again = merge(&cleared, &flagged(None)).unwrap();
+        assert_eq!(flag_in(&again), None, "still, written again");
+        assert_eq!(flag_in(&now(&cleared, "-1")), Some(-1));
+
+        // Never read in, it isn't one that was cleared here.
+        let unread = merge(lightroom, &flagged(None)).unwrap();
+        assert_eq!(flag_in(&unread), Some(1));
+    }
+
+    /// Bridge and darktable reject by rating -1, which stays in the file until
+    /// the photo is rated here.
+    #[test]
+    fn a_reject_rated_elsewhere_can_be_cleared_here() {
+        let bridge = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="-1"/></rdf:RDF>"#;
+        let with = |flag, rating| XmpMeta {
+            flag,
+            rating,
+            ..Default::default()
+        };
+        let flag_in = |xml: &str| parse(xml).unwrap().flag;
+
+        let ours = merge(bridge, &with(Some(-1), None)).unwrap();
+        let cleared = merge(&ours, &with(None, None)).unwrap();
+        let cleared = merge(&cleared, &with(None, None)).unwrap();
+        assert_eq!(flag_in(&cleared), None, "{cleared}");
+
+        // Rating it takes their reject out, which is not them unflagging it.
+        let rated = merge(&ours, &with(Some(-1), Some(4))).unwrap();
+        assert_eq!(flag_in(&rated), Some(-1));
+        // And rejected there afterwards, it is read, over a pick made here.
+        let picked = merge(&rated, &with(Some(1), Some(4))).unwrap();
+        let rejected = picked.replace(r#"xmp:Rating="4""#, r#"xmp:Rating="-1""#);
+        assert_ne!(rejected, picked);
+        assert_eq!(flag_in(&rejected), Some(-1));
+    }
+
+    /// darktable writes its labels only in its own field, numbered from 0; an
+    /// `xmp:Label` beside it is what darktable itself goes by.
+    #[test]
+    fn darktables_colour_labels_are_read() {
+        let labelled = |attr: &str| {
+            format!(
+                r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:darktable="http://darktable.sf.net/" {attr}><darktable:colorlabels><rdf:Seq><rdf:li>2</rdf:li><rdf:li>4</rdf:li></rdf:Seq></darktable:colorlabels></rdf:Description>"#
+            )
+        };
+        assert_eq!(parse(&labelled("")).unwrap().color_label, Some(3));
+        let both = labelled(r#"xmp:Label="Red""#);
+        assert_eq!(parse(&both).unwrap().color_label, Some(1));
+
+        // Set and then cleared here, it isn't read back in, however often the
+        // sidecar is written; one changed in darktable since is.
+        let green = XmpMeta {
+            color_label: Some(3),
+            ..Default::default()
+        };
+        let ours = merge(&labelled(""), &green).unwrap();
+        let cleared = merge(&ours, &XmpMeta::default()).unwrap();
+        let cleared = merge(&cleared, &XmpMeta::default()).unwrap();
+        assert_eq!(parse(&cleared).unwrap().color_label, None, "{cleared}");
+        let changed = cleared.replace("<rdf:li>2</rdf:li>", "<rdf:li>0</rdf:li>");
+        assert_eq!(parse(&changed).unwrap().color_label, Some(1));
+        // Never read in, it isn't one that was cleared here.
+        let unread = merge(&labelled(""), &XmpMeta::default()).unwrap();
+        assert_eq!(parse(&unread).unwrap().color_label, Some(3));
     }
 
     /// Sidecars from builds before the public release use the old namespace.
@@ -3219,8 +3443,8 @@ pub(crate) mod tests {
         assert!(same_content(&renamed, &merge(&renamed, &meta).unwrap()));
     }
 
-    fn at(s: &str) -> chrono::NaiveDateTime {
-        chrono::NaiveDateTime::parse_from_str(s, DATE_FORMAT).unwrap()
+    fn at(s: &str) -> DateTime {
+        clock::parse(s, DATE_FORMAT).unwrap()
     }
 
     /// A photo whose clock was an hour out: corrected to 11:00 from the
@@ -3251,7 +3475,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn dates_in(packet: &str) -> Vec<Option<chrono::NaiveDateTime>> {
+    fn dates_in(packet: &str) -> Vec<Option<DateTime>> {
         scan(packet).unwrap().dates
     }
 

@@ -43,6 +43,8 @@ export default {
   "core.msg.noPhotoOpen": "Es ist kein Foto geöffnet",
   "core.msg.noBackup": "Es gibt kein Backup, das die Integritätsprüfung besteht",
   "core.msg.backupGone": "Dieses Backup gibt es nicht mehr: {path}",
+  "core.msg.backupIsDestination":
+    "Der Backup-Ordner ist derselbe Ordner, in den Sie importieren. Wählen Sie einen auf einem anderen Laufwerk.",
   "core.msg.schemaNewer":
     "Die Bibliotheksdatenbank hat das Schema v{current}, aber diese Version versteht nur bis v{target} – aktualisieren Sie die App",
   "core.msg.updatesNotSetUp": "Für diese Version sind keine Updates eingerichtet.",

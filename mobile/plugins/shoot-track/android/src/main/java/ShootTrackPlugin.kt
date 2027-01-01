@@ -19,6 +19,12 @@ class StartArgs {
     lateinit var file: String
     /** How often to ask for a position. */
     var intervalMs: Long = 10_000
+    /** The notification's words, in the app's language. */
+    var channel: String = "SourceLight"
+    var title: String = "SourceLight"
+    var text: String = ""
+    var stoppedTitle: String = "SourceLight"
+    var stoppedText: String = ""
 }
 
 /**
@@ -50,6 +56,11 @@ class ShootTrackPlugin(private val activity: Activity) : Plugin(activity) {
         val intent = Intent(activity, TrackService::class.java)
             .putExtra(TrackService.EXTRA_FILE, args.file)
             .putExtra(TrackService.EXTRA_INTERVAL, args.intervalMs)
+            .putExtra(TrackService.EXTRA_CHANNEL, args.channel)
+            .putExtra(TrackService.EXTRA_TITLE, args.title)
+            .putExtra(TrackService.EXTRA_TEXT, args.text)
+            .putExtra(TrackService.EXTRA_STOPPED_TITLE, args.stoppedTitle)
+            .putExtra(TrackService.EXTRA_STOPPED_TEXT, args.stoppedText)
         ContextCompat.startForegroundService(activity, intent)
         val s = status()
         s.put("recording", true)

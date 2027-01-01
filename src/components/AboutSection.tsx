@@ -131,6 +131,14 @@ export default function AboutSection() {
     setBusy("installing");
     setProblem(null);
     try {
+      await api.downloadUpdate();
+      // Again for work started during the download, unless it is what was
+      // agreed to before it.
+      const since = unfinishedWork(useStore.getState());
+      if (since && since.title !== question?.title && !(await confirm(since))) {
+        setBusy(null);
+        return;
+      }
       // On Windows the installer takes over and the app exits; elsewhere it
       // restarts into the new version. Either way this does not return normally.
       await api.installUpdate();

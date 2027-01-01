@@ -57,6 +57,16 @@ pub fn rederive_missing(conn: &Connection) -> Result<usize> {
     Ok(gone.len())
 }
 
+/// Whether photo `id` is marked [`REDERIVE`].
+pub fn wants_previews(conn: &Connection, id: i32) -> Result<bool> {
+    let size: Option<i64> = conn.query_row(
+        "SELECT file_size FROM photos WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    Ok(size == Some(REDERIVE))
+}
+
 /// What the catalogue knows of each photo file, by path: its quick hash, and
 /// the stamp the last scan saw, if one has since migration 27. One query for
 /// a whole scan, where asking per file was a query a photo.
@@ -124,7 +134,8 @@ pub fn begin_scan_attempts(conn: &mut Connection, files: &[(String, FileStamp)])
 }
 
 /// Ends reads, `(path, failure)`, in one transaction: a file read cleanly is
-/// forgotten here; one that failed keeps why, and is skipped until it changes.
+/// forgotten here; one that failed keeps why, and is skipped until it changes
+/// or the person asks for a rescan.
 pub fn end_scan_attempts(conn: &mut Connection, ended: &[(String, Option<String>)]) -> Result<()> {
     if ended.is_empty() {
         return Ok(());
@@ -132,7 +143,9 @@ pub fn end_scan_attempts(conn: &mut Connection, ended: &[(String, Option<String>
     let tx = conn.transaction()?;
     {
         let mut forget = tx.prepare("DELETE FROM scan_attempts WHERE path = ?1")?;
-        let mut fail = tx.prepare("UPDATE scan_attempts SET reason = ?2 WHERE path = ?1")?;
+        // The read ended, so it no longer counts towards one the app went down on.
+        let mut fail =
+            tx.prepare("UPDATE scan_attempts SET reason = ?2, attempts = 0 WHERE path = ?1")?;
         for (path, failure) in ended {
             match failure {
                 None => forget.execute(params![path])?,
@@ -184,6 +197,21 @@ pub fn restamp_files(conn: &mut Connection, files: &[(String, String, FileStamp)
 }
 
 pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result<i32> {
+    let mut stale = Vec::new();
+    let id = upsert_photo_keeping(conn, p, &mut stale)?;
+    drop_unused_derivatives(conn, &stale)?;
+    Ok(id)
+}
+
+/// [`upsert_photo`], leaving a changed file's old thumbnail, preview and
+/// renders as edited in `stale` for the caller to drop with others'
+/// ([`drop_unused_derivatives`]): a scan of files saved over by the thousand
+/// drops them a batch at a time.
+pub fn upsert_photo_keeping(
+    conn: &Connection,
+    p: &crate::scan::IngestedPhoto,
+    stale: &mut Vec<String>,
+) -> Result<i32> {
     // What the row held before, to tell a file edited in place.
     let before: Option<OldContent> = conn
         .query_row(
@@ -199,6 +227,17 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
             },
         )
         .optional()?;
+    // Its renders as edited, its copies' too: a changed file forgets them.
+    let changed = before
+        .as_ref()
+        .is_some_and(|old| old.hash.as_deref() != Some(p.file_hash.as_str()));
+    let renders: Vec<String> = if changed {
+        conn.prepare("SELECT edited_path FROM photos WHERE path = ?1 AND edited_path IS NOT NULL")?
+            .query_map(params![p.path], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    } else {
+        Vec::new()
+    };
     conn.execute(
         // The scanner only ever writes master rows, so `variant` is 0 here and
         // the conflict target is the (path, variant) pair — a virtual copy
@@ -207,9 +246,15 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
                              aperture, shutter, focal_length, width, height, orientation,
                              thumb_path, preview_path, sharpness, indexed_at, variant,
                              lat, lon, gps_read, brightness, file_size, file_mtime,
-                             colours_read)
+                             colours_read, folder_id)
+         -- In its library folder from the first: filed only once the scan
+         -- ended, the Library menu offered to forget the photos it was adding.
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,0,?18,?19,1,?20,
-                 ?21,?22,1)
+                 ?21,?22,1,
+                 (SELECT id FROM library_folders f
+                   WHERE substr(?1, 1, length(f.path)) = f.path
+                     AND (substr(?1, length(f.path) + 1, 1) IN ('\\', '/')
+                          OR substr(f.path, -1) IN ('\\', '/'))))
          ON CONFLICT(path, variant) DO UPDATE SET
             file_size = excluded.file_size,
             file_mtime = excluded.file_mtime,
@@ -267,7 +312,7 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
             p.thumb_path,
             p.preview_path,
             p.sharpness,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             p.gps.map(|g| g.0),
             p.gps.map(|g| g.1),
             p.brightness,
@@ -282,8 +327,10 @@ pub fn upsert_photo(conn: &Connection, p: &crate::scan::IngestedPhoto) -> Result
     )?;
     if let Some(old) = before {
         copies_follow_file(conn, id)?;
-        if old.hash.as_deref() != Some(p.file_hash.as_str()) {
+        if changed {
             forget_old_content(conn, id, &old)?;
+            stale.extend(old.derivatives.into_iter().flatten());
+            stale.extend(renders);
         }
     }
     Ok(id)
@@ -343,8 +390,7 @@ struct OldContent {
 /// old GPS put it in. The analysis passes pick up what is cleared and work it
 /// out again from the new content. Faces added by hand stay — the user's
 /// say-so, not the detector's — and so do keywords, ratings and edits. The
-/// old thumbnail, preview and face portraits are deleted if no other photo
-/// shares them.
+/// old thumbnail, preview and face portraits are the caller's to drop.
 fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()> {
     // A virtual copy is the same file, so its own analysis goes too.
     conn.execute(
@@ -385,33 +431,70 @@ fn forget_old_content(conn: &Connection, id: i32, old: &OldContent) -> Result<()
         "UPDATE photos SET place_auto = 0 WHERE id = ?1",
         params![id],
     )?;
-    for path in old.derivatives.iter().flatten() {
-        drop_unused_derivative(conn, path)?;
-    }
     Ok(())
 }
 
-/// Deletes a thumbnail or preview no photo refers to any more, and the face
-/// portraits cut from it (`<cache>/faces/<stem>_*.jpg`). By path, never by
-/// hash: duplicates at two paths, and virtual copies, share one file.
-pub fn drop_unused_derivative(conn: &Connection, path: &str) -> Result<()> {
-    let used: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM photos WHERE thumb_path = ?1 OR preview_path = ?1)",
-        params![path],
-        |r| r.get(0),
-    )?;
-    if used {
+/// Held from reading which files are used to deleting the rest.
+static DROPPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Which of these photos, by their place in `photos`, have had a thumbnail or
+/// preview deleted from under them. Asked once their rows are in: a deletion
+/// that read the catalogue before then is waited for, and one that reads it
+/// after leaves their files alone.
+pub fn missing_derivatives(photos: &[[Option<String>; 2]]) -> Vec<usize> {
+    let _dropping = crate::sync::lock_recover(&DROPPING);
+    let gone = |files: &[Option<String>; 2]| files.iter().flatten().any(|f| !Path::new(f).exists());
+    (0..photos.len()).filter(|&i| gone(&photos[i])).collect()
+}
+
+/// Deletes the thumbnails and previews among `paths` that no photo refers to
+/// any more, and the face portraits cut from them
+/// (`<cache>/faces/<stem>_*.jpg`). By path, never by hash: duplicates at two
+/// paths, and virtual copies, share one file.
+///
+/// All at once: the catalogue and each portrait folder are read through once
+/// for the lot. Neither can be looked up by path, and doing it file by file
+/// made binning a few hundred rejects, or forgetting a folder, take minutes.
+///
+/// A scan can be adding a duplicate of a photo being deleted, sharing its
+/// files, and not have its row in yet: see [`missing_derivatives`].
+pub fn drop_unused_derivatives(conn: &Connection, paths: &[String]) -> Result<()> {
+    use std::collections::{HashMap, HashSet};
+    let mut unused: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    if unused.is_empty() {
         return Ok(());
     }
-    let file = Path::new(path);
-    let _ = std::fs::remove_file(file);
-    if let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) {
-        let prefix = format!("{}_", stem.to_string_lossy());
-        if let Ok(entries) = std::fs::read_dir(dir.join("faces")) {
-            for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().starts_with(&prefix) {
-                    let _ = std::fs::remove_file(entry.path());
-                }
+    let _dropping = crate::sync::lock_recover(&DROPPING);
+    let mut stmt = conn.prepare("SELECT thumb_path, preview_path FROM photos")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        for col in 0..2 {
+            if let Some(path) = r.get_ref(col)?.as_str_or_null()? {
+                unused.remove(path);
+            }
+        }
+    }
+    let mut stems: HashMap<std::path::PathBuf, HashSet<String>> = HashMap::new();
+    for path in unused {
+        let file = Path::new(path);
+        let _ = std::fs::remove_file(file);
+        if let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) {
+            stems
+                .entry(dir.join("faces"))
+                .or_default()
+                .insert(stem.to_string_lossy().into_owned());
+        }
+    }
+    for (dir, stems) in stems {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            // A stem can hold a `_` of its own, so each is where it may end.
+            if name
+                .match_indices('_')
+                .any(|(at, _)| stems.contains(&name[..at]))
+            {
+                let _ = std::fs::remove_file(entry.path());
             }
         }
     }
@@ -483,7 +566,7 @@ fn create_variant_in(tx: &Connection, photo_id: i32, name: Option<&str>) -> Resu
          FROM photos WHERE id = ?1",
         params![
             photo_id,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             next,
             master,
             name.map(str::trim).filter(|n| !n.is_empty()),
@@ -526,28 +609,47 @@ pub fn rows_for_path(conn: &Connection, path: &str) -> Result<Vec<(i32, i32)>> {
     Ok(rows)
 }
 
+/// A row [`same_file_rows`] finds: `(path, (id, flag))`.
+pub type SameFileRow = (String, (i32, i32));
+
 /// Catalogue rows whose path is another name for `file`: the same file
 /// reached by a different path, by the file system's own identity (volume and
 /// file index), not by string. Candidates share its file name, which a share
 /// and its mapped drive, or two spellings of a drive root, always do.
-/// `(path, (id, flag))`.
-pub fn same_file_rows(conn: &Connection, file: &Path) -> Result<Vec<(String, (i32, i32))>> {
-    let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-        return Ok(Vec::new());
-    };
-    let own = file.to_string_lossy().to_string();
-    let mut stmt = conn.prepare(
-        "SELECT path, id, flag FROM photos WHERE filename = ?1 COLLATE NOCASE AND path != ?2",
-    )?;
-    let rows = stmt
-        .query_map(params![name, own], |r| {
-            Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?)))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows
-        .into_iter()
-        .filter(|(path, _)| same_file::is_same_file(file, path).unwrap_or(false))
-        .collect())
+pub fn same_file_rows(conn: &Connection, file: &Path) -> Result<Vec<SameFileRow>> {
+    let mut all = same_file_rows_of(conn, &[file.to_string_lossy().to_string()])?;
+    Ok(all.pop().unwrap_or_default())
+}
+
+/// [`same_file_rows`] for each of `files`, in one pass over the catalogue: a
+/// file name can't be looked up whatever its case, so asking file by file read
+/// every photo each time.
+pub fn same_file_rows_of(conn: &Connection, files: &[String]) -> Result<Vec<Vec<SameFileRow>>> {
+    let mut by_name: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (i, file) in files.iter().enumerate() {
+        if let Some(name) = Path::new(file).file_name() {
+            by_name
+                .entry(name.to_string_lossy().to_ascii_lowercase())
+                .or_default()
+                .push(i);
+        }
+    }
+    let mut out = vec![Vec::new(); files.len()];
+    let mut stmt = conn.prepare("SELECT filename, path, id, flag FROM photos")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let name: String = r.get(0)?;
+        let Some(named) = by_name.get(&name.to_ascii_lowercase()) else {
+            continue;
+        };
+        let path: String = r.get(1)?;
+        for &i in named {
+            if path != files[i] && same_file::is_same_file(&files[i], &path).unwrap_or(false) {
+                out[i].push((path.clone(), (r.get(2)?, r.get(3)?)));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Forgets the photos at `paths` — every row, copies included — once their
@@ -568,6 +670,7 @@ pub fn remove_photos_at(conn: &mut Connection, paths: &[String]) -> Result<usize
             "DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE path = ?1)",
             params![path],
         )?;
+        forget_phone_imports(&tx, "path = ?1", &[path])?;
         // Counted first: deleting the photo cascades to its copies, and SQLite
         // does not count cascaded rows among a statement's changes.
         let rows: i64 = tx.query_row(
@@ -582,9 +685,7 @@ pub fn remove_photos_at(conn: &mut Connection, paths: &[String]) -> Result<usize
     tx.commit()?;
     derived.sort();
     derived.dedup();
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(removed)
 }
 
@@ -611,9 +712,7 @@ pub fn remove_copies(conn: &mut Connection, ids: &[i32]) -> Result<usize> {
     tx.commit()?;
     derived.sort();
     derived.dedup();
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(removed)
 }
 
@@ -845,19 +944,21 @@ mod tests {
             p.to_string_lossy().to_string()
         };
         let (own, shared) = (file("own_p.jpg"), file("shared_p.jpg"));
+        let edited = file("1_h1_tag.jpg");
         let portrait = dir.join("faces").join("own_p_1_2_3_4.jpg");
         std::fs::write(&portrait, b"jpeg").unwrap();
         let mut conn = open_memory().unwrap();
         conn.execute_batch(&format!(
-            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, preview_path)
-             VALUES (1, 'D:/a.arw', 'a.arw', 'h1', 'x', '{own}'),
-                    (2, 'D:/b.arw', 'b.arw', 'h2', 'x', '{shared}'),
-                    (3, 'E:/b.arw', 'b.arw', 'h2', 'x', '{shared}');"
+            "INSERT INTO photos (id, path, filename, file_hash, indexed_at, preview_path, edited_path)
+             VALUES (1, 'D:/a.arw', 'a.arw', 'h1', 'x', '{own}', '{edited}'),
+                    (2, 'D:/b.arw', 'b.arw', 'h2', 'x', '{shared}', NULL),
+                    (3, 'E:/b.arw', 'b.arw', 'h2', 'x', '{shared}', NULL);"
         ))
         .unwrap();
         remove_photos_at(&mut conn, &["D:/a.arw".into(), "D:/b.arw".into()]).unwrap();
         assert!(!Path::new(&own).exists());
         assert!(!portrait.exists());
+        assert!(!Path::new(&edited).exists(), "its edited preview too");
         assert!(Path::new(&shared).exists(), "photo 3 still shows it");
     }
 
@@ -1004,7 +1105,9 @@ mod tests {
             gps: None,
             stamp: None,
         };
-        upsert_photo(&conn, &saved_over).unwrap();
+        let mut stale = Vec::new();
+        upsert_photo_keeping(&conn, &saved_over, &mut stale).unwrap();
+        assert!(stale.contains(&"old.jpg".to_string()), "{stale:?}");
         let photo = get_photo(&conn, copy).unwrap().unwrap();
         assert_eq!(photo.edited_path, None);
         assert_eq!(photo.thumb_path.as_deref(), Some("new-t.jpg"));

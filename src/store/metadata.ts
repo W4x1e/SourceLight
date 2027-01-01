@@ -146,7 +146,10 @@ export const createMetadataSlice: Slice<MetadataSlice> = (set, get) => ({
     const read = await api.importXmp(photoIds);
     // Ratings, flags, labels, tags and people may have changed under the
     // current filter, and a sidecar's keyword paths may have filed some.
-    await Promise.all([get().refreshPhotos(photoIds), get().loadKeywords()]);
+    // None given means the whole library, which `refreshPhotos` takes for none.
+    const refreshed = photoIds.length > 0 ? get().refreshPhotos(photoIds) : get().reload();
+    await Promise.all([refreshed, get().loadKeywords()]);
+    get().bumpIptc();
     // Asked, not applied: a date from elsewhere is the user's to take.
     if (read.times.length > 0) void get().offerSidecarTimes(read.times);
     return read;

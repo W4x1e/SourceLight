@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
-import { formatNumber, t } from "../../src/i18n";
+import { t } from "../../src/i18n";
+import { decimals } from "./text";
 
 /** The drawing's size, in its own units. */
 const W = 300;
@@ -49,7 +50,7 @@ function polygon(bins: number[]): string {
   return `0,${H} ${pts.join(" ")} ${W},${H}`;
 }
 
-const clip = (v: number) => formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const clip = (v: number) => decimals(v, 1);
 
 /**
  * The desktop's RGB histogram (components/dev/Histogram.tsx) and clipping
@@ -80,7 +81,9 @@ export default function Histogram({ canvas, frame }: { canvas: RefObject<HTMLCan
           </>
         )}
       </svg>
-      <div className="mt-1 flex justify-between font-mono text-label tabular-nums text-faint">
+      {/* No `tabular-nums`, which is the readouts' monospace: French and
+          Spanish wouldn't fit a line in it. */}
+      <div className="mt-1 flex justify-between gap-2 text-label text-faint">
         <span>{t("develop.histogram.shadowClip", { percent: clip(reading?.shadowClip ?? 0) })}</span>
         <span>{t("develop.histogram.highlightClip", { percent: clip(reading?.highlightClip ?? 0) })}</span>
       </div>

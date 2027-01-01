@@ -72,6 +72,7 @@ beforeEach(() => {
     photos: [photo(10), photo(1), photo(11)],
     searchResults: null,
     lightboxSet: null,
+    mode: "browse",
     selected: new Set(),
     develop: info(1),
     developWanted: 1,
@@ -226,4 +227,41 @@ it("adds a spot with the left button only", async () => {
   fireEvent.pointerDown(pad, { button: 0, clientX: 10, clientY: 10 });
   await settle();
   expect(stack().spots).toHaveLength(1);
+});
+
+it("lets go of what is selected to erase when the photo is turned", async () => {
+  core.answers.aiSelectPoints = () => Promise.resolve({ components: [], adjustments: {}, name: "Selection" });
+  const { container } = render(<Develop />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Retouch/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Erase" }));
+  fireEvent.pointerDown([...container.querySelectorAll(".cursor-crosshair")].at(-1)!, { button: 0, clientX: 50, clientY: 50 });
+  fireEvent.pointerUp(window);
+  await settle();
+  const clear = () => (screen.getByRole("button", { name: "Clear selection" }) as HTMLButtonElement).disabled;
+  expect(clear()).toBe(false);
+  const turned = withStackDefaults({} as EditStack);
+  act(() => useStore.setState({ develop: info(1, { contrast: 0.2 }) }));
+  expect(clear()).toBe(false);
+  act(() => useStore.setState({ develop: info(1, { geometry: { ...turned.geometry, quarterTurns: 1 } }) }));
+  expect(clear()).toBe(true);
+});
+
+describe("copying to the photos chosen", () => {
+  it("takes the frames chosen in Cull, not Browse's selection behind it", async () => {
+    useStore.setState({
+      mode: "cull",
+      selected: new Set([10]),
+      cullTarget: { ids: [1, 11], strip: [] },
+    });
+    core.answers.copySettingsTo = () => Promise.resolve(1);
+    core.answers.getPhotosByIds = () => Promise.resolve([]);
+    render(<Develop />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "To 1 selected…" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await settle();
+    expect(sent("copySettingsTo").at(-1)!.slice(1, 3)).toEqual([1, [11]]);
+  });
 });

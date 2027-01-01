@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
-import { useEscape } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import type { LibraryFolder } from "../bindings";
 import { formatNumber, t, tx } from "../i18n";
@@ -72,7 +72,7 @@ export function FolderList({ onAct = () => {} }: { onAct?: () => void }) {
       <div className="ml-[18px] mt-1 flex flex-wrap gap-1">
         {f.online ? (
           <button
-            onClick={act(() => runScan(f.path))}
+            onClick={act(() => runScan(f.path, true))}
             disabled={scanning !== null}
             className="btn-ghost px-1.5 py-0.5 text-label"
           >
@@ -80,7 +80,11 @@ export function FolderList({ onAct = () => {} }: { onAct?: () => void }) {
           </button>
         ) : null}
         {(!f.online || f.missing > 0) && (
-          <button onClick={act(() => locateFolder(f))} className="btn-ghost px-1.5 py-0.5 text-label">
+          <button
+            onClick={act(() => locateFolder(f))}
+            disabled={scanning !== null}
+            className="btn-ghost px-1.5 py-0.5 text-label"
+          >
             {t("library.libraryMenu.locate")}
           </button>
         )}
@@ -92,7 +96,13 @@ export function FolderList({ onAct = () => {} }: { onAct?: () => void }) {
         >
           {t("library.libraryMenu.folderKeywords")}
         </button>
-        <button onClick={act(() => removeFolder(f))} className="btn-ghost px-1.5 py-0.5 text-label">
+        {/* Not while it is being scanned: the scan would go on adding photos
+            to a folder that is no longer there. */}
+        <button
+          onClick={act(() => removeFolder(f))}
+          disabled={scanning !== null}
+          className="btn-ghost px-1.5 py-0.5 text-label"
+        >
           {t("library.libraryMenu.removeFolder")}
         </button>
       </div>
@@ -139,7 +149,7 @@ export function FolderList({ onAct = () => {} }: { onAct?: () => void }) {
         </button>
         {folders.length > 1 && (
           <button
-            onClick={act(() => runScan())}
+            onClick={act(() => runScan(undefined, true))}
             disabled={scanning !== null}
             className="btn-ghost ml-auto text-caption"
           >
@@ -160,6 +170,7 @@ export default function LibraryMenu() {
   const presence = usePresence(open);
   const ref = useRef<HTMLDivElement>(null);
   useEscape(open, () => setOpen(false));
+  useFocusReturn(open, ref);
 
   useEffect(() => {
     if (!open) return;

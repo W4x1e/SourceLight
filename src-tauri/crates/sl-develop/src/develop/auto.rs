@@ -318,14 +318,11 @@ const WB_LIMIT: f32 = 0.35; // well short of the -1..1 slider ends
 /// - **tint**: magenta-positive / green-negative, so neutrals leaning green get
 ///   magenta added back (positive) and vice-versa.
 ///
-/// Returns no change when there wasn't enough neutral reference in the frame —
-/// better to leave WB alone than to swing it on a guess.
-pub fn auto_wb(s: &WbStats) -> AutoWb {
+/// `None` when there wasn't enough neutral reference in the frame: better to
+/// leave the balance the photo has than to swing it, or zero it, on a guess.
+pub fn auto_wb(s: &WbStats) -> Option<AutoWb> {
     if s.neutral_fraction < MIN_NEUTRAL_FRAC {
-        return AutoWb {
-            warmth: 0.0,
-            tint: 0.0,
-        };
+        return None;
     }
     let r = s.r_mean.max(1e-3);
     let g = s.g_mean.max(1e-3);
@@ -339,7 +336,7 @@ pub fn auto_wb(s: &WbStats) -> AutoWb {
     let tint_error = (g / (r * b).sqrt()).ln();
     let tint = clamp(WB_TINT_GAIN * tint_error, -WB_LIMIT, WB_LIMIT);
 
-    AutoWb { warmth, tint }
+    Some(AutoWb { warmth, tint })
 }
 
 /// How far from neutral a colour is, as two log ratios: red against blue
@@ -604,7 +601,7 @@ mod tests {
     #[test]
     fn a_neutral_grey_needs_no_correction() {
         let s = wb_stats_from_pixels(&solid(128, 1000));
-        let wb = auto_wb(&s);
+        let wb = auto_wb(&s).unwrap();
         assert!(wb.warmth.abs() < 0.02 && wb.tint.abs() < 0.02, "{wb:?}");
     }
 
@@ -612,20 +609,28 @@ mod tests {
     fn a_warm_cast_is_cooled_and_a_blue_cast_warmed() {
         // Warm near-neutral midtones (r>b, low saturation): should cool (warmth<0).
         let warm = wb_stats_from_pixels(&solid_rgb(150, 130, 118, 1000));
-        assert!(auto_wb(&warm).warmth < -0.05, "{:?}", auto_wb(&warm));
+        assert!(
+            auto_wb(&warm).unwrap().warmth < -0.05,
+            "{:?}",
+            auto_wb(&warm)
+        );
         // Blue cast (b>r): should warm (warmth>0).
         let cool = wb_stats_from_pixels(&solid_rgb(118, 130, 150, 1000));
-        assert!(auto_wb(&cool).warmth > 0.05);
+        assert!(auto_wb(&cool).unwrap().warmth > 0.05);
     }
 
     #[test]
     fn a_green_cast_gets_magenta_and_a_magenta_cast_gets_green() {
         // Green-leaning neutral (g high): tint should go positive (magenta).
         let green = wb_stats_from_pixels(&solid_rgb(126, 140, 126, 1000));
-        assert!(auto_wb(&green).tint > 0.05, "{:?}", auto_wb(&green));
+        assert!(
+            auto_wb(&green).unwrap().tint > 0.05,
+            "{:?}",
+            auto_wb(&green)
+        );
         // Magenta-leaning (g low): tint should go negative (green).
         let magenta = wb_stats_from_pixels(&solid_rgb(140, 120, 140, 1000));
-        assert!(auto_wb(&magenta).tint < -0.05);
+        assert!(auto_wb(&magenta).unwrap().tint < -0.05);
     }
 
     #[test]
@@ -634,13 +639,7 @@ mod tests {
         // declines rather than trying to "correct" a deliberate colour.
         let s = wb_stats_from_pixels(&solid_rgb(220, 20, 20, 1000));
         assert!(s.neutral_fraction < MIN_NEUTRAL_FRAC);
-        assert_eq!(
-            auto_wb(&s),
-            AutoWb {
-                warmth: 0.0,
-                tint: 0.0
-            }
-        );
+        assert_eq!(auto_wb(&s), None);
     }
 
     #[test]
@@ -649,7 +648,7 @@ mod tests {
         // so the grey wins and almost no correction is applied.
         let mut px = solid(128, 900);
         px.extend(solid_rgb(220, 20, 20, 100));
-        let wb = auto_wb(&wb_stats_from_pixels(&px));
+        let wb = auto_wb(&wb_stats_from_pixels(&px)).unwrap();
         assert!(wb.warmth.abs() < 0.05 && wb.tint.abs() < 0.05, "{wb:?}");
     }
 

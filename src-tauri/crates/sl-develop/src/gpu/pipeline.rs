@@ -40,6 +40,11 @@ pub const PROXY_EDGE: u32 = 1400;
 /// uploading cheap while staying smooth under the sampler.
 const MASK_COVERAGE_EDGE: u32 = 512;
 
+/// The same with a model's mask among them. Its edge follows hair and
+/// branches, not a brush, and is kept at this size (`develop::ai`): halved, it
+/// left a soft rim round the subject, twelve pixels wide in a 24 MP export.
+const AI_COVERAGE_EDGE: u32 = 1024;
+
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct MosaicParams {
@@ -94,7 +99,9 @@ struct DevelopParams {
     detail: [f32; 4],
     /// `[sharpen amount, sharpen radius, sharpen masking, noise reduction]`.
     sharpen: [f32; 4],
-    /// `[distortion, vignetting, chromatic aberration, unused]`.
+    /// `[distortion, vignetting, chromatic aberration, scale that fills the
+    /// frame]`, the last 1 for an edit from before version 5
+    /// ([`DevelopSession::lens`]).
     lens: [f32; 4],
     /// `[colour-noise amount, chroma-blur lod, luma-coarse lod, sharpen detail]`.
     nr: [f32; 4],
@@ -110,8 +117,10 @@ struct DevelopParams {
     /// colour intensity, applied after the mixer and grade; the last two are
     /// the output space's luminance weights for `gamut_map` (blue is the rest).
     color: [f32; 4],
-    /// `[perceptual mixer on, colour ranges read OkLCh, unused, unused]`, as
-    /// 0 or 1: how a version-4 edit reads hue (`develop::oklab`).
+    /// `[perceptual mixer on, colour ranges read OkLCh, filters follow the
+    /// lens, unused]`, as 0 or 1: how a version-4 edit reads hue
+    /// (`develop::oklab`), and whether what looks around a pixel does so where
+    /// the lens correction read it, as from version 5.
     hue: [f32; 4],
 }
 
@@ -366,29 +375,30 @@ fn orient(orientation: u8, (u, v): (f32, f32)) -> (f32, f32) {
     }
 }
 
-/// As `lens_distort` in develop.wgsl: `k` is the shader's distortion
-/// strength, and the radius is measured in pixels of the stored image, a
-/// corner being 1.
-fn lens_distort((u, v): (f32, f32), k: f32, (w, h): (u32, u32)) -> (f32, f32) {
+/// As `lens_distort` in develop.wgsl, with the `lens` it is given: the radius
+/// is measured in pixels of the stored image, a corner being 1.
+fn lens_distort((u, v): (f32, f32), lens: [f32; 4], (w, h): (u32, u32)) -> (f32, f32) {
+    let [k, _, _, scale] = lens;
     if k.abs() < 1e-6 {
         return (u, v);
     }
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     let (dx, dy) = ((u - 0.5) * w, (v - 0.5) * h);
     let r2 = (dx * dx + dy * dy) / (0.25 * (w * w + h * h));
-    let s = 1.0 + k * r2;
+    let s = (1.0 + k * r2) * scale;
     (0.5 + dx * s / w, 0.5 + dy * s / h)
 }
 
 /// [`lens_distort`] run backwards. A few fixed-point steps settle it: at the
 /// strongest the slider allows, the scale changes by a quarter across the
 /// whole frame.
-fn lens_undistort((u, v): (f32, f32), k: f32, (w, h): (u32, u32)) -> (f32, f32) {
+fn lens_undistort((u, v): (f32, f32), lens: [f32; 4], (w, h): (u32, u32)) -> (f32, f32) {
+    let [k, _, _, scale] = lens;
     if k.abs() < 1e-6 {
         return (u, v);
     }
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
-    let (sx, sy) = ((u - 0.5) * w, (v - 0.5) * h);
+    let (sx, sy) = ((u - 0.5) * w / scale, (v - 0.5) * h / scale);
     let corner = 0.25 * (w * w + h * h);
     let (mut dx, mut dy) = (sx, sy);
     for _ in 0..8 {
@@ -437,6 +447,16 @@ impl DevelopSession {
         )
     }
 
+    /// `stack`'s lens corrections as the shader takes them, with the scale
+    /// that fills the frame when the edit has one.
+    fn lens(&self, stack: &EditStack) -> [f32; 4] {
+        let mut lens = stack.lens.to_shader();
+        if stack.fills_frame() {
+            lens[3] = crate::develop::lens::fill_scale(lens[0], self.stored);
+        }
+        lens
+    }
+
     /// Exactly where the develop pass reads the stored image for a point of
     /// the framed photo: [`Self::stored_uv`]'s mapping and then the lens's
     /// distortion about the sensor's centre. Unclamped, in UV of
@@ -444,7 +464,7 @@ impl DevelopSession {
     pub fn sample_uv(&self, stack: &EditStack, framed: (f32, f32)) -> (f32, f32) {
         lens_distort(
             self.oriented_uv(stack, framed),
-            stack.lens.to_shader()[0],
+            self.lens(stack),
             self.stored,
         )
     }
@@ -454,7 +474,7 @@ impl DevelopSession {
     /// the framed photo is carried onto the sensor's own pixels. Outside 0..1
     /// for a pixel the crop leaves out.
     pub fn framed_uv(&self, stack: &EditStack, stored: (f32, f32)) -> (f32, f32) {
-        let o = lens_undistort(stored, stack.lens.to_shader()[0], self.stored);
+        let o = lens_undistort(stored, self.lens(stack), self.stored);
         // Every orientation is its own inverse but the two quarter turns,
         // which undo each other.
         let back = match self.orientation {
@@ -1930,7 +1950,7 @@ impl Pipeline {
                 stack.detail.sharpen_masking,
                 stack.detail.noise,
             ],
-            lens: stack.lens.to_shader(),
+            lens: session.lens(stack),
             nr: [
                 stack.detail.color_noise,
                 lods.noise_chroma,
@@ -1969,7 +1989,7 @@ impl Pipeline {
                     stack.perceptual_hue() && !stack.mixer().is_neutral(),
                 )),
                 f32::from(u8::from(stack.perceptual_hue())),
-                0.0,
+                f32::from(u8::from(stack.fills_frame())),
                 0.0,
             ],
         };
@@ -2066,7 +2086,7 @@ impl Pipeline {
     /// from their stored bitmap and resized to fit. Always `MAX_COMPONENTS`
     /// layers so the binding matches the shader's indexing; 1x1 when there are
     /// none, so the common case allocates almost nothing. Sized to the frame
-    /// aspect (long edge `MASK_COVERAGE_EDGE`) so a round brush stays round.
+    /// aspect so a round brush stays round.
     fn coverage_view(
         &self,
         gpu: &Gpu,
@@ -2077,7 +2097,15 @@ impl Pipeline {
         let (cw, ch) = if shapes.is_empty() {
             (1, 1)
         } else {
-            fit_within(fw, fh, MASK_COVERAGE_EDGE)
+            let ai = |s: &&crate::develop::mask::MaskShape| {
+                matches!(s, crate::develop::mask::MaskShape::Ai { .. })
+            };
+            let edge = if shapes.iter().any(ai) {
+                AI_COVERAGE_EDGE
+            } else {
+                MASK_COVERAGE_EDGE
+            };
+            fit_within(fw, fh, edge)
         };
         let mut kept = self.coverage.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(c) = kept.as_ref() {
@@ -4392,6 +4420,44 @@ mod tests {
         );
     }
 
+    /// A model's hard edge, a pixel wide at 1024, stays that sharp.
+    #[test]
+    fn an_ai_masks_edge_is_kept_sharp() {
+        use crate::develop::mask::{encode_ai, LocalAdjustments, Mask, MaskShape};
+        let Some(gpu) = gpu() else { return };
+        let pipeline = Pipeline::new(gpu);
+        let session = pipeline
+            .prepare(gpu, &wide_sensor(1024, 64))
+            .expect("prepare");
+        let matte: Vec<u8> = (0..1024 * 64)
+            .map(|i| if i % 1024 < 511 { 0 } else { 255 })
+            .collect();
+        let stack = EditStack {
+            masks: vec![Mask {
+                adjustments: LocalAdjustments {
+                    exposure: 2.0,
+                    ..Default::default()
+                },
+                ..Mask::single(MaskShape::Ai {
+                    label: "Subject".into(),
+                    width: 1024,
+                    height: 64,
+                    rle: encode_ai(&matte),
+                })
+            }],
+            ..Default::default()
+        };
+        let px = pipeline
+            .render_to_pixels(gpu, &session, &stack, 1024, 64)
+            .expect("render");
+        let at = |x: usize| px[(32 * 1024 + x) * 4 + 1] as i32;
+        let between = (480..540)
+            .filter(|&x| (at(x) - at(400)).abs() > 6 && (at(x) - at(600)).abs() > 6)
+            .count();
+        assert!(at(600) > at(400) + 20, "the mask lifts its side");
+        assert!(between <= 1, "{between} pixels of soft edge");
+    }
+
     /// A mask's own clarity, whites and blacks act like the global ones
     /// where it covers, and a mask elsewhere leaves the pixels alone.
     #[test]
@@ -4795,8 +4861,10 @@ mod tests {
 
         // The disc's area. Reading further out shrinks what is visible, so
         // positive distortion — which corrects barrel — makes the disc smaller.
+        // As an edit from before the picture was scaled to fill the frame.
         let disc_area = |distortion: f32| {
             let stack = EditStack {
+                version: 4,
                 lens: crate::develop::LensCorrection {
                     distortion,
                     ..Default::default()
@@ -4825,6 +4893,170 @@ mod tests {
             pushed > plain * 1.05,
             "negative distortion did not push it out: {plain} -> {pushed}"
         );
+    }
+
+    /// A corner lifted by the vignetting correction is no brighter for being
+    /// sharpened as well: there is nothing in a flat scene to sharpen.
+    #[test]
+    fn sharpening_does_not_brighten_a_corrected_corner_again() {
+        let Some(gpu) = gpu() else { return };
+        let raw = wide_sensor(128, 128);
+        let corner = |sharpen: f32, texture: f32| {
+            let stack = EditStack {
+                lens: crate::develop::LensCorrection {
+                    vignetting: 0.8,
+                    ..Default::default()
+                },
+                detail: crate::develop::Detail {
+                    sharpen,
+                    texture,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            render(gpu, &raw, &stack)[((4 * 128 + 4) * 4 + 1) as usize] as i32
+        };
+        let plain = corner(0.0, 0.0);
+        assert!((corner(0.8, 0.0) - plain).abs() <= 1, "sharpened");
+        assert!((corner(0.0, 0.8) - plain).abs() <= 1, "with texture");
+    }
+
+    /// Sharpening after a spot is cloned over leaves the blemish gone.
+    #[test]
+    fn sharpening_does_not_bring_a_removed_spot_back() {
+        let Some(gpu) = gpu() else { return };
+        let mut raw = wide_sensor(128, 128);
+        for y in 62..66 {
+            for x in 62..66 {
+                raw.cfa[(y * 128 + x) as usize] /= 8;
+            }
+        }
+        let render = |sharpen: f32| {
+            let stack = EditStack {
+                spots: vec![crate::develop::spot::Spot {
+                    target_x: 0.5,
+                    target_y: 0.5,
+                    source_x: 0.25,
+                    source_y: 0.25,
+                    radius: 0.08,
+                    feather: 0.2,
+                    heal: false,
+                }],
+                detail: crate::develop::Detail {
+                    sharpen,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            render(gpu, &raw, &stack)
+        };
+        let (plain, sharp) = (render(0.0), render(0.8));
+        for y in 58..70u32 {
+            for x in 58..70u32 {
+                let i = ((y * 128 + x) * 4 + 1) as usize;
+                let (a, b) = (plain[i] as i32, sharp[i] as i32);
+                assert!((a - b).abs() <= 2, "at {x},{y}: {a} -> {b}");
+            }
+        }
+    }
+
+    /// A 180 x 120 picture, or on its side, whose red and green say where in
+    /// it a pixel is.
+    fn position_picture(gpu: &Gpu, pipeline: &Pipeline, (w, h): (u32, u32)) -> DevelopSession {
+        use crate::raster::{Pixels, RenderedImage};
+        let at = |i: u32, n: u32| (255.0 * (i as f32 + 0.5) / n as f32).round() as u8;
+        let picture =
+            image::ImageBuffer::from_fn(w, h, |x, y| image::Rgb([at(x, w), at(y, h), 128]));
+        let img = RenderedImage::new(Pixels::Eight(picture), 1, None);
+        pipeline.prepare_rendered(gpu, &img).expect("prepare")
+    }
+
+    /// Correcting distortion either way fills the frame, right to its edge,
+    /// with the photo's own pixels; an edit from before version 5 still reads
+    /// past them. What is drawn is what `sample_uv` says, which carries
+    /// selections onto the sensor.
+    #[test]
+    fn a_distortion_correction_fills_the_frame_with_real_pixels() {
+        let Some(gpu) = gpu() else { return };
+        let pipeline = Pipeline::new(gpu);
+        for (w, h) in [(180, 120), (120, 180)] {
+            let session = position_picture(gpu, &pipeline, (w, h));
+            for (version, distortion) in [(4, 1.0), (4, -1.0), (5, 1.0), (5, -1.0), (5, 0.3)] {
+                let mut stack = EditStack {
+                    version,
+                    ..Default::default()
+                };
+                stack.lens.distortion = distortion;
+                let px = pipeline
+                    .render_to_pixels(gpu, &session, &stack, w, h)
+                    .expect("render");
+                // The furthest any point of the frame's edge reads from the
+                // centre, across or down: 0.5 is the photo's own edge.
+                let mut reach = 0.0f32;
+                for y in 0..h {
+                    for x in 0..w {
+                        let framed = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                        let read = session.sample_uv(&stack, framed);
+                        let i = ((y * w + x) * 4) as usize;
+                        for (got, want) in [(px[i], read.0), (px[i + 1], read.1)] {
+                            let want = 255.0 * want.clamp(0.0, 1.0);
+                            assert!(
+                                (got as f32 - want).abs() < 3.0,
+                                "version {version}, {distortion} at {x},{y}: {got}, not {want}"
+                            );
+                        }
+                    }
+                }
+                for i in 0..=100 {
+                    let t = i as f32 / 100.0;
+                    for edge in [(t, 0.0), (0.0, t)] {
+                        let (u, v) = session.sample_uv(&stack, edge);
+                        reach = reach.max((u - 0.5).abs()).max((v - 0.5).abs());
+                    }
+                }
+                let filled = (reach - 0.5).abs() < 1e-4;
+                assert_eq!(
+                    filled,
+                    version == 5,
+                    "version {version}, {distortion}: the edge reads {reach} from the centre"
+                );
+            }
+        }
+    }
+
+    /// Sharpening a corrected photo compares each pixel with the ones around
+    /// it in the photo, not with those the uncorrected picture had there,
+    /// which drew a faint second copy of every edge.
+    #[test]
+    fn sharpening_a_corrected_photo_leaves_no_ghost_edges() {
+        let Some(gpu) = gpu() else { return };
+        use crate::raster::{Pixels, RenderedImage};
+        let pipeline = Pipeline::new(gpu);
+        let (w, h) = (180, 120);
+        // Dark on the left, light on the right, the edge well off the centre.
+        let picture = image::ImageBuffer::from_fn(w, h, |x, _| {
+            image::Rgb([if x < 140 { 60u8 } else { 180 }; 3])
+        });
+        let img = RenderedImage::new(Pixels::Eight(picture), 1, None);
+        let session = pipeline.prepare_rendered(gpu, &img).expect("prepare");
+        let mut stack = EditStack::default();
+        stack.lens.distortion = 1.0;
+        stack.detail.sharpen = 1.0;
+        let px = pipeline
+            .render_to_pixels(gpu, &session, &stack, w, h)
+            .expect("render");
+        for y in 0..h {
+            for x in 0..w {
+                let framed = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                let from_edge = session.sample_uv(&stack, framed).0 * w as f32 - 140.0;
+                if from_edge.abs() < 4.0 {
+                    continue;
+                }
+                let flat = if from_edge < 0.0 { 60i32 } else { 180 };
+                let got = px[((y * w + x) * 4) as usize] as i32;
+                assert!((got - flat).abs() <= 2, "{got} at {x},{y}, not {flat}");
+            }
+        }
     }
 
     /// The proxy exists so slider changes stay cheap; it must not distort the

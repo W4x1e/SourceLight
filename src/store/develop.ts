@@ -4,6 +4,7 @@ import type { Group } from "../bindings";
 import { toast } from "../lib/dialogs";
 import { t } from "../i18n";
 import { maskComponents, type DevelopInfo, type EditStack, type Mask, type Photo } from "../types";
+import { landOn } from "./selection";
 import type { Slice, State } from "./types";
 
 /**
@@ -93,8 +94,8 @@ export function masksOnto(edited: Mask[], was: Mask[], now: Mask[]): Mask[] {
 }
 
 /** The photos Develop steps through and shows along its foot: the set it was
- *  opened from — a person or a place in the Lightbox, look-alikes, else the
- *  grid's. */
+ *  opened from — a person or a place in the Lightbox, Cull's frames in
+ *  its order, look-alikes, else the grid's. */
 export function developPhotos(s: Pick<State, "lightboxSet" | "searchResults" | "photos">): Photo[] {
   return s.lightboxSet ?? s.searchResults ?? s.photos;
 }
@@ -155,7 +156,9 @@ export interface DevelopSlice {
   /** The photo Develop was last asked to open, which may not be open yet:
    *  stepping goes on from it, and a slower answer for another is dropped. */
   developWanted: number | null;
-  openDevelop: (photoId: number) => Promise<void>;
+  /** Opens a photo. `from` is the set to step through, when it isn't what the
+   *  grid or the Lightbox is showing: Cull's strip, in Cull's order. */
+  openDevelop: (photoId: number, from?: Photo[]) => Promise<void>;
   closeDevelop: () => Promise<void>;
   /** Commits an edit. `base` is the edit it was made on, when that isn't the
    *  one here: only what differs from it is changed. */
@@ -259,7 +262,7 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     }
   };
 
-  const open = async (photoId: number) => {
+  const open = async (photoId: number, from?: Photo[]) => {
     // The photo asked for last wins: stepping fast asks for several
     // before the first is open, and an answer for one since passed over
     // is dropped rather than shown for a moment.
@@ -268,7 +271,12 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       autoActive: null,
       developWanted: photoId,
       // The set of a Lightbox closed since is not what it is opened from.
-      ...(!developShown(get()) && get().lightboxIndex === null ? { lightboxSet: null } : {}),
+      // Cull's strip where it is opened from there.
+      ...(from
+        ? { lightboxSet: from }
+        : !developShown(get()) && get().lightboxIndex === null
+          ? { lightboxSet: get().cullTarget.strip.length > 0 ? get().cullTarget.strip : null }
+          : {}),
     });
     // The last photo's changes first: once this one is open they are refused.
     if (editsPending()) {
@@ -304,7 +312,11 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
       } else {
         // Nothing open yet: Develop, there since it was asked for, goes
         // again, and the toast says why.
-        set({ developError: said, developWanted: null });
+        set({
+          developError: said,
+          developWanted: null,
+          ...(get().lightboxIndex === null ? { lightboxSet: null } : {}),
+        });
         toast(said, "error");
       }
     }
@@ -334,8 +346,8 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     },
 
     developWanted: null,
-    openDevelop: (photoId) => {
-      const mine = open(photoId);
+    openDevelop: (photoId, from) => {
+      const mine = open(photoId, from);
       opening = mine;
       void mine.finally(() => {
         if (opening === mine) opening = null;
@@ -344,15 +356,10 @@ export const createDevelopSlice: Slice<DevelopSlice> = (set, get) => {
     },
 
     closeDevelop: async () => {
-      const { develop, searchResults, photos, selected } = get();
-      const left = develop?.photoId;
-      // The grid goes to the photo that was on screen, not the one Develop was
-      // opened on: the next key was for that one, screens away. Several
-      // selected stay so.
-      const here = left != null && (searchResults ?? photos).some((p) => p.id === left);
+      const left = get().develop?.photoId;
       set({
-        ...(here ? { focusId: left } : {}),
-        ...(here && selected.size === 1 ? { selected: new Set([left]), anchorId: left } : {}),
+        showDevelopExport: false,
+        ...landOn(get(), left),
         develop: null,
         developError: null,
         developWanted: null,

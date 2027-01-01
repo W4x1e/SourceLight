@@ -28,6 +28,7 @@ use sl_develop::develop::eyedropper::neutral_point;
 use sl_develop::develop::geometry::ViewPort;
 use sl_develop::develop::lut_packs::{self, LookInfo};
 use sl_develop::develop::presets::{self, PresetGroupInfo};
+use sl_develop::develop::reframe;
 use sl_develop::develop::stack::{Group, CURRENT_VERSION};
 use sl_develop::develop::{EditStack, History};
 use sl_develop::gpu::pipeline::{DevelopSession, Pipeline};
@@ -156,10 +157,26 @@ struct Open {
     source: Source,
     session: DevelopSession,
     history: History,
+    /// The edit it opened with: where its masks and spots were put.
+    opened_with: EditStack,
     /// The film look on the GPU session now.
     look: String,
     /// The opening's, which the page sends with each change.
     token: u64,
+}
+
+impl Open {
+    /// `stack`, the page's edit, with the masks and spots made on the computer
+    /// still on what they were put on. The phone can't change them, but it
+    /// crops and turns the photo under them, and the page sends them as they
+    /// were before. Carried from the opening each time, not from the crop
+    /// before: a selection keeps only what is in the frame, so a tight crop on
+    /// the way to a wider one cut it for good.
+    fn placed(&self, mut stack: EditStack) -> EditStack {
+        let (w, h) = (self.session.width, self.session.height);
+        reframe::keep_local(&mut stack, &self.opened_with, w, h);
+        stack
+    }
 }
 
 impl Editor {
@@ -427,6 +444,7 @@ async fn open_on_gpu(
         let open = Open {
             source,
             session,
+            opened_with: stack.clone(),
             history: History::new(stack),
             look: String::new(),
             token: inner.next_token(),
@@ -439,19 +457,19 @@ async fn open_on_gpu(
     .map_err(|e| e.to_string())?
 }
 
-/// Runs `f` on the history of `token`'s opening and keeps where it leaves
+/// Runs `f`, a change to the history, on `token`'s opening and keeps where it leaves
 /// the edit, off the main thread: a frame being drawn holds the photo, and
 /// the main thread waiting for it is the app not responding.
 async fn on_history(
     app: tauri::AppHandle,
     token: u64,
-    f: impl FnOnce(&mut History) + Send + 'static,
+    f: impl FnOnce(&mut Open) + Send + 'static,
 ) -> Result<Step, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let editor = app.state::<Editor>();
         let mut inner = editor.inner.lock().unwrap();
         let open = inner.open_for(token)?;
-        f(&mut open.history);
+        f(open);
         Ok(step(open))
     })
     .await
@@ -466,21 +484,25 @@ pub async fn edit_commit(
     token: u64,
     stack: EditStack,
 ) -> Result<Step, String> {
-    on_history(app, token, move |h| h.push("Edit", stack)).await
+    on_history(app, token, move |open| {
+        let stack = open.placed(stack);
+        open.history.push("Edit", stack);
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn edit_undo(app: tauri::AppHandle, token: u64) -> Result<Step, String> {
-    on_history(app, token, |h| {
-        let _ = h.undo();
+    on_history(app, token, |open| {
+        let _ = open.history.undo();
     })
     .await
 }
 
 #[tauri::command]
 pub async fn edit_redo(app: tauri::AppHandle, token: u64) -> Result<Step, String> {
-    on_history(app, token, |h| {
-        let _ = h.redo();
+    on_history(app, token, |open| {
+        let _ = open.history.redo();
     })
     .await
 }
@@ -529,6 +551,7 @@ pub async fn edit_auto(
 ) -> Result<EditStack, String> {
     let look = stack.lut.name.clone();
     on_open(&editor, token, look, move |engine, open| {
+        let stack = open.placed(stack);
         let measurement = match kind {
             Auto::Tone => AutoTone::neutral_measurement(&stack),
             Auto::Wb => AutoWb::neutral_measurement(&stack),
@@ -545,7 +568,11 @@ pub async fn edit_auto(
         let mut target = stack;
         match kind {
             Auto::Tone => auto::auto_tone(&auto::stats_from_pixels(&pixels)).apply_to(&mut target),
-            Auto::Wb => auto::auto_wb(&auto::wb_stats_from_pixels(&pixels)).apply_to(&mut target),
+            Auto::Wb => {
+                if let Some(wb) = auto::auto_wb(&auto::wb_stats_from_pixels(&pixels)) {
+                    wb.apply_to(&mut target);
+                }
+            }
         }
         Ok(target)
     })
@@ -564,6 +591,7 @@ pub async fn edit_pick_wb(
 ) -> Result<EditStack, String> {
     let look = stack.lut.name.clone();
     on_open(&editor, token, look, move |engine, open| {
+        let stack = open.placed(stack);
         let wb = engine
             .gpu
             .checked("picking the white balance", || {
@@ -768,6 +796,8 @@ fn copy_name(original: &str) -> String {
 /// Zoomed in, `?k=<times>&cx=<x>&cy=<y>`: `k` times the size that fits,
 /// around the spot (`cx`, `cy`) from 0 to 1 across the framed photo, as the
 /// desktop's viewport draws it. Only the part that shows is rendered.
+///
+/// `?whole=1` releases the crop, for the Crop tool.
 pub fn serve_frame(app: &tauri::AppHandle, path: &str, query: &str) -> Response<Vec<u8>> {
     let frame = parse_frame(path, query).and_then(|f| render_frame(app, &f));
     let builder = Response::builder()
@@ -788,6 +818,8 @@ struct FrameRequest {
     stack: EditStack,
     /// Zoomed in: times the size that fits, and the spot in the middle.
     view: Option<(f32, [f32; 2])>,
+    /// Uncropped, for the Crop tool.
+    whole: bool,
 }
 
 /// The view a frame's query asks for, if it zooms in at all.
@@ -829,6 +861,7 @@ fn parse_frame(path: &str, query: &str) -> Result<FrameRequest, String> {
             .clamp(40, 95),
         stack: serde_json::from_slice(&json).map_err(|e| e.to_string())?,
         view: parse_view(query)?,
+        whole: query.split('&').any(|p| p == "whole=1"),
     })
 }
 
@@ -840,7 +873,16 @@ fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, Str
     let (Some(engine), Some(open)) = (inner.engine.as_ref(), inner.open.as_ref()) else {
         return Err("No photo is open.".into());
     };
-    let (fw, fh) = open.session.framed_size(&f.stack);
+    // Compare asks for the photo without them.
+    let mut stack = if f.stack.masks.is_empty() && f.stack.spots.is_empty() {
+        f.stack.clone()
+    } else {
+        open.placed(f.stack.clone())
+    };
+    if f.whole {
+        reframe::release_crop(&mut stack, open.session.width, open.session.height);
+    }
+    let (fw, fh) = open.session.framed_size(&stack);
     if let Some((k, centre)) = f.view {
         let fit = (f.width as f32 / fw.max(1) as f32).min(f.height as f32 / fh.max(1) as f32);
         let port = ViewPort {
@@ -856,7 +898,7 @@ fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, Str
                 engine.pipeline.render_view(
                     &engine.gpu,
                     &open.session,
-                    &f.stack,
+                    &stack,
                     port.width,
                     port.height,
                     Some(&port),
@@ -870,13 +912,13 @@ fn render_frame(app: &tauri::AppHandle, f: &FrameRequest) -> Result<Vec<u8>, Str
         .min(f.height as f64 / fh as f64)
         .min(1.0);
     let edge = ((fw.max(fh) as f64 * scale).round() as u32).max(1);
-    let (w, h) = open.session.framed_proxy(&f.stack, edge);
+    let (w, h) = open.session.framed_proxy(&stack, edge);
     let rgba = engine
         .gpu
         .checked("rendering", || {
             engine
                 .pipeline
-                .render_to_pixels(&engine.gpu, &open.session, &f.stack, w, h)
+                .render_to_pixels(&engine.gpu, &open.session, &stack, w, h)
         })
         .map_err(err)?;
     encode(&rgba, w, h, f.quality, false)
@@ -930,7 +972,9 @@ mod tests {
         let f = parse_frame(&format!("/1080x720.80.{}", b64(r#"{"exposure":0.5}"#)), "").unwrap();
         assert_eq!((f.width, f.height, f.quality), (1080, 720, 80));
         assert_eq!(f.stack.exposure, 0.5);
-        assert_eq!(f.view, None);
+        assert_eq!((f.view, f.whole), (None, false));
+        let f = parse_frame(&format!("1080x720.80.{}", b64("{}")), "whole=1").unwrap();
+        assert_eq!((f.view, f.whole), (None, true));
         // `{}` is the unedited photo: every field at its default.
         let before = parse_frame(&format!("1080x720.80.{}", b64("{}")), "").unwrap();
         assert!(before.stack.is_default());

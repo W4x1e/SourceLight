@@ -294,9 +294,7 @@ pub const BURST_GAP_SECS: i64 = 60;
 /// *difference* between two of these is ever used here, so the UTC assumption is
 /// harmless — a consistent offset cancels.
 fn capture_epoch(s: &str) -> Option<i64> {
-    chrono::NaiveDateTime::parse_from_str(s.trim(), "%Y-%m-%d %H:%M:%S")
-        .ok()
-        .map(|dt| dt.and_utc().timestamp())
+    crate::clock::parse(s.trim(), "%Y-%m-%d %H:%M:%S").map(crate::clock::unix_seconds)
 }
 
 /// The standard reciprocal-rank-fusion damping constant. Larger flattens the
@@ -651,13 +649,10 @@ mod tests {
 
     /// A capture-date `n` seconds after a fixed base, in the stored format.
     fn at(secs: i64) -> Option<String> {
-        let base = chrono::NaiveDate::from_ymd_opt(2025, 6, 1)
-            .unwrap()
-            .and_hms_opt(9, 0, 0)
-            .unwrap();
+        let base = jiff::civil::date(2025, 6, 1).at(9, 0, 0, 0);
         Some(
-            (base + chrono::Duration::seconds(secs))
-                .format("%Y-%m-%d %H:%M:%S")
+            (base + jiff::SignedDuration::from_secs(secs))
+                .strftime("%Y-%m-%d %H:%M:%S")
                 .to_string(),
         )
     }

@@ -5,6 +5,8 @@ import { Icon } from "../lib/icons";
 import { WORLD_PATH } from "../lib/worldMap";
 import { formatNumber, t, tx } from "../i18n";
 import { localPlaceName } from "../lib/countries";
+import { IS_MAC } from "../lib/platform";
+import { wheelIntent } from "../lib/wheel";
 
 /**
  * The places on a map — offline: the land is one Natural Earth path in
@@ -17,8 +19,8 @@ import { localPlaceName } from "../lib/countries";
  * own, and used to be listed but never drawn, so a library shot entirely on
  * one had an empty map with nothing to do about it. They now wait in a tray on
  * the map: pick one and click where it is. Any pin can be dragged to move it,
- * and the map zooms (wheel) and pans (drag) so a pin can go down on a town
- * rather than a continent.
+ * and the map zooms (wheel, pinch) and pans (drag, trackpad scroll) so a pin can
+ * go down on a town rather than a continent.
  */
 
 /** The smallest span the view zooms to, in degrees — closer and the 1:110m
@@ -147,18 +149,54 @@ export default function PlacesMap({
       return clampView({ x: px - (px - v.x) * k, y: py - (py - v.y) * k, w, h: w / 2 });
     });
 
-  // Wheel zoom, around the pointer. A native listener: React's is passive, and
-  // the wheel would otherwise also scroll whatever holds the map.
+  // A wheel's notch or a pinch zooms around the pointer, and a trackpad's scroll
+  // moves the map (lib/wheel.ts). It stepped the zoom on every one of its many
+  // small events, from the whole world to one country in a swipe. A native
+  // listener: React's is passive, and the wheel would otherwise also scroll
+  // whatever holds the map. On a Mac every plain wheel event is a scroll,
+  // however fast, and a pinch comes as WebKit's gesture events, as in
+  // ZoomableImage.
+  const pinched = useRef(1);
   useEffect(() => {
     const el = svg.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const at = toMap(e.clientX, e.clientY) ?? undefined;
-      zoomAt(e.deltaY > 0 ? 1.25 : 0.8, at);
+      const intent =
+        IS_MAC && !e.ctrlKey && !e.metaKey
+          ? ({ kind: "pan", dx: e.deltaX, dy: e.deltaY } as const)
+          : wheelIntent(e, true);
+      if (intent.kind === "step") zoomAt(intent.zoomIn ? 0.8 : 1.25, at);
+      else if (intent.kind === "smooth") zoomAt(1 / intent.factor, at);
+      else if (intent.kind === "pan") {
+        const u = unitsPerPx();
+        setOwn((cur) => {
+          const v = cur ?? fit;
+          return clampView({ ...v, x: v.x + intent.dx * u, y: v.y + intent.dy * u });
+        });
+      }
+    };
+    type Gesture = Event & { scale: number; clientX: number; clientY: number };
+    const onPinchStart = (e: Event) => {
+      e.preventDefault();
+      pinched.current = 1;
+    };
+    // Its scale is since the pinch began, and `zoomAt` takes a step's.
+    const onPinch = (e: Event) => {
+      e.preventDefault();
+      const g = e as Gesture;
+      zoomAt(pinched.current / g.scale, toMap(g.clientX, g.clientY) ?? undefined);
+      pinched.current = g.scale;
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    el.addEventListener("gesturestart", onPinchStart);
+    el.addEventListener("gesturechange", onPinch);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onPinchStart);
+      el.removeEventListener("gesturechange", onPinch);
+    };
   });
 
   useEffect(() => {
@@ -340,7 +378,7 @@ export default function PlacesMap({
               >
                 <Icon name="pin" size={13} className={`shrink-0 ${placing === p.id ? "text-accent" : "text-faint"}`} />
                 <span className="truncate">{localPlaceName(p.name, p.country)}</span>
-                <span className="ml-auto shrink-0 text-label tabular-nums text-faint">{p.count}</span>
+                <span className="ml-auto shrink-0 text-label tabular-nums text-faint">{formatNumber(p.count)}</span>
               </button>
             ))}
           </div>

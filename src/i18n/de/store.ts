@@ -42,6 +42,7 @@ export default {
   "store.folderKeywords.none": "Keine Ordnernamen hinzuzufügen. Es sind alles Datums- oder Kameraordner, oder sie wurden schon hinzugefügt.",
   "store.folderKeywords.removed": { one: "Stichwörter aus Ordnernamen von {count} Foto entfernt.", other: "Stichwörter aus Ordnernamen von {count} Fotos entfernt." },
   "store.folderKeywords.noneToRemove": "Keine Stichwörter aus Ordnernamen zu entfernen.",
+  "store.export.selectFirst": "Wählen Sie zuerst die Fotos für den Export aus.",
   "store.keywords.confirmed": { one: "{count} Stichwort des Taggers bestätigt.", other: "{count} Stichwörter des Taggers bestätigt." },
   "store.keywords.deleted": "„{name}“ gelöscht.",
   "store.keywords.deletedFrom": { one: "„{name}“ gelöscht und von {count} Foto entfernt.", other: "„{name}“ gelöscht und von {count} Fotos entfernt." },

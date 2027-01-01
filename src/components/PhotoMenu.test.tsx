@@ -64,6 +64,16 @@ describe("PhotoMenu", () => {
     expect(screen.queryByRole("menuitem", { name: "Compare" })).toBeNull();
   });
 
+  it("opens Develop from Cull on Cull's strip", async () => {
+    const openDevelop = vi.fn(async () => {});
+    useStore.setState({ openDevelop });
+    const strip = [photo(3), photo(1)];
+    useStore.getState().openPhotoMenu(10, 10, [1], "cull", strip);
+    await show();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Develop/ }));
+    expect(openDevelop).toHaveBeenCalledWith(1, strip);
+  });
+
   it("is in the interface's language throughout", async () => {
     await setLocale("de");
     useStore.setState({ copiedFrom: { id: 3, filename: "DSC03.ARW" } });

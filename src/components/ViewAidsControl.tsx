@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useStore, type AidPlace } from "../store";
 import { GRID_KINDS, PEAK_COLORS, peakRgb } from "../lib/composition";
 import { comboToLabel } from "../lib/keymap";
 import { Icon } from "../lib/icons";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 
 /**
  * Focus peaking and the composition grid for one workspace: a toggle
@@ -30,6 +31,18 @@ export default function ViewAidsControl({
   const setSensitivity = useStore((s) => s.setPeakSensitivity);
   const keymap = useStore((s) => s.keymap);
   const [gridOpen, setGridOpen] = useState(false);
+  const gridMenu = useRef<HTMLDivElement>(null);
+  // Escape closed the Lightbox or Compare under the open list instead of it.
+  useEscape(gridOpen, () => setGridOpen(false));
+  useFocusReturn(gridOpen, gridMenu);
+  useEffect(() => {
+    if (!gridOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!gridMenu.current?.contains(e.target as Node)) setGridOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [gridOpen]);
   const key = (id: "toggle-peaking" | "cycle-grid") =>
     keymap[id] ? ` (${comboToLabel(keymap[id])})` : "";
   const [r, g, b] = peakRgb(color);
@@ -49,7 +62,7 @@ export default function ViewAidsControl({
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      <div className="relative flex gap-1.5">
+      <div ref={gridMenu} className="relative flex gap-1.5">
         <button
           onClick={() => togglePeaking(place)}
           aria-pressed={aids.peaking}

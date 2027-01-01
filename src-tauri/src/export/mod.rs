@@ -18,6 +18,8 @@ use image::{ExtendedColorType, ImageEncoder};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::gpu::color::{apply, multiply, Output, Transfer, XYZ_TO_REC2020};
+
 pub mod batch;
 pub mod exif;
 pub mod icc;
@@ -499,7 +501,7 @@ where
 
     // Watermark after sharpening so the logo itself isn't sharpened.
     if let Some(wm) = &options.watermark {
-        apply_watermark(&mut rgb, wm).context("compositing the watermark")?;
+        apply_watermark(&mut rgb, wm, options.output()).context("compositing the watermark")?;
     }
     if let Some(tw) = &options.text_watermark {
         apply_text_watermark(&mut rgb, tw).context("drawing the text watermark")?;
@@ -622,7 +624,7 @@ fn anchor_offset(
 /// per pixel because the base is opaque RGB — there is no alpha channel to lean
 /// on. A missing or unreadable file is an error, so a mistyped path fails loudly
 /// rather than silently shipping unmarked files.
-fn apply_watermark<T: Channel>(base: &mut Rgb<T>, wm: &Watermark) -> Result<()>
+fn apply_watermark<T: Channel>(base: &mut Rgb<T>, wm: &Watermark, output: Output) -> Result<()>
 where
     image::Rgb<T>: image::Pixel<Subpixel = T>,
 {
@@ -643,7 +645,10 @@ where
     let target_w = (((bw as f32) * scale).round() as u32).max(1);
     let s = target_w as f32 / logo.width() as f32;
     let target_h = (((logo.height() as f32) * s).round() as u32).max(1);
-    let logo = image::imageops::resize(&logo, target_w, target_h, FilterType::Lanczos3);
+    let mut logo = resize_logo(&logo, target_w, target_h);
+    if output.working_to_output != Output::SRGB.working_to_output {
+        logo_into(&mut logo, output);
+    }
 
     // A small breathing margin, tied to the frame so it looks the same at any size.
     let margin = ((bw.min(bh) as f32) * 0.03).round() as i64;
@@ -658,6 +663,64 @@ where
 
     composite(base, &logo, (ox, oy), opacity);
     Ok(())
+}
+
+/// `logo` at `w`×`h`. Its colours are weighted by how opaque they are: the
+/// resize takes them so, and the see-through surround of most logos is black
+/// underneath, which came through as a dark line round the edge.
+fn resize_logo(logo: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage {
+    // Sixteen bits, so a faint pixel's colour survives there and back.
+    let mut weighted =
+        image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::new(logo.width(), logo.height());
+    for (to, from) in weighted.pixels_mut().zip(logo.pixels()) {
+        let a = from[3] as u32;
+        for c in 0..3 {
+            to[c] = ((from[c] as u32 * a * 257 + 127) / 255) as u16;
+        }
+        to[3] = (a * 257) as u16;
+    }
+    let small = image::imageops::resize(&weighted, w, h, FilterType::Lanczos3);
+    let mut out = image::RgbaImage::new(w, h);
+    for (to, from) in out.pixels_mut().zip(small.pixels()) {
+        let a = from[3] as f32;
+        if a > 0.0 {
+            for c in 0..3 {
+                to[c] = (from[c] as f32 / a * 255.0).round().min(255.0) as u8;
+            }
+            to[3] = (a / 257.0).round() as u8;
+        }
+    }
+    out
+}
+
+/// Takes a logo's colours, which are sRGB, into the space the file is written
+/// in. Put there as they were, they read as that space's own: a red logo
+/// came out redder than its owner's in a Display P3 or Adobe RGB file.
+fn logo_into(logo: &mut image::RgbaImage, output: Output) {
+    let srgb_to_working = multiply(XYZ_TO_REC2020, crate::raster::SRGB_TO_XYZ);
+    let matrix = multiply(output.working_to_output, srgb_to_working);
+    let linear = crate::raster::srgb_lut8();
+    let encode = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        let v = match output.transfer {
+            Transfer::Gamma22 => v.powf(256.0 / 563.0),
+            Transfer::Srgb if v <= 0.003_130_8 => v * 12.92,
+            Transfer::Srgb => 1.055 * v.powf(1.0 / 2.4) - 0.055,
+        };
+        (v * 255.0).round() as u8
+    };
+    // Logos are mostly flat colour: the last answer is usually the next one.
+    let mut last = ([0u8; 3], [0u8; 3]);
+    for px in logo.pixels_mut().filter(|px| px[3] > 0) {
+        let from = [px[0], px[1], px[2]];
+        if from != last.0 {
+            last = (
+                from,
+                apply(matrix, from.map(|v| linear[v as usize])).map(encode),
+            );
+        }
+        px.0[..3].copy_from_slice(&last.1);
+    }
 }
 
 /// Lays an 8-bit RGBA `layer` over `base` with its top-left at `at`, at
@@ -914,6 +977,37 @@ mod tests {
         assert!(got.is_err());
     }
 
+    /// A white logo on a see-through (black) surround, scaled down, stays
+    /// white to its edge: on white paper it cannot be seen at all.
+    #[test]
+    fn a_scaled_logo_has_no_dark_edge() {
+        let logo = image::RgbaImage::from_fn(300, 300, |x, y| {
+            let r = (x as f32 - 150.0).hypot(y as f32 - 150.0);
+            image::Rgba(if r < 100.0 { [255; 4] } else { [0; 4] })
+        });
+        let mut paper = RgbImage::from_pixel(41, 41, image::Rgb([255; 3]));
+        composite(&mut paper, &resize_logo(&logo, 41, 41), (0, 0), 1.0);
+        let darkest = paper.as_raw().iter().min().unwrap();
+        assert!(*darkest >= 254, "{darkest}");
+    }
+
+    /// The same red in every space's own numbers. Published values: sRGB red
+    /// is (234, 51, 35) in Display P3 and (219, 0, 0) in Adobe RGB.
+    #[test]
+    fn a_logo_keeps_its_colour_in_a_wide_gamut_export() {
+        for (space, want) in [
+            (ColorSpace::DisplayP3, [234, 51, 35]),
+            (ColorSpace::AdobeRgb, [219, 0, 0]),
+        ] {
+            let mut logo = image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]));
+            logo_into(&mut logo, space.output());
+            let got = logo.get_pixel(0, 0).0;
+            for c in 0..3 {
+                assert!(got[c].abs_diff(want[c]) <= 1, "{space:?}: {got:?}");
+            }
+        }
+    }
+
     /// A logo lands at its anchor, blends over the base, and leaves the opposite
     /// corner untouched.
     #[test]
@@ -936,6 +1030,7 @@ mod tests {
                 opacity: 1.0,
                 scale: 0.1, // 10% of 200px = a 20px-wide logo, matching the source
             },
+            Output::SRGB,
         )
         .unwrap();
 

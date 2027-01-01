@@ -57,9 +57,33 @@ impl LensCorrection {
             // a percent even on a poor lens; anything larger is smearing the
             // image rather than aligning it.
             self.chromatic.clamp(-1.0, 1.0) * 0.004,
-            0.0,
+            // How far a corrected picture is scaled to fill the frame: not at
+            // all, until the session, which knows the photo's shape, says
+            // (`DevelopSession::lens`).
+            1.0,
         ]
     }
+}
+
+/// How much closer to the centre a corrected picture is read, so that it just
+/// fills the frame with the photo's own pixels, for the shader's distortion
+/// strength `k` and a `width` x `height` photo (from edit version 5).
+///
+/// The correction reads a point at `1 + k·r²` times its distance from the
+/// centre, a corner being `r = 1`. For a positive `k` that is past the edge of
+/// the photo all round, and the edge pixels were stretched over what was
+/// missing; the corners reach furthest, so scaling them back to the photo's
+/// own corners brings everything inside. For a negative one it falls short of
+/// the edge and crops more than it has to; the middles of the long sides fall
+/// short by least, so they are what is put back on the edge.
+pub fn fill_scale(k: f32, (width, height): (u32, u32)) -> f32 {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let r2 = if k > 0.0 {
+        1.0
+    } else {
+        w.min(h).powi(2) / (w * w + h * h)
+    };
+    1.0 / (1.0 + k * r2)
 }
 
 #[cfg(test)]

@@ -401,10 +401,10 @@ pub fn write_derivatives(
     let thumb_path = cache_dir.join(format!("{key}_t.jpg"));
     let preview_path = cache_dir.join(format!("{key}_p.jpg"));
     if !thumb_path.exists() {
-        thumbnail.to_rgb8().save(&thumb_path)?;
+        save_jpeg(&thumbnail.to_rgb8(), &thumb_path)?;
     }
     if !preview_path.exists() {
-        preview.to_rgb8().save(&preview_path)?;
+        save_jpeg(&preview.to_rgb8(), &preview_path)?;
     }
 
     Ok(Derivatives {
@@ -414,6 +414,30 @@ pub fn write_derivatives(
         height,
         thumbnail,
     })
+}
+
+/// Saves `image` as a JPEG at `path`, there whole or not at all. One already
+/// there is never made again, so half of one, left by a full disk or a crash,
+/// was the photo's thumbnail for good. The errors stay `io::Error`s, which
+/// tell a scan the photo itself is fine.
+fn save_jpeg(image: &image::RgbImage, path: &Path) -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Two copies of a photo read at once make the same file.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut jpeg, image::ImageFormat::Jpeg)?;
+    let part = path.with_extension(format!(
+        "{}-{}.part",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let saved =
+        std::fs::write(&part, jpeg.into_inner()).and_then(|()| std::fs::rename(&part, path));
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    Ok(saved?)
 }
 
 #[cfg(test)]

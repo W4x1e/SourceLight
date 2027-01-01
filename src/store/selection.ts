@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { Photo } from "../types";
 import { errorText } from "../lib/aiReady";
 import { noteVerdict } from "./library";
-import type { Slice } from "./types";
+import type { Slice, State } from "./types";
 
 /**
  * The selection, and the ratings, flags and labels set on it.
@@ -33,6 +33,14 @@ export interface SelectionSlice {
   colorLabelSelection: (label: number) => Promise<void>;
   /** Takes back the last rating, flag or colour-label change this session. */
   undoVerdict: () => Promise<void>;
+}
+
+/** The grid on `id`, the photo a full-screen view was closed on, and not the one
+ *  it was opened from: the next key was for that one, screens away. Several
+ *  selected stay so. */
+export function landOn(s: State, id: number | undefined): Partial<SelectionSlice> {
+  if (id === undefined || !(s.searchResults ?? s.photos).some((p) => p.id === id)) return {};
+  return { focusId: id, ...(s.selected.size === 1 ? { selected: new Set([id]), anchorId: id } : {}) };
 }
 
 export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
@@ -75,6 +83,7 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
 
   selectPhotos: (ids) => set({ selected: new Set(ids), anchorId: null, focusId: ids[0] ?? null }),
 
+
   clearSelection: () => set({ selected: new Set(), anchorId: null, focusId: null }),
 
   undoVerdict: async () => {
@@ -109,7 +118,10 @@ export const createSelectionSlice: Slice<SelectionSlice> = (set, get) => ({
     const byId = new Map(undone.restored.map((v) => [v.id, v]));
     const apply = (p: Photo): Photo => {
       const v = byId.get(p.id);
-      return v ? { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel } : p;
+      if (!v) return p;
+      // Its flag put back is no longer the one Cull suggested.
+      const flagSuggested = p.flagSuggested && v.flag === p.flag;
+      return { ...p, rating: v.rating, flag: v.flag, colorLabel: v.colorLabel, flagSuggested };
     };
     noteVerdict(apply);
     const compare = get().compare;

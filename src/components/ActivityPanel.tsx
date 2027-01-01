@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ProgressBar from "./ProgressBar";
 import { formatNumber, inSentence, t, tx, type Key } from "../i18n";
 import { ANALYSIS_JOB, useStore, type AnalysisStep } from "../store";
@@ -134,10 +134,27 @@ export default function ActivityPanel() {
   // snapshot every time, and zustand re-renders until React gives up.
   const libraryFolders = useStore((s) => s.libraryFolders);
   const folders = libraryFolders?.folders ?? [];
-  // The library's count: the grid's list is whatever filter or search is on.
-  const photoCount = useStore((s) => s.facets?.total ?? s.photos.length);
+  // The library's own count: the grid's list and the facets' total are whatever
+  // the filter lets through, and Analyse now works on the whole library.
+  const photoCount = folders.reduce((n, f) => n + f.photos, libraryFolders?.unfiled ?? 0);
   const hasPhotos = photoCount > 0;
-  const untagged = useStore((s) => s.facets?.untagged ?? 0);
+  // Not the facets' either: they count under the filter, and a virtual copy,
+  // which is never tagged, left Re-tag hidden for good.
+  const [untagged, setUntagged] = useState<number | null>(null);
+  const facets = useStore((s) => s.facets);
+  // Both counted again when the panel opens and as the library changes under it.
+  useEffect(() => {
+    if (!show) return;
+    void useStore.getState().refreshFolders();
+    let live = true;
+    void api
+      .taggingStatus()
+      .then((n) => live && setUntagged(n))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [show, facets]);
   const ai = useStore((s) => s.ai);
   const scanning = useStore((s) => s.scanning);
   const tagging = useStore((s) => s.tagging);
@@ -263,7 +280,7 @@ export default function ActivityPanel() {
               )}
             </div>
             <button
-              onClick={() => void runScan()}
+              onClick={() => void runScan(undefined, true)}
               className="btn-solid w-full justify-center"
               disabled={busy || folders.length === 0}
             >

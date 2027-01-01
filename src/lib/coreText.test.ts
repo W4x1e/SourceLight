@@ -113,37 +113,52 @@ describe("modelName", () => {
 
 const ROOT = join(__dirname, "..", "..");
 
-function rustFiles(dir: string): string[] {
+/** The sources under `dir`: Rust, and the Kotlin and Swift of the phone's plugins. */
+function nativeFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === "bin" ? [] : rustFiles(path);
-    return name.endsWith(".rs") ? [path] : [];
+    if (statSync(path).isDirectory()) return ["bin", "build", "target"].includes(name) ? [] : nativeFiles(path);
+    return /\.(rs|kt|swift)$/.test(name) ? [path] : [];
   });
 }
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** Every string literal in the core, with line continuations joined the way
+/** Every string literal in these sources, with line continuations joined the way
  *  the compiler does and whitespace runs squashed. */
-function rustLiterals(): string[] {
+function literalsUnder(...roots: string[]): string[] {
   const out: string[] = [];
-  // The app's own sources, and the develop core it shares with the phone app.
-  const roots = [join(ROOT, "src-tauri", "src"), join(ROOT, "src-tauri", "crates", "sl-develop", "src")];
-  for (const file of roots.flatMap(rustFiles)) {
+  for (const file of roots.flatMap((r) => nativeFiles(join(ROOT, r)))) {
     const source = readFileSync(file, "utf8").replace(/\\\r?\n\s*/g, "");
     for (const m of source.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) out.push(squash(m[1]!));
   }
   return out;
 }
 
-describe("the core still says what the table maps", () => {
-  const literals = rustLiterals();
-  const mapped = Object.entries(en).filter(
-    ([key]) => key.startsWith("core.msg.") || key.startsWith("core.progress."),
-  ) as [string, string][];
+describe.each([
+  {
+    who: "the core",
+    // The app's own sources, and the develop core it shares with the phone app.
+    literals: literalsUnder("src-tauri/src", "src-tauri/crates/sl-develop/src"),
+    prefixes: ["core.msg.", "core.progress."],
+    atLeast: 1000,
+  },
+  {
+    who: "the phone app's core and plugins",
+    literals: literalsUnder(
+      "mobile/src-tauri/src",
+      "mobile/plugins",
+      "src-tauri/crates/sl-link/src",
+      "src-tauri/crates/sl-protocol/src",
+    ),
+    prefixes: ["mobile.msg."],
+    atLeast: 200,
+  },
+])("$who still say what the table maps", ({ literals, prefixes, atLeast }) => {
+  const mapped = Object.entries(en).filter(([key]) => prefixes.some((p) => key.startsWith(p))) as [string, string][];
 
-  it("finds the Rust sources", () => {
-    expect(literals.length).toBeGreaterThan(1000);
+  it("finds the sources", () => {
+    expect(literals.length).toBeGreaterThan(atLeast);
   });
 
   for (const [key, english] of mapped) {
@@ -164,7 +179,7 @@ describe("the core still says what the table maps", () => {
         const last = parts[parts.length - 1]!;
         return last === "" || lit.endsWith(last);
       });
-      expect(found, `no Rust string literal says: ${english}`).toBe(true);
+      expect(found, `no string literal says: ${english}`).toBe(true);
     });
   }
 });

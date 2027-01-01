@@ -14,12 +14,13 @@ import {
   type Tile,
 } from "./api";
 import { catalogueDate, monthKey, monthLabel, takenText } from "./dates";
-import { backPast, gonePast, pushStep } from "./back";
+import { backPast, depthNow, gonePast, pushStep } from "./back";
 import Editor from "./Editor";
 import Grid from "./Grid";
 import { refusalText, SyncButton, syncedText, useLink, type Conn } from "./link";
 import Loupe, { type Verdict } from "./Loupe";
 import { useKeepOpen } from "./useKeepOpen";
+import { phoneText } from "./text";
 import { Choice, Dropdown, EmptyState, IconButton, ScreenTitle, StatusDot, useScreen } from "./ui";
 
 /** The scroll test's size, when no computer is paired (thumbs.rs). */
@@ -109,7 +110,7 @@ export default function Library({
   const noticeTimer = useRef(0);
   const noteReceived = useCallback((s: SyncSummary) => {
     let next: { text: string; failed: boolean } | null = null;
-    if (s.receiveFailed) next = { text: t("mobile.receive.failed", { error: s.receiveFailed }), failed: true };
+    if (s.receiveFailed) next = { text: t("mobile.receive.failed", { error: phoneText(s.receiveFailed) }), failed: true };
     else if (s.editsCopied > 0) next = { text: t("mobile.libraryEdit.copied", { count: s.editsCopied }), failed: false };
     else if (s.received > 0) next = { text: t("mobile.receive.saved", { count: s.received }), failed: false };
     else if (s.added > 0) next = { text: t("mobile.add.done", { count: s.added }), failed: false };
@@ -155,10 +156,13 @@ export default function Library({
   // Android's Back gesture closes the loupe (full screen, or the tablet's
   // pane back to no photo) rather than leaving the app: opening it adds a
   // Back step (`back.ts`), and Back pops it. So do Close and Esc. The
-  // tablet's full screen and the menus take a step each too.
+  // tablet's full screen, the menus and the search bar take a step each too.
   const loupeAt = useRef<number | null>(null);
   const fullAt = useRef<number | null>(null);
   const menuAt = useRef<number | null>(null);
+  const searchAt = useRef<number | null>(null);
+  // Which opening of the search bar an answer is for.
+  const searchRun = useRef(0);
   const openLoupe = (i: number) => {
     if (loupeAt.current === null) {
       loupeAt.current = pushStep("loupe");
@@ -171,10 +175,20 @@ export default function Library({
   useEffect(() => {
     if (open === null) setKept(null);
   }, [open]);
-  const closeLoupe = () => history.back();
+  /** Close, on the photo. A search bar opened since beside a tablet's photo has
+   *  the step showing, and stays: Close shut that instead. */
+  const closeLoupe = () => (searchAt.current !== null && searchAt.current === depthNow() ? letGo() : history.back());
   /** Lets go of the photo as Back would, for a new view or search. */
   const letGo = () => {
-    if (loupeAt.current !== null) backPast(loupeAt.current);
+    const at = loupeAt.current;
+    if (at === null) return;
+    if (searchAt.current !== null && searchAt.current > at) {
+      // A search opened beside a tablet's photo stays, on the photo's step.
+      searchAt.current = at;
+      loupeAt.current = null;
+      setOpen(null);
+      backPast(at + 1);
+    } else backPast(at);
   };
   const expand = () => {
     fullAt.current = pushStep("loupeFull");
@@ -193,13 +207,14 @@ export default function Library({
     setMenu({ kind, anchor });
   };
   // A choice closes the menu and lets go of the photo, in one step back.
+  const leaveMenu = () => (loupeAt.current !== null ? letGo() : backPast(menuAt.current!));
   const chooseView = (next: View) => {
     setView(next);
-    backPast(loupeAt.current ?? menuAt.current!);
+    leaveMenu();
   };
   const chooseOrder = (newest: boolean) => {
     setNewestFirst(newest);
-    backPast(loupeAt.current ?? menuAt.current!);
+    leaveMenu();
   };
   // Editing opens over the loupe, with its own Back step.
   const openEditor = (id: number) => {
@@ -225,6 +240,14 @@ export default function Library({
       if (gonePast(loupeAt.current)) {
         loupeAt.current = null;
         setOpen(null);
+      }
+      if (gonePast(searchAt.current)) {
+        searchAt.current = null;
+        searchRun.current += 1;
+        setSearchOpen(false);
+        setFound(null);
+        setQuery("");
+        setSearchError(null);
       }
     };
     window.addEventListener("popstate", onPop);
@@ -260,6 +283,7 @@ export default function Library({
   const search = async () => {
     const q = query.trim();
     if (!q) return;
+    const run = searchRun.current;
     setSearching(true);
     setSearchError(null);
     try {
@@ -276,9 +300,12 @@ export default function Library({
       }
       if (content.trim()) filter = { ...filter, semantic: content.trim() };
       const result = await api.librarySearch(filter);
+      // Closed meanwhile: its photos would show with no bar to clear them.
+      if (run !== searchRun.current) return;
       letGo();
       setFound({ query: q, ...result });
     } catch (e) {
+      if (run !== searchRun.current) return;
       const code = String(e);
       setSearchError(
         code === "needsComputer"
@@ -291,13 +318,12 @@ export default function Library({
       setSearching(false);
     }
   };
-  const endSearch = () => {
-    setSearchOpen(false);
-    setFound(null);
-    setQuery("");
-    setSearchError(null);
-    letGo();
+  const openSearch = () => {
+    searchAt.current = pushStep("librarySearch");
+    setSearchOpen(true);
   };
+  /** Closes the search and lets go of the photo, in one step back. */
+  const endSearch = () => backPast(Math.min(searchAt.current!, loupeAt.current ?? Infinity));
 
   const count = real ? (shown?.length ?? 0) : scrollTest ? STANDINS : 0;
   const idAt = (i: number) => (real ? shown![i]![0] : i);
@@ -343,7 +369,7 @@ export default function Library({
     if (open === null || editing !== null) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest("input, textarea")) return;
-      if (e.key === "Escape") history.back();
+      if (e.key === "Escape") closeLoupe();
       else if (e.key === "ArrowRight" && open < count - 1) setOpen(open + 1);
       else if (e.key === "ArrowLeft" && open > 0) setOpen(open - 1);
       else return;
@@ -351,6 +377,8 @@ export default function Library({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+    // `closeLoupe` reads only refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, count]);
 
   // The open photo's file name, for the loupe's top bar.
@@ -432,20 +460,20 @@ export default function Library({
             {title}
           </div>
           {real && !searchOpen && (
-            <IconButton icon="search" label={t("mobile.search.open")} onClick={() => setSearchOpen(true)} />
+            <IconButton icon="search" label={t("mobile.search.open")} onClick={openSearch} />
           )}
           {scrollTest ? <IconButton icon="close" label={t("common.close")} onClick={() => history.back()} /> : <SyncButton />}
         </div>
       </header>
-      {/* Can't reach the computer: one quiet line, as the sync button says
-          too; the sheet has why and what to do. */}
+      {/* Can't reach the computer: said quietly, as the sync button says too,
+          with when it last synced under it; the sheet has why and what to do. */}
       {real && conn.state === "down" && (
         <div className="flex min-h-12 items-center gap-2 border-b border-line bg-panel pr-1 pl-4">
-          <p className="min-w-0 flex-1 truncate text-caption text-muted">
-            {refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}
-            {lastSynced !== null && <span className="text-faint"> · {syncedText(lastSynced)}</span>}
-          </p>
-          <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={conn.error} onClick={() => void syncNow()}>
+          <div className="min-w-0 flex-1 py-1 text-caption leading-snug text-muted">
+            <p className="truncate">{refusalText(conn.error)?.state ?? t("mobile.link.offline", { name: desktop })}</p>
+            {lastSynced !== null && <p className="truncate text-faint">{syncedText(lastSynced)}</p>}
+          </div>
+          <button className="btn-ghost min-h-12 shrink-0 px-3 text-caption text-ink" title={phoneText(conn.error)} onClick={() => void syncNow()}>
             {t("mobile.link.retry")}
           </button>
         </div>
@@ -460,7 +488,7 @@ export default function Library({
             }}
           >
             <input
-              className="min-h-12 min-w-0 flex-1 rounded-md bg-base px-3 text-body text-ink"
+              className="min-h-12 min-w-0 flex-1 rounded-md bg-base px-3 text-body text-ink placeholder:text-caption"
               type="search"
               enterKeyHint="search"
               value={query}
@@ -469,9 +497,13 @@ export default function Library({
               autoFocus
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button className="btn-accent min-h-12 shrink-0 px-4 text-body" disabled={searching || !query.trim()} type="submit">
-              {searching ? t("mobile.search.searching") : t("mobile.search.go")}
-            </button>
+            {/* Only once there is something to search for: until then the hint
+                needs the room. */}
+            {query.trim() && (
+              <button className="btn-accent min-h-12 shrink-0 px-4 text-body" disabled={searching} type="submit">
+                {searching ? t("mobile.search.searching") : t("mobile.search.go")}
+              </button>
+            )}
             <IconButton icon="close" label={t("common.close")} onClick={endSearch} />
           </form>
           {searchError ? (

@@ -1,0 +1,5 @@
+/* What iOS shows when it asks for access: the words of src-tauri/Info.ios.plist. */
+NSLocalNetworkUsageDescription = "ライブラリと写真を同期するため、このネットワーク経由でコンピューターのSourceLightに接続します。";
+NSPhotoLibraryUsageDescription = "このデバイスの写真を表示し、編集したり、必要に応じてコンピューターのライブラリに追加したりできるようにします。";
+NSPhotoLibraryAddUsageDescription = "コンピューターから送られた写真と、編集後に保存したコピーを「写真」アプリに保存します。";
+NSLocationWhenInUseUsageDescription = "撮影中にトラックを記録し、カメラの写真をコンピューターで地図上に配置できるようにします。";

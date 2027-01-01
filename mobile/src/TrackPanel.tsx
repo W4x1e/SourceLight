@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDate, t } from "../../src/i18n";
 import { SyncButton } from "./link";
 import { api, type Tracks as TrackList } from "./api";
+import { phoneText } from "./text";
 
 /**
  * The Tracks tab, for shoot tracks (docs/MOBILE.md): record where you are
@@ -23,7 +24,7 @@ export default function Tracks({ active, toTop }: { active: boolean; toTop: numb
     api
       .tracks()
       .then(setState)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(phoneText(e)));
   }, []);
   // Each time the tab is opened: a track may have gone with a sync since.
   useEffect(() => {
@@ -42,10 +43,16 @@ export default function Tracks({ active, toTop }: { active: boolean; toTop: numb
     setBusy(true);
     setError(null);
     try {
-      await api.trackStart();
+      await api.trackStart({
+        channel: t("mobile.track.title"),
+        title: t("mobile.track.noticeTitle"),
+        text: t("mobile.track.noticeText"),
+        stoppedTitle: t("mobile.track.stoppedTitle"),
+        stoppedText: t("mobile.track.stoppedText"),
+      });
       refresh();
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     } finally {
       setBusy(false);
     }
@@ -58,7 +65,7 @@ export default function Tracks({ active, toTop }: { active: boolean; toTop: numb
       // Named for when it ends, in the phone's own time and language.
       setState(await api.trackStop(formatDate(new Date(), { dateStyle: "medium", timeStyle: "short" })));
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     } finally {
       setBusy(false);
     }

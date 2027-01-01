@@ -278,6 +278,12 @@ Loosening the merge to 0.36 costs 10 points of precision at that scale, so 0.40 
 
 **Voting.** Only faces with a detection score ≥ 0.75 and a pose offset ≤ 0.6 found or merge a group. Other groupable faces attach to the group they agree with best, at ≥ 0.40 average, or stay unplaced.
 
+**What you said wins (2026-12-31).** Two people you gave different names are never joined by a regroup, however alike their faces (parents and children, twins), as two people you answered "not the same" for never were. Each voting face of a named person carries the name into the clustering, and a group holds one name at most, so this costs the same with hundreds of named people as with two.
+- Names that differ only in case or spaces are one name, and two groups with one name may join.
+- An unnamed group still joins a named one. Near two people with different names, it goes to the one it agrees with better.
+- A face already under a name keeps it: a regroup does not hand a voting face from one named person to another. "Not them" does.
+- Merging by hand still joins anyone. Somebody you named twice, differently, is no longer joined by itself, but offered under "Same person?".
+
 ### End to end on the library
 
 This ran through the real `store_faces` and `regroup_people` on a copy of the catalogue, with migrations applied (`probe_people library`):
@@ -429,7 +435,8 @@ megapixel (`src/lib/denoiseTime.ts`).
 hardware, so the question was whether a convolution-only model, which
 DirectML runs far more efficiently than attention, could do the same job for
 less. The candidate: NAFNet-SIDD-width64 (Chen et al. 2022; MIT, from
-megvii-research/NAFNet), as Qualcomm AI Hub's ONNX export
+megvii-research/NAFNet; the SIDD photos it was trained on are MIT too, says the
+dataset's page, abdokamel.github.io/sidd, read 2026-12-30), as Qualcomm AI Hub's ONNX export
 (`qualcomm/NAFNet-DeNoise` on Hugging Face, MIT; the float ONNX is
 `nafnet_denoise-onnx-float.zip` from their v0.63.0 release, 431 MB zipped,
 sha256 `ddf14ff6…2fd22e1214`). Static 1×3×256×256, input `image`, output

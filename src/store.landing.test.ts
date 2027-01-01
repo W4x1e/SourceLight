@@ -9,6 +9,8 @@ vi.mock("./lib/api", () => ({
     setFlag: vi.fn(async () => null),
     setFlags: vi.fn(async () => null),
     setRating: vi.fn(async () => null),
+    scanLibrary: vi.fn(),
+    listLibraryFolders: vi.fn(async () => ({ folders: [], unfiled: 0 })),
     deletePhotos: vi.fn(async () => ({ files: 1, rows: 1, bytes: 1, missing: 0 })),
   },
 }));
@@ -45,6 +47,26 @@ beforeEach(() => {
     focusId: null,
     filter: { ...EMPTY_FILTER },
     committedFilter: { ...EMPTY_FILTER },
+  });
+});
+
+describe("a first scan", () => {
+  it("shows its photos as it goes, however long each look takes to load", async () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ photos: [], loading: false });
+      const scan = later<never>();
+      m.scanLibrary.mockReturnValue(scan.answer);
+      m.getPhotos.mockImplementation(() => new Promise((r) => setTimeout(() => r(page() as never), 5000)));
+      const scanning = s().runScan("/photos");
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(s().photos).toHaveLength(9);
+      scan.land({ added: 0, relinked: 0, missing: 0, failed: 0, firstFailure: null } as never);
+      await vi.runAllTimersAsync();
+      await scanning;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -140,4 +162,35 @@ it("a delete goes on to the photo after, and keeps the selection when it fails",
   await s().deletePhotos([photo(4), photo(5)]);
   expect([...s().selected]).toEqual([6]);
   expect(s().focusId).toBe(6);
+});
+
+describe("closing the Lightbox", () => {
+  it("leaves the grid on the photo it was on, unless several were selected", () => {
+    s().select(2, "single");
+    s().openLightbox(1);
+    s().lightboxGoTo(6);
+    s().openLightbox(null);
+    expect([s().focusId, [...s().selected], s().anchorId]).toEqual([7, [7], 7]);
+
+    s().selectPhotos([1, 2, 3]);
+    s().openLightbox(0);
+    s().lightboxGoTo(4);
+    s().openLightbox(null);
+    expect([s().focusId, [...s().selected]]).toEqual([5, [1, 2, 3]]);
+  });
+});
+
+describe("a load that fails", () => {
+  it("takes its message down once a load works, and leaves any other", async () => {
+    m.getPhotos.mockRejectedValueOnce("The library is busy");
+    await s().reload();
+    expect(s().error).toContain("busy");
+    await s().reload();
+    expect(s().error).toBeNull();
+
+    s().setError("scan failed");
+    await s().reload();
+    expect(s().error).toBe("scan failed");
+    s().setError(null);
+  });
 });

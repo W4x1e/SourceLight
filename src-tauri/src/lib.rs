@@ -7,6 +7,7 @@ pub use sl_develop::{exif_read, gpu, raster, test_support};
 pub mod ai_models;
 pub mod ai_setup;
 pub mod backup;
+pub mod clock;
 mod commands;
 pub mod crash;
 pub mod db;
@@ -207,10 +208,10 @@ const MAX_VERDICT_UNDO: usize = 200;
 enum UndoStep {
     /// Ratings, flags and colour labels.
     Verdicts(VerdictChange),
-    /// Develop settings copied onto other photos: each photo's own, before.
+    /// Develop settings copied onto other photos.
     Settings {
         label: String,
-        before: Vec<(i32, Option<develop::EditStack>)>,
+        changes: Vec<db::SettingsChange>,
     },
     /// A change Undo can't take back — keywords, a place, a collection — kept
     /// so Undo stops at it and says so, rather than reaching past it to undo
@@ -230,8 +231,9 @@ struct VerdictChange {
 /// [`AppState::search_gen`].
 struct SearchCache {
     generation: u64,
-    /// The query, and the facets it was ranked within.
     query: String,
+    /// The photos it was ranked within: every one the facets matched then.
+    scope: Option<std::collections::HashSet<i32>>,
     ids: Vec<i32>,
 }
 
@@ -259,6 +261,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::app::on_battery,
         commands::app::take_opened_folders,
         commands::app::check_for_update,
+        commands::app::download_update,
         commands::app::install_update,
         commands::phone::phone_outbox_start,
         commands::phone::phone_outbox_queue,
@@ -450,6 +453,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::browse::similar_photos,
         commands::browse::highlights,
         commands::browse::caption_search,
+        commands::tagging::tagging_status,
         commands::tagging::caption_status,
         commands::tagging::start_captioning,
         commands::tagging::cancel_captioning,
@@ -609,6 +613,18 @@ pub fn run() {
         }
     })
     .invoke_handler(builder.invoke_handler())
+    // A page that loads again (Reload, after an error) starts out of Develop
+    // and never closes the photo the last one had open, which would hold
+    // analysis and tagging back until Develop was next opened and closed.
+    .on_page_load(|webview, page| {
+        if page.event() == tauri::webview::PageLoadEvent::Started {
+            if let Some(state) = webview.try_state::<AppState>() {
+                state
+                    .develop_open
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    })
     .setup(|app| {
         let dir = data_dir(app)?;
         std::fs::create_dir_all(&dir)?;
@@ -640,7 +656,7 @@ pub fn run() {
         let logs = dir.join("logs");
         let stamp = format!(
             "{}-{}",
-            chrono::Local::now().format("%Y-%m-%dT%H-%M-%S"),
+            clock::local_now().strftime("%Y-%m-%dT%H-%M-%S"),
             std::process::id()
         );
         let session = session_log::begin(&logs, &stamp)

@@ -233,6 +233,18 @@ impl Replica {
         tx.commit()
     }
 
+    /// Drops the decisions and edits waiting for photos deleted on the computer:
+    /// they have nowhere to go, and the next photo added there may take the id
+    /// before they are sent.
+    pub fn deleted(&mut self, ids: &[i64]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM pending WHERE id = ?1", [id])?;
+            tx.execute("DELETE FROM lib_edits WHERE id = ?1", [id])?;
+        }
+        tx.commit()
+    }
+
     /// Applies one page of the change feed. Local decisions not yet sent keep
     /// their value: the desktop's echo of an older state must not undo a tap
     /// made since. Decisions and edits for a photo whose id is another
@@ -724,6 +736,24 @@ mod tests {
             0,
             "the reject is not the new photo's"
         );
+    }
+
+    /// The same, with the delete in one page of changes and the new photo in the
+    /// next: by then there is no row to tell the two apart by.
+    #[test]
+    fn a_deleted_photos_decisions_go_before_its_id_is_reused() {
+        let mut r = Replica::memory();
+        r.reset("cat").unwrap();
+        r.apply(&[row(1, "2026-07-01 10:00:00", 0)], &[], 1)
+            .unwrap();
+        r.set_flag(1, -1).unwrap();
+        r.lib_keep(1, Some("{}"), true).unwrap();
+        r.deleted(&[1]).unwrap();
+        r.apply(&[], &[1], 2).unwrap();
+        r.apply(&[row(1, "2026-08-09 12:00:00", 0)], &[], 3)
+            .unwrap();
+        assert!(r.pending().unwrap().0.is_empty());
+        assert!(r.lib_pending().unwrap().is_empty());
     }
 
     /// A library edit: fetched, changed here, sent, changed again while it

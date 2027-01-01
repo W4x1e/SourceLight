@@ -71,20 +71,20 @@ pub(crate) async fn read_colours(
                         d.preview_path.to_string_lossy(),
                     );
                     db::set_colours_read(&conn, photo.id, Some((&thumb, &preview))).map_err(err)?;
-                    for old in [&photo.thumb_path, &photo.preview_path]
+                    // Only once nothing else uses them: a copy of the file
+                    // at another path shares its previews by hash.
+                    let old: Vec<String> = [&photo.thumb_path, &photo.preview_path]
                         .into_iter()
                         .flatten()
-                    {
-                        let path = Path::new(old);
-                        // Only once nothing else uses it: a copy of the
-                        // file at another path shares its previews by hash.
-                        if path.starts_with(&cache_dir)
-                            && path != d.thumb_path
-                            && path != d.preview_path
-                        {
-                            db::drop_unused_derivative(&conn, old).map_err(err)?;
-                        }
-                    }
+                        .filter(|old| {
+                            let path = Path::new(old);
+                            path.starts_with(&cache_dir)
+                                && path != d.thumb_path
+                                && path != d.preview_path
+                        })
+                        .cloned()
+                        .collect();
+                    db::drop_unused_derivatives(&conn, &old).map_err(err)?;
                     remade += 1;
                 }
                 None => db::set_colours_read(&conn, photo.id, None).map_err(err)?,
@@ -156,7 +156,7 @@ pub(crate) async fn read_palettes(app: AppHandle) -> Result<u32, String> {
                             swatches: 0,
                             signature: Vec::new(),
                         });
-                db::set_palette(&conn, photo.id, &palette).map_err(err)?;
+                db::set_palette(&conn, photo.id, photo.edited, &palette).map_err(err)?;
                 read += 1;
                 let i = r * PALETTE_RUN + k;
                 if i.is_multiple_of(50) {

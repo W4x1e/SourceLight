@@ -475,10 +475,16 @@ pub mod test_support {
     /// The shared device, or why there is not one.
     fn init_gpu() -> Result<Gpu, String> {
         match Gpu::new() {
-            Ok(gpu) if gpu.is_software() => Err(format!(
-                "no hardware GPU — software adapter only ({}, {:?})",
-                gpu.info.name, gpu.info.backend
-            )),
+            // Correct on a software adapter, only slow; the machines this skips
+            // for fell over on Windows' one, WARP. Mesa's llvmpipe runs the lot.
+            Ok(gpu)
+                if gpu.is_software() && std::env::var_os("SOURCELIGHT_SOFTWARE_GPU").is_none() =>
+            {
+                Err(format!(
+                    "no hardware GPU — software adapter only ({}, {:?})",
+                    gpu.info.name, gpu.info.backend
+                ))
+            }
             Ok(gpu) => {
                 eprintln!("GPU: {} ({:?})", gpu.info.name, gpu.info.backend);
                 Ok(gpu)

@@ -19,10 +19,6 @@ import SelectionPanel from "./SelectionPanel";
  * of what App used to render inline; App is now just the mode router.
  */
 export default function BrowseWorkspace() {
-  const scanning = useStore((s) => s.scanning);
-  const tagging = useStore((s) => s.tagging);
-  const selected = useStore((s) => s.selected);
-
   // The grid's cull shortcuts, resolved through the editable keymap ("library"
   // context). Active only with a selection, focus outside a field, and none of
   // the photo-scoped overlays up (they own their own keys).
@@ -97,47 +93,58 @@ export default function BrowseWorkspace() {
           <TimelineStrip />
           <PhotoGrid />
 
-          <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-panel px-3 text-caption text-faint">
-          {/* The count lives in the context header above the grid; saying it
-              twice was noise. The footer keeps what the header doesn't:
-              the selection, and background progress. */}
-          <span>
-            {selected.size > 0 ? (
-              <>
-                {tx("common.selected", { count: <span className="tabular-nums">{formatNumber(selected.size)}</span> }, selected.size)}
-              </>
-            ) : (
-              t("library.browse.nothingSelected")
-            )}
-          </span>
-          {(scanning || tagging) && (
-            <div className="ml-auto flex items-center gap-2">
-              <span>
-                {/* Not "Scanning 0/0" while the folders are still being walked. */}
-                {scanning && scanning.total === 0
-                  ? t("library.browse.scanningStart")
-                  : t(scanning ? "library.browse.scanning" : "library.browse.tagging", {
-                      current: (scanning ?? tagging)?.current ?? 0,
-                      total: (scanning ?? tagging)?.total ?? 0,
-                    })}
-              </span>
-              <ProgressBar
-                pct={
-                  scanning && scanning.total === 0
-                    ? null
-                    : (((scanning ?? tagging)?.current ?? 0) / Math.max(1, (scanning ?? tagging)?.total ?? 1)) * 100
-                }
-                label={t(scanning ? "library.browse.scanningBar" : "library.browse.taggingBar")}
-                className="h-1 w-32 overflow-hidden rounded-full bg-line"
-                barClassName="h-full bg-accent transition-[width]"
-              />
-            </div>
-          )}
-        </footer>
+          <StatusFooter />
         </main>
 
         <SelectionPanel />
       </div>
     </div>
+  );
+}
+
+/** The line under the grid. On its own, since progress ticks several times a
+ *  second and used to draw all of Browse again each time. */
+function StatusFooter() {
+  const scanning = useStore((s) => s.scanning);
+  const tagging = useStore((s) => s.tagging);
+  const selected = useStore((s) => s.selected.size);
+  return (
+    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-panel px-3 text-caption text-faint">
+    {/* The count lives in the context header above the grid; saying it
+        twice was noise. The footer keeps what the header doesn't:
+        the selection, and background progress. */}
+    <span>
+      {selected > 0 ? (
+        <>
+          {tx("common.selected", { count: <span className="tabular-nums">{formatNumber(selected)}</span> }, selected)}
+        </>
+      ) : (
+        t("library.browse.nothingSelected")
+      )}
+    </span>
+    {(scanning || tagging) && (
+      <div className="ml-auto flex items-center gap-2">
+        <span>
+          {/* Not "Scanning 0/0" while the folders are still being walked. */}
+          {scanning && scanning.total === 0
+            ? t("library.browse.scanningStart")
+            : t(scanning ? "library.browse.scanning" : "library.browse.tagging", {
+                current: (scanning ?? tagging)?.current ?? 0,
+                total: (scanning ?? tagging)?.total ?? 0,
+              })}
+        </span>
+        <ProgressBar
+          pct={
+            scanning && scanning.total === 0
+              ? null
+              : (((scanning ?? tagging)?.current ?? 0) / Math.max(1, (scanning ?? tagging)?.total ?? 1)) * 100
+          }
+          label={t(scanning ? "library.browse.scanningBar" : "library.browse.taggingBar")}
+          className="h-1 w-32 overflow-hidden rounded-full bg-line"
+          barClassName="h-full bg-accent transition-[width]"
+        />
+      </div>
+    )}
+  </footer>
   );
 }

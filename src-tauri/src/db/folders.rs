@@ -188,6 +188,7 @@ fn forget_photos_where(
         &format!("DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE {condition})"),
         params,
     )?;
+    forget_phone_imports(tx, condition, params)?;
     tx.execute(&format!("DELETE FROM photos WHERE {condition}"), params)?;
     recount_people(tx)?;
     Ok(files as usize)
@@ -228,9 +229,7 @@ pub fn remove_library_folder(conn: &mut Connection, id: i32) -> Result<usize> {
     let n = forget_photos_where(&tx, "folder_id = ?1", &[&id])?;
     tx.execute("DELETE FROM library_folders WHERE id = ?1", params![id])?;
     tx.commit()?;
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(n)
 }
 
@@ -244,9 +243,7 @@ pub fn forget_unfiled_photos(conn: &mut Connection) -> Result<usize> {
     let derived = derivatives_where(&tx, UNFILED, &[])?;
     let n = forget_photos_where(&tx, UNFILED, &[])?;
     tx.commit()?;
-    for path in &derived {
-        drop_unused_derivative(conn, path)?;
-    }
+    drop_unused_derivatives(conn, &derived)?;
     Ok(n)
 }
 
@@ -262,24 +259,27 @@ const RELOCATE_SAMPLE: i64 = 24;
 /// last year's shoot, its DSC0xxxx names repeating, took over every pick,
 /// keyword and edit, and a later bin threw away files that inherited reject
 /// flags. A sample is checked by its quick hash — size, time and first
-/// bytes — at the place it would now be.
+/// bytes — at the place it would now be, the time let off: a copy to another
+/// computer that didn't keep times was refused, and its work was out of reach.
 fn same_photos_at(conn: &Connection, id: i32, old: &str, new_path: &str) -> Result<()> {
-    let sample: Vec<(String, String)> = conn
+    let sample: Vec<(String, String, Option<i64>)> = conn
         .prepare(
-            "SELECT path, file_hash FROM photos WHERE folder_id = ?1 AND variant = 0
+            "SELECT path, file_hash, file_mtime FROM photos WHERE folder_id = ?1 AND variant = 0
               ORDER BY random() LIMIT ?2",
         )?
-        .query_map(params![id, RELOCATE_SAMPLE], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![id, RELOCATE_SAMPLE], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     if sample.is_empty() {
         return Ok(());
     }
     let mut same = 0;
-    for (path, hash) in &sample {
+    for (path, hash, mtime) in &sample {
         let Some(moved) = moved_path(path, old, new_path) else {
             continue;
         };
-        if crate::scan::quick_hash(Path::new(&moved)).is_ok_and(|h| &h == hash) {
+        if crate::scan::is_photo(Path::new(&moved), hash, *mtime) {
             same += 1;
         }
     }
@@ -355,27 +355,35 @@ fn move_folder(conn: &mut Connection, id: i32, old: &str, new_path: &str) -> Res
     Ok(())
 }
 
+/// Where shoots know library photos by path, which follows the photos.
+const SHOOT_PATHS: [&str; 2] = ["shoot_files", "shoot_unbacked"];
+
 /// Takes the shoots imported into `old` along to `new`: their files, which they
 /// know by path, and where they went, which finishing a backup starts from.
 fn move_shoots(tx: &Connection, old: &str, new: &str) -> Result<()> {
-    let files: Vec<(i32, String)> = tx
-        .prepare("SELECT shoot_id, path FROM shoot_files")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let moved: Vec<(i32, String, String)> = files
-        .into_iter()
-        .filter_map(|(shoot, path)| moved_path(&path, old, new).map(|to| (shoot, path, to)))
-        .collect();
-    // All out before any goes in, so a new path that is another's old one
-    // is never in the way.
-    let mut out = tx.prepare("DELETE FROM shoot_files WHERE shoot_id = ?1 AND path = ?2")?;
-    for (shoot, path, _) in &moved {
-        out.execute(params![shoot, path])?;
-    }
-    let mut back =
-        tx.prepare("INSERT OR IGNORE INTO shoot_files (shoot_id, path) VALUES (?1, ?2)")?;
-    for (shoot, _, to) in &moved {
-        back.execute(params![shoot, to])?;
+    for table in SHOOT_PATHS {
+        let files: Vec<(i32, String)> = tx
+            .prepare(&format!("SELECT shoot_id, path FROM {table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let moved: Vec<(i32, String, String)> = files
+            .into_iter()
+            .filter_map(|(shoot, path)| moved_path(&path, old, new).map(|to| (shoot, path, to)))
+            .collect();
+        // All out before any goes in, so a new path that is another's old one
+        // is never in the way.
+        let mut out = tx.prepare(&format!(
+            "DELETE FROM {table} WHERE shoot_id = ?1 AND path = ?2"
+        ))?;
+        for (shoot, path, _) in &moved {
+            out.execute(params![shoot, path])?;
+        }
+        let mut back = tx.prepare(&format!(
+            "INSERT OR IGNORE INTO {table} (shoot_id, path) VALUES (?1, ?2)"
+        ))?;
+        for (shoot, _, to) in &moved {
+            back.execute(params![shoot, to])?;
+        }
     }
     let shoots: Vec<(i32, String)> = tx
         .prepare("SELECT id, destination FROM shoots")?
@@ -496,11 +504,15 @@ pub fn relink_candidate(
 /// knows its photos by path. Clears the missing mark.
 pub fn relink(conn: &Connection, id: i32, new_path: &str, new_filename: &str) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE OR REPLACE shoot_files SET path = ?2
-          WHERE path = (SELECT path FROM photos WHERE id = ?1)",
-        params![id, new_path],
-    )?;
+    for table in SHOOT_PATHS {
+        tx.execute(
+            &format!(
+                "UPDATE OR REPLACE {table} SET path = ?2
+                  WHERE path = (SELECT path FROM photos WHERE id = ?1)"
+            ),
+            params![id, new_path],
+        )?;
+    }
     tx.execute(
         "UPDATE photos SET path = ?2, filename = ?3, missing = 0
          WHERE id = ?1 OR variant_of = ?1",
@@ -521,20 +533,27 @@ pub fn rename_photos(
     moves: &[(String, String)],
 ) -> Result<()> {
     let tx = conn.transaction()?;
-    let shoots = "UPDATE OR REPLACE shoot_files SET path = ?2 WHERE path = ?1";
     {
         // Its file name stays: that is what the photo was called.
         let mut photos = tx.prepare("UPDATE photos SET path = ?2 WHERE path = ?1")?;
-        let mut shoots = tx.prepare(shoots)?;
+        let shoots = |from: &str, to: &str| -> Result<()> {
+            for table in SHOOT_PATHS {
+                tx.prepare_cached(&format!(
+                    "UPDATE OR REPLACE {table} SET path = ?2 WHERE path = ?1"
+                ))?
+                .execute(params![from, to])?;
+            }
+            Ok(())
+        };
         for (from, to) in aside {
             photos.execute(params![from, to])?;
-            shoots.execute(params![from, to])?;
+            shoots(from, to)?;
         }
         // No file is called this, so nothing is in the way while they swap.
         let between = |i: usize| format!("\u{1}moving {i}");
         for (i, (from, _)) in moves.iter().enumerate() {
             photos.execute(params![from, between(i)])?;
-            shoots.execute(params![from, between(i)])?;
+            shoots(from, &between(i))?;
         }
         let mut arrive =
             tx.prepare("UPDATE photos SET path = ?2, filename = ?3, missing = 0 WHERE path = ?1")?;
@@ -544,11 +563,26 @@ pub fn rename_photos(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             arrive.execute(params![between(i), to, name])?;
-            shoots.execute(params![between(i), to])?;
+            shoots(&between(i), to)?;
         }
     }
     tx.commit()?;
     Ok(())
+}
+
+/// When the photo at `path` was taken by its own file's account, if an earlier
+/// scan found that file gone.
+pub fn missing_photo_taken(conn: &Connection, path: &str) -> Result<Option<jiff::civil::DateTime>> {
+    let taken: Option<String> = conn
+        .query_row(
+            "SELECT CASE WHEN capture_edited = 1 THEN original_capture_date ELSE capture_date END
+               FROM photos WHERE path = ?1 AND variant = 0 AND missing = 1",
+            params![path],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(taken.as_deref().and_then(parse_capture))
 }
 
 /// Marks which photos under `root` the scan did and did not find, returning
@@ -833,7 +867,8 @@ mod tests {
         photo_at(&conn, 2, &b);
         let (old, new) = (native(r"C:\Photos"), native(r"E:\Moved"));
         let folder = add_library_folder(&mut conn, &old).unwrap();
-        let shoot = create_shoot(&mut conn, "Wed", "E:/", &old, &[a, b]).unwrap();
+        let shoot = create_shoot(&mut conn, "Wed", "E:/", &old, &[a, b.clone()]).unwrap();
+        set_shoot_left(&mut conn, shoot, &[], &[b], 0).unwrap();
         let inside =
             create_shoot(&mut conn, "Inside", "E:/", &native(r"C:\Photos\Wed"), &[]).unwrap();
         let elsewhere = create_shoot(&mut conn, "Other", "E:/", &native(r"D:\Other"), &[]).unwrap();
@@ -850,6 +885,8 @@ mod tests {
         let renamed = native(r"E:\Moved\Smith\a.arw");
         relink(&conn, 1, &renamed, "a.arw").unwrap();
         assert_eq!(shoot_photo_ids(&conn, shoot).unwrap(), [1, 2]);
+        let left = shoot_left(&conn, shoot).unwrap();
+        assert_eq!(left.unbacked, [native(r"E:\Moved\Wed\b.arw")]);
     }
 
     /// Locate onto or from a drive root: the folder keeps the root's

@@ -19,6 +19,7 @@ vi.mock("./lib/api", () => ({
     analyzeFaces: vi.fn(),
     groupPeople: vi.fn(),
     captionStatus: vi.fn(),
+    taggingStatus: vi.fn(),
     startCaptioning: vi.fn(),
     getPhotos: vi.fn(),
     getFacets: vi.fn(),
@@ -106,6 +107,7 @@ describe("analyseNewPhotos", () => {
     m.getFacets.mockResolvedValue({ untagged: 5 } as never);
     m.providerStatus.mockResolvedValue({ provider: "builtin", configured: true } as never);
     m.captionStatus.mockResolvedValue(0);
+    m.taggingStatus.mockResolvedValue(5);
     m.startCaptioning.mockResolvedValue(0 as never);
     m.onBattery.mockResolvedValue(false);
     useStore.setState({
@@ -235,6 +237,34 @@ describe("analyseNewPhotos", () => {
     expect(m.ensureAiReady.mock.calls.filter(([p, c]) => p === "analysis" && c)).toHaveLength(2);
   });
 
+  it("offers the setup again when the app was closed during its download", async () => {
+    let quit = () => {};
+    const downloading = new Promise<typeof ready>((resolve) => {
+      quit = () => resolve(ready);
+    });
+    m.ensureAiReady.mockImplementation(async (_, consented) => (consented ? downloading : needsNoQuestion));
+    const run = useStore.getState().analyseNewPhotos();
+    await vi.waitFor(() => expect(m.ensureAiReady).toHaveBeenCalledWith("analysis", true));
+    // What the next launch would find.
+    const left = { ...localStorage };
+    quit();
+    await run;
+    localStorage.clear();
+    for (const [k, v] of Object.entries(left)) localStorage.setItem(k, v);
+    setUpWith(needsNoQuestion);
+    await useStore.getState().analyseNewPhotos();
+    expect(m.indexForSearch).toHaveBeenCalled();
+  });
+
+  it("offers the setup again to someone who said Not now and then presses Analyse now", async () => {
+    setUpWith(needsAsking);
+    vi.mocked(confirm).mockResolvedValue(false);
+    await useStore.getState().analyseNewPhotos();
+    vi.mocked(confirm).mockResolvedValue(true);
+    await useStore.getState().analyseNewPhotos(true);
+    expect(m.indexForSearch).toHaveBeenCalledOnce();
+  });
+
   it("waits for Develop to close before touching the GPU", async () => {
     m.ensureAiReady.mockResolvedValue(ready);
     useStore.setState({ develop: {} as never });
@@ -262,6 +292,52 @@ describe("analyseNewPhotos", () => {
     await useStore.getState().analyseNewPhotos();
     expect(m.indexForSearch).not.toHaveBeenCalled();
     expect(m.startTagging).toHaveBeenCalledOnce();
+  });
+
+  it("tags the library's photos when the grid's filter hides them all", async () => {
+    m.ensureAiReady.mockResolvedValue(ready);
+    m.getFacets.mockResolvedValue({ untagged: 0 } as never);
+    useStore.setState({ facets: { untagged: 0 } as never });
+    await useStore.getState().analyseNewPhotos();
+    expect(m.startTagging).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't tag the same photos twice when Tag now is pressed as its own pass loads", async () => {
+    m.ensureAiReady.mockResolvedValue(ready);
+    m.startTagging.mockImplementationOnce(async () => {
+      await useStore.getState().runTagging();
+      return 0 as never;
+    });
+    await useStore.getState().analyseNewPhotos();
+    expect(m.startTagging).toHaveBeenCalledOnce();
+    expect(useStore.getState().tagging).toBeNull();
+  });
+
+  it("stops only the step that is switched off while it runs", async () => {
+    m.ensureAiReady.mockResolvedValue(ready);
+    m.indexForSearch.mockImplementation(async () => {
+      useStore.getState().setAutoStep("search", false);
+      useStore.getState().setAutoStep("tags", false);
+      return 1 as never;
+    });
+    m.facesStatus.mockResolvedValue({ toDetect: 2, toRecognise: 0, recogniserInstalled: false });
+    m.groupPeople.mockResolvedValue(0 as never);
+    await useStore.getState().analyseNewPhotos();
+    expect(m.cancelJob).toHaveBeenCalledWith("index");
+    expect(m.startTagging).not.toHaveBeenCalled();
+    expect(m.analyzeFaces).toHaveBeenCalledOnce();
+  });
+
+  it("runs again when it is switched back on before the stopped run has ended", async () => {
+    m.ensureAiReady.mockResolvedValue(ready);
+    useStore.setState({ develop: {} as never });
+    const run = useStore.getState().analyseNewPhotos();
+    await new Promise((r) => setTimeout(r, 5));
+    useStore.getState().setAutoAnalyse(false);
+    useStore.getState().setAutoAnalyse(true);
+    useStore.setState({ develop: null });
+    await run;
+    await vi.waitFor(() => expect(m.startTagging).toHaveBeenCalledOnce());
   });
 
   it("describes the library a batch at a time, until it is done", async () => {

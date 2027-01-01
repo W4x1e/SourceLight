@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { Icon } from "../lib/icons";
 import { prompt, toast } from "../lib/dialogs";
-import { useEscape } from "../lib/useEscape";
+import { useEscape, useFocusReturn } from "../lib/useEscape";
 import { formatNumber, t } from "../i18n";
 
 /**
@@ -34,6 +34,7 @@ export default function AddToCollection() {
   // Escape closes the list and goes no further: it had no Escape at all, and
   // the key went on to clear the selection the list was about to act on.
   useEscape(open, () => setOpen(false), ref);
+  useFocusReturn(open, ref);
 
   const add = async (id: number, name: string) => {
     setOpen(false);

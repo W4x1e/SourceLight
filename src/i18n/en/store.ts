@@ -41,6 +41,7 @@ export default {
   "store.folderKeywords.none": "No folder names to add. They're all dates, camera folders or already added.",
   "store.folderKeywords.removed": { one: "Took keywords made from folder names off {count} photo.", other: "Took keywords made from folder names off {count} photos." },
   "store.folderKeywords.noneToRemove": "No keywords from folder names to take off.",
+  "store.export.selectFirst": "Select the photos to export first.",
   "store.keywords.confirmed": { one: "Confirmed {count} of the tagger's keywords.", other: "Confirmed {count} of the tagger's keywords." },
   "store.keywords.deleted": "Deleted “{name}”.",
   "store.keywords.deletedFrom": { one: "Deleted “{name}” and took it off {count} photo.", other: "Deleted “{name}” and took it off {count} photos." },

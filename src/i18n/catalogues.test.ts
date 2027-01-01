@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AREAS, en } from "./en";
 import type { Message } from ".";
@@ -70,5 +72,25 @@ describe.each(Object.entries(LANGUAGES))("%s", (_, catalogue) => {
       const source = (en as Record<string, Message>)[key];
       expect(typeof msg, key).toBe(typeof source);
     }
+  });
+});
+
+/** iOS reads its permission prompts from the bundle, not from a catalogue:
+ *  `Info.ios.plist` has the English, and each language an `InfoPlist.strings`. */
+describe("the phone app's iOS permission prompts", () => {
+  const TAURI = join(__dirname, "..", "..", "mobile", "src-tauri");
+  const pairs = (file: string, each: RegExp) =>
+    Object.fromEntries([...readFileSync(join(TAURI, file), "utf8").matchAll(each)].map((m) => [m[1]!, m[2]!]));
+  const prompts = pairs("Info.ios.plist", /<key>(\w+UsageDescription)<\/key>\s*<string>([^<]+)<\/string>/g);
+  const inLanguage = (code: string) =>
+    pairs(`gen/apple/sourcelight-mobile_iOS/${code}.lproj/InfoPlist.strings`, /^(\w+) = "([^"]+)";$/gm);
+
+  it("say in English what the plist says", () => {
+    expect(Object.keys(prompts).length).toBeGreaterThan(0);
+    expect(inLanguage("en")).toEqual(prompts);
+  });
+
+  it.each(Object.keys(LANGUAGES))("are all in %s", (code) => {
+    expect(Object.keys(inLanguage(code)).sort()).toEqual(Object.keys(prompts).sort());
   });
 });

@@ -71,7 +71,20 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
         let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
-        let (from_w, to_w) = (wide(from), wide(to));
+        // Windows refuses a path of 260 characters or more unless it is in its
+        // verbatim form, which std puts such paths in for its own calls: the
+        // copy was made, and then could not be given its name.
+        const LONG: usize = 240;
+        let long = [from, to].iter().any(|p| p.as_os_str().len() >= LONG);
+        let verbatim = |p: &Path| -> PathBuf {
+            // `to` isn't there yet; its folder is.
+            let whole = p
+                .parent()
+                .zip(p.file_name())
+                .and_then(|(dir, name)| Some(std::fs::canonicalize(dir).ok()?.join(name)));
+            whole.filter(|_| long).unwrap_or_else(|| p.to_path_buf())
+        };
+        let (from_w, to_w) = (wide(&verbatim(from)), wide(&verbatim(to)));
         // Without MOVEFILE_REPLACE_EXISTING, which std's rename passes, the
         // move fails if `to` exists. Write-through so it is on the drive when
         // this returns.

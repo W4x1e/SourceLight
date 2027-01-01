@@ -178,6 +178,16 @@ pub fn store_faces(
 ) -> Result<()> {
     let summary = crate::faces::summarize(faces);
     let tx = conn.transaction()?;
+    // Deleted while its faces were being found: nothing refuses faces of no
+    // photo, and they counted as a person nobody could open.
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM photos WHERE id = ?1)",
+        params![photo_id],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Ok(());
+    }
     // What the photo's faces were before: re-analysing (a better model, a
     // re-detect) must not throw away who the user said anyone was.
     let old: Vec<OldFace> = {
@@ -349,7 +359,7 @@ pub fn store_faces(
          WHERE id = ?1",
         params![
             photo_id,
-            chrono::Utc::now().to_rfc3339(),
+            crate::clock::utc_now(),
             summary.count as i32,
             summary.primary_sharpness,
             summary.min_eye_open,
@@ -844,6 +854,28 @@ mod tests {
             .unwrap();
         assert_eq!(n, 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A photo deleted while its faces were being found leaves none behind.
+    #[test]
+    fn a_deleted_photo_is_given_no_faces() {
+        let mut conn = open_memory().unwrap();
+        let face = crate::faces::Face {
+            x: 10.0,
+            y: 10.0,
+            w: 50.0,
+            h: 50.0,
+            score: 0.9,
+            landmarks: [[0.0, 0.0]; 5],
+            sharpness: 1.0,
+            eye_open: Some(1.0),
+            eyes_read: true,
+        };
+        store_faces(&mut conn, 7, &[face], &[], (100, 100)).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM faces", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     /// Cull's close-ups: a photo's detected faces, largest first, with

@@ -43,6 +43,8 @@ export default {
   "core.msg.noPhotoOpen": "開いている写真がありません",
   "core.msg.noBackup": "整合性チェックに合格したバックアップがありません",
   "core.msg.backupGone": "このバックアップはもう存在しません：{path}",
+  "core.msg.backupIsDestination":
+    "バックアップ先が読み込み先と同じフォルダーになっています。別のドライブのフォルダーを選んでください。",
   "core.msg.schemaNewer":
     "ライブラリのデータベースはスキーマv{current}ですが、このバージョンが対応しているのはv{target}までです。アプリを更新してください",
   "core.msg.updatesNotSetUp": "このバージョンでは更新が設定されていません。",

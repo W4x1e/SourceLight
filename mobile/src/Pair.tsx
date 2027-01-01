@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { t, type Key } from "../../src/i18n";
 import { api, type LinkStatus } from "./api";
+import { phoneText } from "./text";
 
 const DEFAULT_NAME: Record<LinkStatus["platform"], Key> = {
   android: "mobile.pair.defaultAndroid",
@@ -23,10 +24,13 @@ export default function Pair({
   platform,
   onPaired,
   onSkip,
+  skipLabel,
 }: {
   platform: LinkStatus["platform"];
   onPaired: () => void;
   onSkip: () => void;
+  /** What the button that leaves says, when it isn't to go without a computer. */
+  skipLabel?: string;
 }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState(() => t(defaultName(platform)));
@@ -40,7 +44,7 @@ export default function Pair({
       await api.pair(link, name.trim() || t(defaultName(platform)));
       onPaired();
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     } finally {
       setWaiting(false);
     }
@@ -54,7 +58,7 @@ export default function Pair({
       setCode(link);
       await pair(link);
     } catch (e) {
-      setError(String(e));
+      setError(phoneText(e));
     }
   };
 
@@ -104,7 +108,7 @@ export default function Pair({
       {error && <p className="text-caption text-danger">{error}</p>}
 
       <button className="btn-ghost mt-auto min-h-12 self-center text-caption text-muted" onClick={onSkip}>
-        {t("mobile.pair.skip")}
+        {skipLabel ?? t("mobile.pair.skip")}
       </button>
     </main>
   );

@@ -118,6 +118,7 @@ export default {
   "people.stage.facesProgress": "Gesichter werden gesucht {current}/{total}…",
   "people.failure.title": "Personensuche konnte nicht abgeschlossen werden",
   "people.failure.message": "Die Personensuche konnte nicht abgeschlossen werden: {error}",
+  "people.unread.title": "Die Personen in Ihrer Bibliothek konnten nicht gelesen werden",
   "people.menu.aria": "Weitere Personenaktionen",
   "people.menu.regroup": "Neu gruppieren",
   "people.menu.regroupHint": "Die bereits gefundenen Gesichter neu gruppieren, Namen und Zusammenführungen bleiben erhalten",

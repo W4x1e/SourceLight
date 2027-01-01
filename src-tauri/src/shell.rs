@@ -86,9 +86,17 @@ pub fn companions(raw: &Path) -> Vec<PathBuf> {
         .iter()
         .map(|c| dir.join(c))
         .filter(|p| p.is_file())
-        .filter(|p| {
-            let key = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
-            seen.insert(key)
+        .filter_map(|p| {
+            let real = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+            // As the disk spells it, so a copy of `NAME.JPG` keeps its name
+            // where case is ignored and `NAME.jpg` found it.
+            let named = match (real.file_name(), p.file_name()) {
+                (Some(on_disk), Some(asked)) if on_disk.eq_ignore_ascii_case(asked) => {
+                    p.with_file_name(on_disk)
+                }
+                _ => p,
+            };
+            seen.insert(real).then_some(named)
         })
         .collect()
 }

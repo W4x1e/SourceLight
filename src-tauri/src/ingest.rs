@@ -35,6 +35,10 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::db::CardFile;
+
+use crate::clock;
+
 /// Somewhere to import from that looks like a camera card: a volume with a
 /// `DCIM` folder.
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -286,7 +290,9 @@ pub fn plan(source: &Path) -> Result<Plan> {
         }
     }
     // Cameras that keep video outside DCIM: only clips and sound are counted
-    // there, since the rest is the card's own bookkeeping.
+    // there, and any raws, since the rest is the card's own bookkeeping. And
+    // what the card fails to read, which may be those; not what the system
+    // refuses, as it does on a drive that is no card.
     if source
         .file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("DCIM"))
@@ -295,16 +301,30 @@ pub fn plan(source: &Path) -> Result<Plan> {
             let beside = walkdir::WalkDir::new(volume)
                 .follow_links(false)
                 .into_iter()
-                .filter_entry(|e| !is_system(e) && e.path() != source)
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file());
+                .filter_entry(|e| !is_system(e) && e.path() != source);
             for e in beside {
+                let e = match e {
+                    Ok(e) if e.file_type().is_file() => e,
+                    Ok(_) => continue,
+                    Err(e) => {
+                        let refused = e
+                            .io_error()
+                            .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied);
+                        if !refused {
+                            plan.left_behind.add(e.path().unwrap_or(volume));
+                        }
+                        continue;
+                    }
+                };
                 let ext = e
                     .path()
                     .extension()
                     .map(|x| x.to_string_lossy().to_lowercase())
                     .unwrap_or_default();
-                if VIDEO.contains(&ext.as_str()) || AUDIO.contains(&ext.as_str()) {
+                if VIDEO.contains(&ext.as_str())
+                    || AUDIO.contains(&ext.as_str())
+                    || crate::raw::is_supported_extension(&ext)
+                {
                     plan.left_behind.add(e.path());
                 }
             }
@@ -347,13 +367,63 @@ pub fn bytes_of<'a>(files: impl IntoIterator<Item = &'a PlannedFile>) -> u64 {
         .sum()
 }
 
+/// Bytes copying `files` to the backup needs free, what is there already let
+/// off: asked for the whole card again, a drive that had filled up near the end
+/// was refused until there was room for all of it twice.
+pub fn backup_bytes(opts: &ImportOptions, files: &[&PlannedFile], root: &Path) -> u64 {
+    bytes_not_in(files.iter().map(|f| {
+        let dir = target_for(opts, f, 0, root)
+            .parent()
+            .map_or_else(|| root.to_path_buf(), Path::to_path_buf);
+        (f.src.as_path(), f.companions.clone(), dir)
+    }))
+}
+
+/// [`backup_bytes`] of library photos, for [`finish_backup`].
+pub fn finish_backup_bytes(destination: &Path, backup: &Path, paths: &[String]) -> u64 {
+    bytes_not_in(paths.iter().map(|p| {
+        let src = Path::new(p);
+        let mut dir = backup.join(place_in_backup(src, destination));
+        dir.pop();
+        (src, crate::shell::companions(src), dir)
+    }))
+}
+
+/// Bytes of the photos and companions that the folder each goes to has no file
+/// of the same size and time as: a copy keeps both. Each file there stands for
+/// one: a burst of uncompressed raws shares them.
+fn bytes_not_in<'a>(files: impl Iterator<Item = (&'a Path, Vec<PathBuf>, PathBuf)>) -> u64 {
+    let stamp = |md: std::fs::Metadata| (md.len(), md.modified().ok());
+    let mut there: std::collections::HashMap<PathBuf, Vec<_>> = Default::default();
+    let mut bytes = 0;
+    for (src, companions, dir) in files {
+        let there = there.entry(dir).or_insert_with_key(|dir| {
+            let mut found: Vec<_> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| Some(stamp(e.ok()?.metadata().ok()?)))
+                .collect();
+            found.sort();
+            found
+        });
+        for file in std::iter::once(src).chain(companions.iter().map(PathBuf::as_path)) {
+            if let Ok(md) = std::fs::metadata(file) {
+                let md = stamp(md);
+                match there.binary_search(&md) {
+                    Ok(i) => {
+                        there.remove(i);
+                    }
+                    Err(_) => bytes += md.0,
+                }
+            }
+        }
+    }
+    bytes
+}
+
 /// The local calendar date and time of a modified time.
-fn local(modified: i64) -> chrono::DateTime<chrono::Local> {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(modified, 0)
-        .single()
-        .unwrap_or_else(chrono::Local::now)
+fn local(modified: i64) -> jiff::ZonedDateTime {
+    clock::local(modified).unwrap_or_else(clock::local_now)
 }
 
 /// Whole hours a card file's time may have moved since it was imported: a
@@ -439,7 +509,7 @@ pub fn preview(plan: &Plan, known: &dyn Fn(&str) -> bool) -> ImportPreview {
     let mut already = 0;
     let mut bytes = 0.0;
     for f in files {
-        let date = local(f.modified).format("%Y-%m-%d").to_string();
+        let date = local(f.modified).strftime("%Y-%m-%d").to_string();
         let is_new = !already_have(f, known);
         if is_new {
             bytes += bytes_of([f]) as f64;
@@ -485,7 +555,8 @@ pub struct ImportOptions {
     pub job: String,
     /// A second folder to copy everything to as well, for backup.
     pub backup: Option<String>,
-    /// Only these card files, by path: "Try these again" after a failure.
+    /// Only these card files, by path, or all in a folder named here: "Try
+    /// these again" after a failure.
     /// Every new file when absent.
     #[serde(default)]
     pub only: Option<Vec<String>>,
@@ -504,12 +575,12 @@ fn fill(template: &str, f: &PlannedFile, job: &str, seq: usize) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let out = template
-        .replace("{yyyy-mm-dd}", &t.format("%Y-%m-%d").to_string())
-        .replace("{yyyymmdd}", &t.format("%Y%m%d").to_string())
-        .replace("{hhmmss}", &t.format("%H%M%S").to_string())
-        .replace("{yyyy}", &t.format("%Y").to_string())
-        .replace("{mm}", &t.format("%m").to_string())
-        .replace("{dd}", &t.format("%d").to_string())
+        .replace("{yyyy-mm-dd}", &t.strftime("%Y-%m-%d").to_string())
+        .replace("{yyyymmdd}", &t.strftime("%Y%m%d").to_string())
+        .replace("{hhmmss}", &t.strftime("%H%M%S").to_string())
+        .replace("{yyyy}", &t.strftime("%Y").to_string())
+        .replace("{mm}", &t.strftime("%m").to_string())
+        .replace("{dd}", &t.strftime("%d").to_string())
         .replace("{seq}", &format!("{seq:04}"))
         .replace("{name}", &name)
         .replace("{job}", job.trim());
@@ -602,7 +673,12 @@ fn companion_target(raw_src: &Path, raw_dst: &Path, companion: &Path) -> PathBuf
 /// `path`, or `path` with `-1`, `-2`… before the extension, whichever does not
 /// exist yet — an import never overwrites anything.
 fn free_path(path: &Path) -> PathBuf {
-    if !path.exists() {
+    free_path_unless(path, &|_| false)
+}
+
+/// [`free_path`], passing over the names `taken` says no to as well.
+fn free_path_unless(path: &Path, taken: &dyn Fn(&Path) -> bool) -> PathBuf {
+    if !path.exists() && !taken(path) {
         return path.to_path_buf();
     }
     let stem = path
@@ -616,8 +692,26 @@ fn free_path(path: &Path) -> PathBuf {
         .unwrap_or_default();
     (1..)
         .map(|n| path.with_file_name(format!("{stem}-{n}{ext}")))
-        .find(|p| !p.exists())
+        .find(|p| !p.exists() && !taken(p))
         .expect("an unbounded search finds a free name")
+}
+
+/// Where a file wanted at `path` goes: the file there already whose quick hash
+/// is `hash`, under that name or a numbered one [`free_path`] gave an earlier
+/// copy, and `true`; else `free`, the first free name, and `false`.
+fn held_or_free(path: &Path, hash: &str, free: PathBuf) -> (PathBuf, bool) {
+    let (stem, ext) = (
+        path.file_stem().unwrap_or_default().to_string_lossy(),
+        path.extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default(),
+    );
+    let numbered = (1..).map(|n| path.with_file_name(format!("{stem}-{n}{ext}")));
+    std::iter::once(path.to_path_buf())
+        .chain(numbered)
+        .take_while(|p| *p != free)
+        .find(|p| p.is_file() && crate::scan::quick_hash(p).is_ok_and(|h| h == hash))
+        .map_or((free, false), |held| (held, true))
 }
 
 /// Reads a file through `buf` in full, hashing it.
@@ -815,12 +909,13 @@ pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64> {
 #[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportOutcome {
-    /// Raw files copied into the library (companions not counted).
+    /// Raw files copied into the library (companions not counted), with all
+    /// that goes with them.
     pub copied: u32,
     /// Raw files skipped because the library already has them.
     pub skipped: u32,
     /// Photos not copied into the library: the card could not be read, or the
-    /// copy failed its check.
+    /// copy failed its check. Or copied, but not the JPEG or sidecar beside it.
     pub failed: Vec<ImportProblem>,
     /// Photos in the library whose backup copy failed.
     pub not_backed_up: Vec<ImportProblem>,
@@ -834,16 +929,131 @@ pub struct ImportOutcome {
     pub not_reached: Vec<String>,
     /// Folders the files went into, for the caller to scan.
     pub folders: Vec<String>,
-    /// Where each raw was copied to in the library, for the shoot.
+    /// Where each raw was copied to in the library, for the shoot; for a JPEG
+    /// that went beside its raw, the raw.
     /// Not sent to the page.
     #[serde(skip)]
     pub copied_paths: Vec<String>,
+    /// The library's copies of the photos whose backup copy failed, and of
+    /// those that are on the backup now: imported here or there before.
+    #[serde(skip)]
+    pub unbacked_paths: Vec<String>,
+    #[serde(skip)]
+    pub backed_up_paths: Vec<String>,
     /// The shoot the import was remembered as, once it has been — for
     /// the page to turn its folder names into keywords.
     pub shoot_id: Option<i32>,
 }
 
-/// Runs an import. `known` says whether the catalogue already has a hash;
+/// Whether `file` is `path`, or in it when it is a folder.
+fn is_within(file: &Path, path: &Path) -> bool {
+    let path = path_key(path);
+    file.ancestors().any(|a| path_key(a) == path)
+}
+
+/// The files of `plan` an import with these options takes: all of them, or
+/// those `only` names, and what is in a folder it names, one that could not be
+/// read before. Taken for a file, such a folder was read the second time, its
+/// photos left out, and the card called safe to format.
+pub fn wanted<'a>(opts: &ImportOptions, plan: &'a Plan) -> Vec<&'a PlannedFile> {
+    let Some(only) = &opts.only else {
+        return plan.files.iter().collect();
+    };
+    let only: std::collections::HashSet<String> =
+        only.iter().map(|p| path_key(Path::new(p))).collect();
+    plan.files
+        .iter()
+        .filter(|f| f.src.ancestors().any(|a| only.contains(&path_key(a))))
+        .collect()
+}
+
+/// What an import leaves on the card, for its shoot to remember.
+fn left_on_card(plan: &Plan, out: &ImportOutcome) -> Vec<CardFile> {
+    let hashes: std::collections::HashMap<String, &String> = plan
+        .files
+        .iter()
+        .map(|f| (path_key(&f.src), &f.hash))
+        .collect();
+    let named = out.failed.iter().chain(&out.unreadable).map(|p| &p.path);
+    named
+        .chain(&out.not_reached)
+        .map(|path| CardFile {
+            path: path.clone(),
+            hash: hashes
+                .get(&path_key(Path::new(path)))
+                .map(|h| h.to_string()),
+        })
+        .collect()
+}
+
+/// What is still only on a card after an import that adds to a shoot: what
+/// this run left, and those of `earlier`'s that it did not take. By content,
+/// not by the run having ended well: with another card in the reader it does,
+/// and the shoot's warning went with the first card's photos never copied.
+pub fn still_on_card(
+    opts: &ImportOptions,
+    plan: &Plan,
+    out: &ImportOutcome,
+    earlier: &crate::db::ShootLeft,
+) -> Vec<CardFile> {
+    use std::collections::HashSet;
+    let mut left = left_on_card(plan, out);
+    let failed: HashSet<String> = left.iter().map(|f| path_key(Path::new(&f.path))).collect();
+    let taken: Vec<&PlannedFile> = wanted(opts, plan)
+        .into_iter()
+        .filter(|f| !failed.contains(&path_key(&f.src)))
+        .collect();
+    let mut waiting: HashSet<&str> = earlier
+        .missing
+        .iter()
+        .filter_map(|f| f.hash.as_deref())
+        .collect();
+    for f in &taken {
+        waiting.remove(f.hash.as_str());
+    }
+    // By the clock as it was too, only for what that leaves: it reads the card.
+    for f in &taken {
+        if waiting.is_empty() {
+            break;
+        }
+        let same = std::cell::Cell::new(None);
+        already_have(f, &|h| {
+            same.set(waiting.get(h).copied());
+            same.get().is_some()
+        });
+        if let Some(h) = same.get() {
+            waiting.remove(h);
+        }
+    }
+    for f in &earlier.missing {
+        let still = match &f.hash {
+            Some(h) => waiting.contains(h.as_str()),
+            // Never read, so known by its place on the card, which may have
+            // another drive letter now.
+            None => {
+                let path = Path::new(&f.path);
+                let now = path
+                    .strip_prefix(&earlier.source)
+                    .map_or_else(|_| path.to_path_buf(), |r| Path::new(&opts.source).join(r));
+                !taken.iter().any(|t| is_within(&t.src, &now))
+            }
+        };
+        if !still {
+            continue;
+        }
+        let key = path_key(Path::new(&f.path));
+        match left
+            .iter_mut()
+            .find(|l| path_key(Path::new(&l.path)) == key || (l.hash.is_some() && l.hash == f.hash))
+        {
+            Some(again) => again.hash = again.hash.take().or_else(|| f.hash.clone()),
+            None => left.push(f.clone()),
+        }
+    }
+    left
+}
+
+/// Runs an import. `library` is where the catalogue has a photo with a hash;
 /// `on_progress(done, total)` counts raw files. Stops between files when
 /// `cancel` is set, and returns what it did so far rather than an error: a
 /// stopped import's copies are kept, so they must join the shoot and the
@@ -851,11 +1061,10 @@ pub struct ImportOutcome {
 pub fn run(
     opts: &ImportOptions,
     plan: &Plan,
-    known: &dyn Fn(&str) -> bool,
+    library: &dyn Fn(&str) -> Option<PathBuf>,
     cancel: &crate::jobs::CancelToken,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<ImportOutcome> {
-    let files = &plan.files;
     let mut out = ImportOutcome {
         unreadable: plan.unreadable.clone(),
         left_behind: plan.left_behind.clone(),
@@ -869,16 +1078,26 @@ pub fn run(
                 .map(PathBuf::from),
         )
         .collect();
-    let only: Option<std::collections::HashSet<String>> = opts
-        .only
-        .as_ref()
-        .map(|paths| paths.iter().map(|p| path_key(Path::new(p))).collect());
-    let wanted = |f: &&PlannedFile| only.as_ref().is_none_or(|o| o.contains(&path_key(&f.src)));
-    let candidates: Vec<&PlannedFile> = files.iter().filter(wanted).collect();
-    let (todo, have): (Vec<&PlannedFile>, Vec<&PlannedFile>) = candidates
-        .iter()
-        .copied()
-        .partition(|f| !already_have(f, known));
+    let candidates = wanted(opts, plan);
+    // Named again when the card hasn't got it any more: another card in the
+    // reader, and "try again" found nothing left to fail and called it safe.
+    for path in opts.only.iter().flatten().map(Path::new) {
+        let planned = candidates.iter().any(|f| is_within(&f.src, path));
+        let named = plan.unreadable.iter().any(|p| Path::new(&p.path) == path);
+        if !planned && !named && !path.exists() {
+            out.failed.push(ImportProblem::new(
+                path,
+                "it isn't there any more — is this the same card?",
+            ));
+        }
+    }
+    let (mut todo, mut have) = (Vec::new(), Vec::new());
+    for f in candidates {
+        match library_copy(f, library) {
+            None => todo.push(f),
+            Some(at) => have.push((f, at)),
+        }
+    }
     out.skipped = have.len() as u32;
     let mut folders = std::collections::BTreeSet::new();
     let mut numbering = Numbering::default();
@@ -899,17 +1118,22 @@ pub fn run(
             i + 1
         };
         match place(opts, f, seq, &roots[0]) {
-            Ok(dst) => {
+            Ok((dst, companions)) => {
                 if let Some(parent) = dst.parent() {
                     folders.insert(parent.to_string_lossy().to_string());
                 }
                 out.copied_paths.push(dst.to_string_lossy().to_string());
-                out.copied += 1;
+                // Named as failed while its JPEG or sidecar is only on the
+                // card, and in the shoot and on the backup like any other.
+                match companions {
+                    Ok(()) => out.copied += 1,
+                    Err(e) => out
+                        .failed
+                        .push(ImportProblem::new(&f.src, format!("{e:#}"))),
+                }
                 for root in &roots[1..] {
-                    if let Err(e) = place(opts, f, seq, root) {
-                        out.not_backed_up
-                            .push(ImportProblem::new(&f.src, format!("{e:#}")));
-                    }
+                    let placed = place(opts, f, seq, root).and_then(|(_, c)| c);
+                    out.backed_up(f, &dst, placed);
                 }
             }
             Err(e) => out
@@ -918,24 +1142,39 @@ pub fn run(
         }
         on_progress(i + 1, todo.len());
     }
+    // A photo tried again, or by "Import the rest" of its shoot, may be in the
+    // library with its JPEG or sidecar still only on the card. Only then: a
+    // JPEG the user deleted from beside its raw isn't put back by the next
+    // import.
+    if opts.only.is_some() || opts.shoot_id.is_some() {
+        for (f, dst) in have.iter().filter(|(f, _)| !f.companions.is_empty()) {
+            match place_companions(f, dst) {
+                Ok(false) if opts.only.is_none() => {}
+                Ok(_) => {
+                    out.skipped -= 1;
+                    out.copied += 1;
+                }
+                Err(e) => {
+                    out.skipped -= 1;
+                    out.failed
+                        .push(ImportProblem::new(&f.src, format!("{e:#}")));
+                }
+            }
+        }
+    }
     // What the library already has goes to the backup too: the report calls
     // a photo safe to format once it is in both, and these were never copied
     // there. One its backup folder already holds — an earlier run's copy,
     // under whatever number it got — is not copied again.
     if roots.len() > 1 {
         let mut backup_numbering = Numbering::default();
-        let mut held: std::collections::HashMap<PathBuf, std::collections::HashSet<String>> =
-            std::collections::HashMap::new();
-        for (i, f) in have.iter().enumerate() {
+        let mut held: std::collections::HashMap<PathBuf, HeldFiles> = Default::default();
+        for (f, at) in &have {
             if out.stopped || cancel.is_cancelled() {
                 out.stopped = true;
-                for f in &have[i..] {
-                    out.not_backed_up.push(ImportProblem::new(
-                        &f.src,
-                        "the import was stopped before it was copied to the backup",
-                    ));
-                }
-                break;
+                let why = "the import was stopped before it was copied to the backup";
+                out.backed_up(f, at, Err(anyhow::anyhow!(why)));
+                continue;
             }
             for root in &roots[1..] {
                 let dir = target_for(opts, f, 0, root)
@@ -946,7 +1185,8 @@ pub fn run(
                     .or_insert_with(|| quick_hashes_in(&dir));
                 // By the clock as it was too, or every photo went on the
                 // backup a second time after daylight saving began or ended.
-                if already_have(f, &|h| there.contains(h)) {
+                if let Some(dst) = library_copy(f, &|h| there.get(h).cloned()) {
+                    out.backed_up(f, at, place_companions(f, &dst).map(|_| ()));
                     continue;
                 }
                 let seq = if opts.rename.contains("{seq}") {
@@ -954,41 +1194,127 @@ pub fn run(
                 } else {
                     0
                 };
-                match place(opts, f, seq, root) {
-                    Ok(_) => {
-                        there.insert(f.hash.clone());
-                    }
-                    Err(e) => out
-                        .not_backed_up
-                        .push(ImportProblem::new(&f.src, format!("{e:#}"))),
-                }
+                let placed = place(opts, f, seq, root).and_then(|(dst, companions)| {
+                    there.insert(f.hash.clone(), dst);
+                    companions
+                });
+                out.backed_up(f, at, placed);
             }
         }
     }
     out.folders = folders.into_iter().collect();
+    for paths in [
+        &mut out.copied_paths,
+        &mut out.unbacked_paths,
+        &mut out.backed_up_paths,
+    ] {
+        *paths = crate::scan::as_listed(std::mem::take(paths));
+    }
     Ok(out)
 }
 
-/// The quick hashes of the files in `dir`, none if it can't be read.
-fn quick_hashes_in(dir: &Path) -> std::collections::HashSet<String> {
+impl ImportOutcome {
+    /// Notes how the backup copy of `f` went, `at` being the library's.
+    fn backed_up(&mut self, f: &PlannedFile, at: &Path, placed: Result<()>) {
+        let at = at.to_string_lossy().to_string();
+        match placed {
+            Ok(()) => self.backed_up_paths.push(at),
+            Err(e) => {
+                self.unbacked_paths.push(at);
+                self.not_backed_up
+                    .push(ImportProblem::new(&f.src, format!("{e:#}")));
+            }
+        }
+    }
+}
+
+/// The files in `dir` by quick hash, none if it can't be read.
+fn quick_hashes_in(dir: &Path) -> HeldFiles {
     std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .flatten()
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                .filter_map(|e| crate::scan::quick_hash(&e.path()).ok())
+                .filter_map(|e| Some((crate::scan::quick_hash(&e.path()).ok()?, e.path())))
                 .collect()
         })
         .unwrap_or_default()
 }
 
+/// Files in a folder, by quick hash.
+type HeldFiles = std::collections::HashMap<String, PathBuf>;
+
+/// Where there is a copy of `f`, given where there is one of a hash: by the
+/// clock as it was too, as [`already_have`] looks for it.
+fn library_copy(f: &PlannedFile, at: &dyn Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let found = std::cell::RefCell::new(None);
+    already_have(f, &|h| {
+        *found.borrow_mut() = at(h);
+        found.borrow().is_some()
+    });
+    found.into_inner()
+}
+
+/// Copies the companions of `f` that aren't beside its copy at `dst` yet, and
+/// says whether any was. One that fails doesn't keep the others from being
+/// copied.
+fn place_companions(f: &PlannedFile, dst: &Path) -> Result<bool> {
+    let (mut copied, mut failed) = (false, None);
+    for c in &f.companions {
+        match place_companion(&f.src, dst, c) {
+            Ok(new) => copied |= new,
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    failed.map_or(Ok(copied), Err)
+}
+
+fn is_sidecar(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+}
+
+/// Copies `companion` of `src` beside its copy at `dst`, unless it is there,
+/// and says whether it did.
+/// Another shot's JPEG under its name isn't it: ours goes under a numbered
+/// name, where it was passed over and called backed up. A sidecar there stays
+/// as it is, since either may have been written to since.
+fn place_companion(src: &Path, dst: &Path, companion: &Path) -> Result<bool> {
+    let to = companion_target(src, dst, companion);
+    if !to.exists() {
+        return copy_verified(companion, &to).map(|_| true);
+    }
+    if is_sidecar(companion) {
+        return Ok(false);
+    }
+    let (to, held) = held_or_free(&to, &crate::scan::quick_hash(companion)?, free_path(&to));
+    if !held {
+        copy_verified(companion, &to)?;
+    }
+    Ok(!held)
+}
+
 /// Copies one planned file and its companions under `root`, verified, and
-/// returns where the file landed.
+/// returns where the file landed, and how its companions went: a photo whose
+/// JPEG or sidecar can't be copied is there all the same.
 ///
-/// A file already at its target with the same quick hash is taken as copied
-/// rather than copied again beside itself as `-1`: that is what a
+/// A file already at its target, or at a numbered name beside it, with the
+/// same quick hash is taken as copied rather than copied again: that is what a
 /// stopped or crashed import leaves, and what a backup finished later finds.
-fn place(opts: &ImportOptions, f: &PlannedFile, seq: usize, root: &Path) -> Result<PathBuf> {
+///
+/// A name that would pair it with another shot's raw or JPEG is not used: of
+/// the two only the raw is listed, and the other photo was in the library's
+/// folder, called imported, and nowhere to be seen in it. Nor one under which
+/// its own JPEG would find another's: numbered apart from its raw, the JPEG
+/// was nobody's, and finishing the backup later left it out.
+fn place(
+    opts: &ImportOptions,
+    f: &PlannedFile,
+    seq: usize,
+    root: &Path,
+) -> Result<(PathBuf, Result<()>)> {
     let target = target_for(opts, f, seq, root);
     anyhow::ensure!(
         target.starts_with(root),
@@ -996,21 +1322,40 @@ fn place(opts: &ImportOptions, f: &PlannedFile, seq: usize, root: &Path) -> Resu
         target.display(),
         root.display()
     );
-    if target.is_file() && crate::scan::quick_hash(&target).ok().as_deref() == Some(&f.hash) {
-        for c in &f.companions {
-            let to = companion_target(&f.src, &target, c);
-            if !to.exists() {
-                copy_verified(c, &to)?;
-            }
-        }
-        return Ok(target);
+    let free = free_path_unless(&target, &|to| {
+        crate::scan::pairs_with_another(&f.src, to)
+            || f.companions.iter().any(|c| {
+                let beside = companion_target(&f.src, to, c);
+                !is_sidecar(c)
+                    && beside.exists()
+                    && crate::scan::quick_hash(&beside).ok() != crate::scan::quick_hash(c).ok()
+            })
+    });
+    let (dst, held) = held_or_free(&target, &f.hash, free);
+    if held {
+        let companions = place_companions(f, &dst).map(|_| ());
+        return Ok((dst, companions));
     }
-    let dst = free_path(&target);
     copy_verified(&f.src, &dst)?;
+    let mut companions = Ok(());
     for c in &f.companions {
-        copy_verified(c, &free_path(&companion_target(&f.src, &dst, c)))?;
+        let copied = if is_sidecar(c) {
+            copy_verified(c, &free_path(&companion_target(&f.src, &dst, c))).map(|_| ())
+        } else {
+            place_companion(&f.src, &dst, c).map(|_| ())
+        };
+        companions = companions.and(copied);
     }
-    Ok(dst)
+    Ok((dst, companions))
+}
+
+/// Where a library photo goes under the backup folder.
+fn place_in_backup(src: &Path, destination: &Path) -> PathBuf {
+    if let Ok(rel) = src.strip_prefix(destination) {
+        return rel.to_path_buf();
+    }
+    let folder = src.parent().and_then(Path::file_name).unwrap_or_default();
+    Path::new(folder).join(src.file_name().unwrap_or_default())
 }
 
 /// What finishing a backup did.
@@ -1026,7 +1371,8 @@ pub struct BackupOutcome {
 /// missing: the second copy an import could not make, because the
 /// backup drive filled up or was unplugged. From the library rather than the
 /// card, which may already be back in the camera. Each lands at the same
-/// place under `backup` as under `destination`, verified, companions too.
+/// place under `backup` as under `destination`, verified, companions too; one
+/// from another library folder, in a folder named like its own.
 pub fn finish_backup(
     destination: &Path,
     backup: &Path,
@@ -1037,29 +1383,23 @@ pub fn finish_backup(
     let mut out = BackupOutcome::default();
     for (i, path) in paths.iter().enumerate() {
         if cancel.is_cancelled() {
+            // Named like the rest: an empty list is what the report takes for
+            // every photo on the backup, and the card safe to format.
+            out.failed.extend(paths[i..].iter().map(|p| {
+                ImportProblem::new(Path::new(p), "stopped before it was copied to the backup")
+            }));
             break;
         }
         let src = Path::new(path);
         let done = (|| -> Result<()> {
-            let rel = src.strip_prefix(destination).with_context(|| {
-                format!("{} isn't inside {}", src.display(), destination.display())
-            })?;
-            let target = backup.join(rel);
+            let target = backup.join(place_in_backup(src, destination));
             let have = crate::scan::quick_hash(src)?;
-            let dst = if target.is_file()
-                && crate::scan::quick_hash(&target).ok().as_deref() == Some(&have)
-            {
-                target
-            } else {
-                let dst = free_path(&target);
+            let (dst, held) = held_or_free(&target, &have, free_path(&target));
+            if !held {
                 copy_verified(src, &dst)?;
-                dst
-            };
+            }
             for c in crate::shell::companions(src) {
-                let to = companion_target(src, &dst, &c);
-                if !to.exists() {
-                    copy_verified(&c, &to)?;
-                }
+                place_companion(src, &dst, &c)?;
             }
             Ok(())
         })();
@@ -1075,6 +1415,23 @@ pub fn finish_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::run`], for a library known only by its hashes: what it has is
+    /// where this import would put it.
+    fn run(
+        o: &ImportOptions,
+        plan: &Plan,
+        known: &dyn Fn(&str) -> bool,
+        cancel: &crate::jobs::CancelToken,
+        on_progress: impl FnMut(usize, usize),
+    ) -> Result<ImportOutcome> {
+        let there: HeldFiles = crate::scan::find_photo_files(Path::new(&o.destination))
+            .into_iter()
+            .map(|p| (crate::scan::quick_hash(&p).unwrap(), p))
+            .collect();
+        let at = |h: &str| known(h).then(|| there.get(h).cloned().unwrap_or_default());
+        super::run(o, plan, &at, cancel, on_progress)
+    }
 
     fn scratch(name: &str) -> crate::test_support::Scratch {
         crate::test_support::Scratch::new(&format!("ingest-{name}"))
@@ -1382,6 +1739,61 @@ mod tests {
         assert_eq!(crate::scan::find_photo_files(&lib).len(), 2);
     }
 
+    /// Raws on one card and JPEGs on the other: the JPEGs go beside the raws,
+    /// so the second card's shoot is of the raws, the photos the library lists.
+    #[test]
+    fn jpegs_from_a_second_card_join_their_raws() {
+        let dir = scratch("two-slots");
+        let lib = dir.join("lib");
+        let mut listed = Vec::new();
+        for (card, ext) in [("one", "ARW"), ("two", "JPG")] {
+            let dcim = dir.join(card).join("DCIM");
+            std::fs::create_dir_all(&dcim).unwrap();
+            std::fs::write(dcim.join(format!("DSC00001.{ext}")), card).unwrap();
+            let plan = plan(&dcim).unwrap();
+            let out = run(
+                &opts(&dcim, &lib),
+                &plan,
+                &|_: &str| false,
+                &token(),
+                |_, _| {},
+            );
+            listed.push(out.unwrap().copied_paths);
+        }
+        assert!(listed[0][0].ends_with("DSC00001.ARW"), "{listed:?}");
+        assert_eq!(listed[0], listed[1]);
+        assert_eq!(files_under(&lib).len(), 2);
+    }
+
+    /// A phone's IMG_0001 and a camera's, from two cards into one day's folder:
+    /// two photos, each listed, whichever came first, and once each.
+    #[test]
+    fn a_raw_and_another_shots_jpeg_stay_two_photos() {
+        for order in [["ARW", "JPG"], ["JPG", "ARW"]] {
+            let dir = scratch("two-shots");
+            let lib = dir.join("lib");
+            for _ in 0..2 {
+                for ext in order {
+                    let dcim = dir.join(ext).join("DCIM");
+                    std::fs::create_dir_all(&dcim).unwrap();
+                    let file = dcim.join(format!("IMG_0001.{ext}"));
+                    let when = ["2026:06:01 10:11:12", "2026:06:01 15:40:00"];
+                    if !file.exists() {
+                        let shot = crate::scan::dated(when[(ext == "JPG") as usize], ext == "JPG");
+                        std::fs::write(&file, shot).unwrap();
+                    }
+                    let mut o = opts(&dcim, &lib);
+                    o.folders = String::new();
+                    let plan = plan(&dcim).unwrap();
+                    run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+                }
+            }
+            let listed = crate::scan::find_photo_files(&lib);
+            assert_eq!(listed.len(), 2, "{order:?}: {listed:?}");
+            assert_eq!(files_under(&lib).len(), 2);
+        }
+    }
+
     /// A card as a camera leaves it: three raws in DCIM, the first shot
     /// RAW+JPEG with a sidecar.
     fn card(dir: &Path) -> PathBuf {
@@ -1412,8 +1824,8 @@ mod tests {
     }
 
     /// What the import will not copy is counted and named: clips and
-    /// a voice note in DCIM, a clip in Sony's folder beside it, and a stray
-    /// file — but not the OS's own litter or the photos' companions.
+    /// a voice note in DCIM, a clip in Sony's folder beside it, a raw outside
+    /// DCIM, and a stray file — but not the OS's own litter or the photos' companions.
     #[test]
     fn what_stays_on_the_card_is_counted() {
         let dir = scratch("left-behind");
@@ -1427,6 +1839,7 @@ mod tests {
         std::fs::create_dir_all(&m4root).unwrap();
         std::fs::write(m4root.join("C0002.MP4"), "clip").unwrap();
         std::fs::write(m4root.join("C0002M01.XML"), "<meta/>").unwrap();
+        std::fs::write(dir.join("card").join("SPARE.ARW"), "raw").unwrap();
         let svi = dir.join("card").join("System Volume Information");
         std::fs::create_dir_all(&svi).unwrap();
         std::fs::write(svi.join("IndexerVolumeGuid"), "x").unwrap();
@@ -1435,11 +1848,11 @@ mod tests {
         assert_eq!(plan.files.len(), 3);
         assert!(plan.unreadable.is_empty(), "{:?}", plan.unreadable);
         let left = &plan.left_behind;
-        assert_eq!((left.videos, left.audio, left.other), (2, 1, 1), "{left:?}");
+        assert_eq!((left.videos, left.audio, left.other), (2, 1, 2), "{left:?}");
         assert!(left.examples.iter().any(|e| e == "C0002.MP4"), "{left:?}");
 
         let p = preview(&plan, &|_: &str| false);
-        assert_eq!(p.left_behind.total(), 4);
+        assert_eq!(p.left_behind.total(), 5);
     }
 
     /// One file that can't be read fails only itself: the rest of the
@@ -1535,9 +1948,17 @@ mod tests {
         assert_eq!(out.copied, 3);
         assert!(out.failed.is_empty(), "{:?}", out.failed);
         assert_eq!(out.not_backed_up.len(), 3);
+        assert_eq!(out.unbacked_paths, out.copied_paths);
 
         let backup = dir.join("backup");
         std::fs::create_dir_all(&backup).unwrap();
+        // Stopped, it says which photos it did not reach.
+        let jobs = crate::jobs::Jobs::default();
+        let stop = jobs.start("import");
+        let stopped = finish_backup(&lib, &backup, &out.copied_paths, &stop, |_, _| {
+            jobs.cancel("import");
+        });
+        assert_eq!((stopped.backed_up, stopped.failed.len()), (1, 2));
         let done = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
         assert_eq!(done.backed_up, 3, "{:?}", done.failed);
         let rel = |root: &Path| -> Vec<PathBuf> {
@@ -1550,6 +1971,40 @@ mod tests {
         let again = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
         assert_eq!(again.backed_up, 3);
         assert_eq!(rel(&backup).len(), 5, "nothing copied twice");
+
+        // And asks for no room for what is there, only for what isn't.
+        let needed = || finish_backup_bytes(&lib, &backup, &out.copied_paths);
+        assert_eq!(needed(), 0);
+        std::fs::remove_file(files_under(&backup).last().unwrap()).unwrap();
+        assert_eq!(needed(), 5);
+        finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
+
+        // Another photo of the same name there: ours goes beside it, once.
+        let first = Path::new(&out.copied_paths[0]);
+        let there = backup.join(first.strip_prefix(&lib).unwrap());
+        std::fs::write(&there, "another camera's").unwrap();
+        for _ in 0..2 {
+            let done = finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
+            assert_eq!(done.backed_up, 3, "{:?}", done.failed);
+        }
+        let photos = |f: &PathBuf| f.extension().is_some_and(|e| e == "ARW");
+        let raws = rel(&backup).into_iter().filter(photos).count();
+        assert_eq!(raws, 4, "{:?}", rel(&backup));
+        assert_eq!(std::fs::read(&there).unwrap(), b"another camera's");
+
+        // And its JPEG, which isn't backed up by another shot's.
+        let jpegs = |f: &PathBuf| f.extension().is_some_and(|e| e == "JPG");
+        let ours = rel(&lib).into_iter().find(jpegs).unwrap();
+        for jpeg in rel(&backup).into_iter().filter(jpegs) {
+            std::fs::write(backup.join(jpeg), "another shot's").unwrap();
+        }
+        for _ in 0..2 {
+            finish_backup(&lib, &backup, &out.copied_paths, &token(), |_, _| {});
+        }
+        let ours = std::fs::read(lib.join(ours)).unwrap();
+        let kept = rel(&backup).into_iter().filter(jpegs);
+        let kept = kept.filter(|f| std::fs::read(backup.join(f)).unwrap() == ours);
+        assert_eq!(kept.count(), 1, "{:?}", rel(&backup));
     }
 
     /// "Try these again" copies only the files named.
@@ -1565,6 +2020,62 @@ mod tests {
         let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
         assert_eq!((out.copied, out.skipped), (1, 0));
         assert!(out.copied_paths[0].ends_with("DSC00002.ARW"));
+    }
+
+    /// Trying again takes every photo in a folder that couldn't be read the
+    /// first time, and still names what isn't on the card now in the reader.
+    #[test]
+    fn a_retry_reads_a_folder_and_misses_what_is_gone() {
+        let dir = scratch("retry-folder");
+        let dcim = card(&dir);
+        let plan = plan(&dcim).unwrap();
+        let mut o = opts(&dcim, &dir.join("lib"));
+        let gone = dcim.join("101MSDCF").join("DSC00009.ARW");
+        o.only = Some(vec![
+            dcim.join("100MSDCF").to_string_lossy().to_string(),
+            gone.to_string_lossy().to_string(),
+        ]);
+        let out = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+        assert_eq!(out.copied, 3);
+        assert_eq!(out.failed.len(), 1, "{:?}", out.failed);
+        assert_eq!(Path::new(&out.failed[0].path), gone);
+    }
+
+    /// A raw whose JPEG can't be copied is in the library, the shoot and on
+    /// the backup, and named as failed; tried again once the library has it,
+    /// the JPEG goes beside it in both, whatever the raw was renamed to.
+    #[test]
+    fn a_raw_whose_jpeg_failed_gets_it_on_a_retry() {
+        let dir = scratch("companion");
+        let dcim = card(&dir);
+        let (lib, backup) = (dir.join("lib"), dir.join("backup"));
+        let mut o = opts(&dcim, &lib);
+        o.rename = "shoot_{seq}".into();
+        o.backup = Some(backup.to_string_lossy().to_string());
+        let plan = plan(&dcim).unwrap();
+        let jpeg = dcim.join("100MSDCF").join("DSC00001.JPG");
+        std::fs::remove_file(&jpeg).unwrap();
+        let first = run(&o, &plan, &|_: &str| false, &token(), |_, _| {}).unwrap();
+        assert_eq!((first.copied, first.failed.len()), (2, 1));
+        assert_eq!(first.copied_paths.len(), 3);
+        assert_eq!(
+            (files_under(&lib).len(), files_under(&backup).len()),
+            (4, 4)
+        );
+
+        let known = |_: &str| true;
+        o.only = Some(vec![first.failed[0].path.clone()]);
+        let still = run(&o, &plan, &known, &token(), |_, _| {}).unwrap();
+        assert_eq!((still.failed.len(), still.not_backed_up.len()), (1, 1));
+
+        std::fs::write(&jpeg, "jpeg").unwrap();
+        let again = run(&o, &plan, &known, &token(), |_, _| {}).unwrap();
+        assert_eq!((again.copied, again.skipped, again.failed.len()), (1, 0, 0));
+        for root in [&lib, &backup] {
+            let files = files_under(root);
+            assert_eq!(files.len(), 5, "{files:?}");
+            assert!(files.iter().any(|f| f.ends_with("shoot_0001.JPG")));
+        }
     }
 
     /// A card whose times moved by an hour — a clock change, a laptop in

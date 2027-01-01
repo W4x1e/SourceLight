@@ -122,9 +122,22 @@ pub fn image_tag(thumb: Option<&str>, preview: Option<&str>) -> Option<String> {
 /// phone about to edit it. `None` when there is no such photo, or it is
 /// missing. A copy counts: a phone whose edit went on one carries on there.
 pub fn photo_edits(conn: &Connection, id: i64) -> Result<Option<(Option<String>, EditOn)>> {
+    let missing: Option<bool> = conn
+        .query_row("SELECT missing FROM photos WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if missing != Some(false) {
+        return Ok(None);
+    }
+    stored_edits(conn, id)
+}
+
+/// [`photo_edits`], of a photo that is missing too.
+fn stored_edits(conn: &Connection, id: i64) -> Result<Option<(Option<String>, EditOn)>> {
     let row: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT path, develop_settings FROM photos WHERE id = ?1 AND missing = 0",
+            "SELECT path, develop_settings FROM photos WHERE id = ?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -150,14 +163,15 @@ pub enum PhoneEdit {
 /// Decides where a phone's edits to photo `id` go (see [`PhoneEdit`]).
 /// `base` is the edits the phone started from, as it was sent them; `edits`
 /// is the phone's edit now, laid over `base` so a setting the phone's app is
-/// too old to know is kept. `None` when there is no such photo.
+/// too old to know is kept. `None` when there is no such photo: the phone
+/// then lets the edit go, so one whose drive is away still counts.
 pub fn phone_edit(
     conn: &Connection,
     id: i64,
     edits: Option<&str>,
     base: Option<&str>,
 ) -> Result<Option<PhoneEdit>> {
-    let Some((current, on)) = photo_edits(conn, id)? else {
+    let Some((current, on)) = stored_edits(conn, id)? else {
         return Ok(None);
     };
     anyhow::ensure!(on != EditOn::Raw, "a raw file is edited on the computer");
@@ -299,7 +313,14 @@ pub fn start_outbox_batch(data_dir: &Path) -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-/// Puts what a batch exported into `batch` on the list phones fetch from.
+/// The most one file sent to a phone may be: what the link carries in one
+/// answer. A bigger one ended every sync of the phone where it was asked for.
+const SEND_LIMIT: u64 = 256 * 1024 * 1024;
+#[cfg(feature = "phone-link")]
+const _: () = assert!(SEND_LIMIT == sl_link::MAX_BODY);
+
+/// Puts what a batch exported into `batch` on the list phones fetch from, and
+/// returns how many. A file over [`SEND_LIMIT`] is deleted instead.
 /// Only folders inside the outbox are accepted, so a page cannot offer any
 /// other file on the computer to a phone.
 pub fn queue_outbox_batch(conn: &Connection, data_dir: &Path, batch: &Path) -> Result<u32> {
@@ -323,6 +344,10 @@ pub fn queue_outbox_batch(conn: &Connection, data_dir: &Path, batch: &Path) -> R
             continue;
         }
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if size > SEND_LIMIT {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().into_owned();
         db::outbox_add(conn, &path.to_string_lossy(), &name, size as i64)?;
         queued += 1;
@@ -435,7 +460,13 @@ pub fn import_photo(
         Some(f) => f.id,
         None => db::folder_for_scan(conn, &folder_str)?.0,
     };
-    crate::scan::scan_library(conn, folder, cache_dir, |_, _, _| {})?;
+    crate::scan::scan_library(
+        conn,
+        folder,
+        cache_dir,
+        crate::scan::Failures::Skip,
+        |_, _, _| {},
+    )?;
     db::assign_folder(conn, library_id, &folder_str)?;
     db::place_from_gps(conn)?;
 
@@ -759,12 +790,18 @@ pub async fn cancel_pairing(state: &State) {
     let _ = state;
 }
 
-/// The person at the desktop's answer to a `phone-pair-request`.
-pub fn answer_pairing(state: &State, phone: &str, allow: bool) {
+/// The person at the desktop's answer to a `phone-pair-request`. False when the
+/// phone is no longer waiting for one.
+pub fn answer_pairing(state: &State, phone: &str, allow: bool) -> bool {
     #[cfg(feature = "phone-link")]
-    state.live.answer(phone, allow);
+    {
+        state.live.answer(phone, allow)
+    }
     #[cfg(not(feature = "phone-link"))]
-    let _ = (state, phone, allow);
+    {
+        let _ = (state, phone, allow);
+        false
+    }
 }
 
 /// Forgets a phone. It is refused from its very next request.
@@ -952,10 +989,11 @@ mod live {
             lock_recover(&self.pending).clear();
         }
 
-        pub fn answer(&self, phone: &str, allow: bool) {
-            if let Some(tx) = lock_recover(&self.pending).remove(phone) {
-                let _ = tx.send(allow);
-            }
+        pub fn answer(&self, phone: &str, allow: bool) -> bool {
+            // Sending fails once the link has given up on an answer.
+            lock_recover(&self.pending)
+                .remove(phone)
+                .is_some_and(|tx| tx.send(allow).is_ok())
         }
 
         pub fn forget(&self, phone: &str) {
@@ -1298,7 +1336,7 @@ mod live {
                             state.bump_search_gen();
                         }
                         let _ = app.emit("phone-changes", 1);
-                        let tag = super::photo_edits(&conn, copy.unwrap_or(id))
+                        let tag = super::stored_edits(&conn, copy.unwrap_or(id))
                             .ok()
                             .flatten()
                             .and_then(|(edits, _)| super::edit_tag(edits.as_deref()));
@@ -1688,10 +1726,23 @@ mod tests {
 
     #[test]
     fn phones_cannot_edit_raws_or_unseen_photos() {
-        let conn = catalogue();
+        let mut conn = catalogue();
         photo(&conn, 1, "a.ARW");
         assert!(phone_edit(&conn, 1, Some("{}"), None).is_err());
         assert_eq!(phone_edit(&conn, 9, Some("{}"), None).unwrap(), None);
+
+        // One made before the photo's drive was unplugged is kept: told there
+        // is no such photo, the phone would let it go.
+        photo(&conn, 2, "b.jpg");
+        conn.execute("UPDATE photos SET missing = 1 WHERE id = 2", [])
+            .unwrap();
+        assert_eq!(photo_edits(&conn, 2).unwrap(), None);
+        let edit = phone_edit(&conn, 2, Some(r#"{"warmth":0.3}"#), None)
+            .unwrap()
+            .expect("the photo is only away");
+        keep_phone_edit(&mut conn, 2, &edit).unwrap();
+        let kept = db::get_develop_settings(&conn, 2).unwrap().unwrap();
+        assert_eq!(kept.warmth, 0.3);
     }
 
     #[test]
@@ -1760,6 +1811,9 @@ mod tests {
         std::fs::write(batch.join("b.jpg"), b"bb").unwrap();
         std::fs::write(batch.join("a.jpg"), b"a").unwrap();
         std::fs::write(batch.join("notes.txt"), b"not an image").unwrap();
+        // Sparse: only its length is large.
+        let big = std::fs::File::create(batch.join("big.tif")).unwrap();
+        big.set_len(SEND_LIMIT + 1).unwrap();
         assert_eq!(queue_outbox_batch(&conn, &data, &batch).unwrap(), 2);
         let rows = db::outbox(&conn).unwrap();
         let names: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
@@ -1849,6 +1903,19 @@ mod tests {
             import_photo(&mut conn, &folder, &cache, "IMG_0001.jpg", &blue, None).unwrap();
         assert_ne!(other, id);
         assert!(folder.join("IMG_0001 (2).jpg").exists());
+
+        // Deleted, its id goes to the next photo added. The phone adding it
+        // again is not told that one is it.
+        let gone = folder.join("IMG_0001 (2).jpg");
+        std::fs::remove_file(&gone).unwrap();
+        db::remove_photos_at(&mut conn, &[gone.to_string_lossy().into_owned()]).unwrap();
+        let green = phone_jpeg([30, 200, 30]);
+        let (next, _) =
+            import_photo(&mut conn, &folder, &cache, "IMG_0002.jpg", &green, None).unwrap();
+        assert_eq!(next, other, "the id is given out again");
+        let (back, existed) =
+            import_photo(&mut conn, &folder, &cache, "IMG_0001.jpg", &blue, None).unwrap();
+        assert!(!existed && back != next);
         let _ = std::fs::remove_dir_all(root);
     }
 

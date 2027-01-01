@@ -42,6 +42,7 @@ export default {
   "store.folderKeywords.none": "No hay nombres de carpeta que añadir. Todos son fechas, carpetas de cámara o ya están añadidos.",
   "store.folderKeywords.removed": { one: "Se quitaron las palabras clave de nombres de carpeta de {count} foto.", other: "Se quitaron las palabras clave de nombres de carpeta de {count} fotos." },
   "store.folderKeywords.noneToRemove": "No hay palabras clave de nombres de carpeta que quitar.",
+  "store.export.selectFirst": "Selecciona primero las fotos que quieres exportar.",
   "store.keywords.confirmed": { one: "Se confirmó {count} palabra clave del etiquetador.", other: "Se confirmaron {count} palabras clave del etiquetador." },
   "store.keywords.deleted": "Se eliminó «{name}».",
   "store.keywords.deletedFrom": { one: "Se eliminó «{name}» y se quitó de {count} foto.", other: "Se eliminó «{name}» y se quitó de {count} fotos." },

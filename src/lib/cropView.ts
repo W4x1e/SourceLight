@@ -139,3 +139,17 @@ export function orientedAspect(framedW: number, framedH: number, g: Geometry): n
   const h = turned ? framedW / g.crop.height : framedH / g.crop.height;
   return w / h;
 }
+
+/**
+ * The `quarterTurns` that turn the photo a quarter clockwise as it is seen
+ * (`by` 1), or anticlockwise (-1). The flip is applied to the turned photo,
+ * and a mirrored turn runs the other way.
+ */
+export const turnedBy = (g: { quarterTurns?: number; flip?: boolean }, by: 1 | -1): number =>
+  ((g.quarterTurns ?? 0) + (g.flip ? -by : by) + 4) % 4;
+
+/**
+ * Between the stored straighten angle and the one seen, either way: a flipped
+ * photo leans to the other side.
+ */
+export const seenAngle = (g: { flip?: boolean }, degrees: number): number => (g.flip ? -degrees || 0 : degrees);

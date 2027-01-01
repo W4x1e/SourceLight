@@ -1,17 +1,17 @@
 //! Correcting capture times, and taking the times sidecars offer.
 
 use super::*;
+use crate::clock;
 
 const CAPTURE_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 /// A capture time as the catalogue keeps it, or as a date-and-time field sends
 /// it (`2025-06-14T10:30`, with or without seconds).
-pub(super) fn parse_capture(s: &str) -> Option<chrono::NaiveDateTime> {
+pub(super) fn parse_capture(s: &str) -> Option<jiff::civil::DateTime> {
     let s = s.trim();
-    chrono::NaiveDateTime::parse_from_str(s.get(..19).unwrap_or(s), CAPTURE_FORMAT)
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
-        .ok()
+    clock::parse(s.get(..19).unwrap_or(s), CAPTURE_FORMAT)
+        .or_else(|| clock::parse(s, "%Y-%m-%dT%H:%M:%S"))
+        .or_else(|| clock::parse(s, "%Y-%m-%dT%H:%M"))
 }
 
 /// Every row that is one of these photos' files: the photos themselves and
@@ -63,7 +63,7 @@ fn set_capture_time_in(
             rows.iter()
                 .filter_map(|(_, _, d)| when(d))
                 .min()
-                .map(|first| (target - first).num_seconds())
+                .map(|first| target.duration_since(first).as_secs())
         }
         CaptureTimeChange::AllTo { .. } => None,
     };
@@ -87,13 +87,15 @@ fn set_capture_time_in(
         for (id, path, date) in &rows {
             let new = match (all_to, seconds, when(date)) {
                 (Some(t), _, _) => t,
-                (None, Some(s), Some(d)) => d + chrono::Duration::seconds(s),
+                (None, Some(s), Some(d)) => d
+                    .checked_add(jiff::SignedDuration::from_secs(s))
+                    .map_err(|_| anyhow::anyhow!("that moves “{path}” outside the calendar"))?,
                 _ => {
                     undated.insert(path.clone());
                     continue;
                 }
             };
-            set.execute(params![id, new.format(CAPTURE_FORMAT).to_string()])?;
+            set.execute(params![id, new.strftime(CAPTURE_FORMAT).to_string()])?;
             changed.insert(path.clone());
         }
     }
@@ -161,7 +163,7 @@ pub fn sidecar_time_offer(
     }
     Ok(Some(SidecarTime {
         photo_id: photo.id,
-        time: theirs.format(CAPTURE_FORMAT).to_string(),
+        time: theirs.strftime(CAPTURE_FORMAT).to_string(),
     }))
 }
 

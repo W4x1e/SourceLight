@@ -412,13 +412,7 @@ pub fn name_face(conn: &mut Connection, face_id: i32, name: &str) -> Result<bool
     if current.is_some() {
         bail!("that face is already someone's — take it out with “Not them” first");
     }
-    let known: Option<i32> = conn
-        .query_row(
-            "SELECT id FROM people WHERE name = ?1 COLLATE NOCASE ORDER BY size DESC, id LIMIT 1",
-            params![name],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let known = person_named(conn, name)?;
     match (person, known) {
         (Some(p), None) => {
             set_person_name(conn, p, name)?;
@@ -747,6 +741,17 @@ mod tests {
         assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Ada"));
     }
 
+    /// `NOCASE` folds ASCII only.
+    #[test]
+    fn a_face_joins_an_accented_name_typed_in_lower_case() {
+        let mut conn = open_memory().unwrap();
+        let (ada, _) = ada_and_bo(&mut conn, 4);
+        set_person_name(&conn, ada, "Émile").unwrap();
+        let bo = face_on(&conn, 3);
+        assert!(name_face(&mut conn, bo, "émile").unwrap());
+        assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Émile"));
+    }
+
     /// Faces grouping left out can be named too, and it lasts: by a link to
     /// someone who has the name, or as a person of their own.
     #[test]
@@ -807,42 +812,71 @@ mod tests {
             .all(|f| !f.ungrouped));
     }
 
+    /// Two people of two photos each, 1 and 2 against 3 and 4, not alike enough
+    /// to group: their ids.
+    fn two_who_grow_alike(conn: &mut Connection) -> (i32, i32) {
+        add_photos(conn, 6);
+        for (photo, e) in [(1, [1.0, 0.0]), (2, [1.0, 0.0])] {
+            store_one(conn, photo, &e);
+        }
+        for photo in [3, 4] {
+            store_one(conn, photo, &[0.36, 0.933]);
+        }
+        assert_eq!(regroup_people(conn).unwrap(), 2);
+        (
+            person_id_of(conn, 1).unwrap(),
+            person_id_of(conn, 3).unwrap(),
+        )
+    }
+
+    fn store_one(conn: &mut Connection, photo: i32, e: &[f32]) {
+        let faces = [face_at(100.0, 100.0, false)];
+        store_faces(conn, photo, &faces, &[unit(e)], (1600, 1067)).unwrap();
+    }
+
+    /// Two more photos, which take the second person's average with the first
+    /// over the bar for one person.
+    fn grow_alike(conn: &mut Connection) {
+        for photo in [5, 6] {
+            store_one(conn, photo, &[0.6, 0.8]);
+        }
+    }
+
     /// Two people told apart stay two when more photos make them look alike
     /// enough to group.
     #[test]
     fn people_told_apart_are_not_grouped_together() {
         let mut conn = open_memory().unwrap();
-        add_photos(&conn, 6);
-        let store = |conn: &mut Connection, photo: i32, e: &[f32]| {
-            store_faces(
-                conn,
-                photo,
-                &[face_at(100.0, 100.0, false)],
-                &[unit(e)],
-                (1600, 1067),
-            )
-            .unwrap();
-        };
-        store(&mut conn, 1, &[1.0, 0.0, 0.0]);
-        store(&mut conn, 2, &[1.0, 0.0, 0.0]);
-        store(&mut conn, 3, &[0.36, 0.933, 0.0]);
-        store(&mut conn, 4, &[0.36, 0.933, 0.0]);
-        assert_eq!(regroup_people(&mut conn).unwrap(), 2);
-        let (a, b) = (
-            person_id_of(&conn, 1).unwrap(),
-            person_id_of(&conn, 3).unwrap(),
-        );
+        let (a, b) = two_who_grow_alike(&mut conn);
         set_person_name(&conn, a, "Ada").unwrap();
-        set_person_name(&conn, b, "Bea").unwrap();
         keep_people_apart(&conn, a, b).unwrap();
-        store(&mut conn, 5, &[0.6, 0.8, 0.0]);
-        store(&mut conn, 6, &[0.6, 0.8, 0.0]);
+        grow_alike(&mut conn);
         assert_eq!(regroup_people(&mut conn).unwrap(), 2);
         assert_eq!(person_of_photo(&conn, 1).as_deref(), Some("Ada"));
-        assert_eq!(person_of_photo(&conn, 3).as_deref(), Some("Bea"));
+        assert_eq!(person_of_photo(&conn, 3), None);
         // Said to be the same after all, by hand, they are.
         merge_people(&mut conn, &[a, b]).unwrap();
         assert_eq!(regroup_people(&mut conn).unwrap(), 1);
+    }
+
+    /// So do two people given different names, with nothing else said; one
+    /// name written two ways is one person.
+    #[test]
+    fn people_with_different_names_are_not_grouped_together() {
+        for (second, people) in [("Bea", 2), (" ada  LEE ", 1)] {
+            let mut conn = open_memory().unwrap();
+            let (a, b) = two_who_grow_alike(&mut conn);
+            set_person_name(&conn, a, "Ada Lee").unwrap();
+            set_person_name(&conn, b, second).unwrap();
+            grow_alike(&mut conn);
+            assert_eq!(regroup_people(&mut conn).unwrap(), people, "{second}");
+            if people == 2 {
+                assert_eq!(person_of_photo(&conn, 1).as_deref(), Some("Ada Lee"));
+                assert_eq!(person_of_photo(&conn, 5).as_deref(), Some("Bea"));
+                merge_people(&mut conn, &[a, b]).unwrap();
+                assert_eq!(regroup_people(&mut conn).unwrap(), 1);
+            }
+        }
     }
 
     /// Hiding a person keeps them hidden through a regroup, and out of the

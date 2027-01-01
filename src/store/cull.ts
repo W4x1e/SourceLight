@@ -49,6 +49,12 @@ export interface CullSlice {
    *  place in the queue. */
   cullSession: CullSession | null;
   setCullSession: (s: CullSession | null) => void;
+  /** What Cull is on now: the frames chosen in the survey, else the one in the
+   *  loupe, and the strip they are in. For what is shared with other places,
+   *  such as Export and the mode rail, which took Browse's selection instead.
+   *  Empty outside Cull. */
+  cullTarget: { ids: number[]; strip: Photo[] };
+  setCullTarget: (ids: number[], strip: Photo[]) => void;
   /** Whether Cull shows its suggested verdicts, persisted with the rest
    *  of the pass. The suggestions themselves are recomputed from the photos,
    *  so they follow every verdict made since. */
@@ -82,6 +88,8 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
   setCullSort: (v) => set({ cullSort: v }),
   cullSession: null,
   setCullSession: (v) => set({ cullSession: v }),
+  cullTarget: { ids: [], strip: [] },
+  setCullTarget: (ids, strip) => set({ cullTarget: { ids, strip } }),
   cullSuggest: false,
   setCullSuggest: (v) => set({ cullSuggest: v }),
   cullGroups: null,
@@ -204,11 +212,17 @@ export const createCullSlice: Slice<CullSlice> = (set, get) => ({
       else if (next !== undefined) get().select(next, "single");
     }
     // The Lightbox stays open, on the photo after. A set of its own (a person,
-    // a place) isn't touched by a reload, so it is re-read.
+    // a place, or the grid's as the reload kept it) still has the ones deleted.
+    // Only those are asked about, and copies of the same files, which go with
+    // them: the grid's set can be the whole library.
     const frames = get().lightboxSet;
     if (frames) {
-      const kept = new Set((await api.getPhotosByIds(frames.map((p) => p.id))).map((p) => p.id));
-      if (get().lightboxSet === frames) set({ lightboxSet: frames.filter((p) => kept.has(p.id)) });
+      const files = new Set(photos.map((p) => p.path));
+      const asked = new Set(frames.filter((p) => files.has(p.path)).map((p) => p.id));
+      const kept = new Set((await api.getPhotosByIds([...asked])).map((p) => p.id));
+      if (get().lightboxSet === frames) {
+        set({ lightboxSet: frames.filter((p) => !asked.has(p.id) || kept.has(p.id)) });
+      }
     }
     const index = get().lightboxIndex;
     if (index !== null) {

@@ -7,7 +7,7 @@ import { useStore, viewFilter } from "../store";
 import { Icon } from "../lib/icons";
 import { useModal } from "../lib/useEscape";
 import { focalRangeOf, keeperShare, most, patchFor, type InsightKind } from "../lib/insights";
-import { APERTURE_RANGES, FOCAL_RANGES, ISO_RANGES } from "../types";
+import { APERTURE_RANGES, EMPTY_FILTER, FOCAL_RANGES, ISO_RANGES } from "../types";
 import { formatDate, formatNumber, t, type Key } from "../i18n";
 import type { InsightCount, Insights, LensKeywords, PhotoFilter } from "../bindings";
 import { usePresence } from "../lib/usePresence";
@@ -142,17 +142,19 @@ export default function InsightsView() {
   useEffect(() => {
     if (!show) return;
     let live = true;
-    const filter = viewFilter(committed);
+    // A Similar view is photos of its own, whatever the filter behind it.
+    const similar = useStore.getState().searchResults?.map((p) => p.id) ?? null;
+    const filter = viewFilter(similar ? EMPTY_FILTER : committed);
     setData(null);
     setKw(null);
     setError(null);
     api
-      .insights(filter)
+      .insights(filter, similar)
       .then((d) => {
         if (!live) return;
         setData(d);
         // What each lens took reads every keyword: asked for once the rest shows.
-        return api.lensKeywords(filter, d.lensDetail.map((l) => l.lens)).then((k) => live && setKw(k));
+        return api.lensKeywords(filter, similar, d.lensDetail.map((l) => l.lens)).then((k) => live && setKw(k));
       })
       .catch((e) => live && setError(String(e)));
     return () => {
@@ -192,7 +194,7 @@ export default function InsightsView() {
                     count: data.total,
                     share: keeperShare({ count: data.total, keepers: data.keepers }),
                   })
-                : t("viewer.insights.counting")}
+                : !error && t("viewer.insights.counting")}
             </p>
           </div>
           <button onClick={() => setShow(false)} className="icon-chip ml-auto" aria-label={t("common.close")}>
@@ -272,7 +274,7 @@ export default function InsightsView() {
                           title={tip(tagName(s.key), s)}
                         >
                           {sentenceCase(tagName(s.key))}
-                          <span className="ml-1 tabular-nums text-faint">{s.count}</span>
+                          <span className="ml-1 tabular-nums text-faint">{formatNumber(s.count)}</span>
                         </button>
                       ))}
                       {k && k.genres.length + k.subjects.length === 0 && (

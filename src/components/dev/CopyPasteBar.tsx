@@ -36,7 +36,7 @@ export default function CopyPasteBar({
   pasteKey,
 }: Props) {
   return (
-    <div className="flex items-center gap-1 border-t border-line p-2">
+    <div className="flex flex-wrap items-center gap-1 border-t border-line p-2">
       <button
         onClick={() => void copySettings()}
         className="btn-ghost flex-1 px-1.5 text-muted hover:text-ink"

@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { IS_MAC } from "../lib/platform";
-import { ensureAi } from "../lib/aiReady";
+import { ensureAi, errorText } from "../lib/aiReady";
 import { listen } from "@tauri-apps/api/event";
 import { api, fileUrl } from "../lib/api";
-import { describePeopleRun, findPeople, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
-import { scrimOpen, useEscape, useModal } from "../lib/useEscape";
+import { describePeopleRun, findPeople, followMerge, peopleBacklog, type PeopleStage, arrangePeople, type PeopleOrder } from "../lib/people";
+import { scrimOpen, useEscape, useModal, useFocusReturn } from "../lib/useEscape";
 import { usePresence } from "../lib/usePresence";
 import { Icon } from "../lib/icons";
 import { confirm, toast } from "../lib/dialogs";
@@ -76,10 +76,12 @@ function stageLabel(stage: PeopleStage, progress: { current: number; total: numb
 
 /** A run that found faces and could not recognise them: said on the page, with a way to try again. */
 function FailureCard({
+  title = t("people.failure.title"),
   message,
   onRetry,
   disabled,
 }: {
+  title?: string;
   message: string;
   onRetry: () => void;
   disabled: boolean;
@@ -91,7 +93,7 @@ function FailureCard({
     >
       <Icon name="warn" size={16} className="mt-0.5 shrink-0 text-danger" />
       <div className="min-w-0 flex-1">
-        <div className="text-body font-medium text-ink">{t("people.failure.title")}</div>
+        <div className="text-body font-medium text-ink">{title}</div>
         <div className="mt-0.5 break-words text-caption leading-relaxed text-faint">{message}</div>
       </div>
       <button onClick={onRetry} disabled={disabled} className="btn-solid shrink-0">
@@ -118,6 +120,7 @@ function MoreMenu({
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useEscape(open, close);
+  useFocusReturn(open, ref);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -586,7 +589,6 @@ export default function PeopleWorkspace() {
   }, []);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [busy, setBusy] = useState<BusyKey | null>(null);
-  const [names, setNames] = useState<Record<number, string>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<{ person: Person; faces: PersonFace[] } | null>(null);
   const openRef = useRef(open);
@@ -618,13 +620,26 @@ export default function PeopleWorkspace() {
   // Both are worked out off the main thread, so after two quick changes the
   // older answer can arrive last; only the latest is kept.
   const loads = useRef(0);
+  // Why the people couldn't be read: "no face was clear enough" stood in for
+  // it, over a library full of named people.
+  const [unread, setUnread] = useState<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++loads.current;
-    const found = await api.listPeople().catch(() => []);
-    if (mine === loads.current) setPeople(found);
+    let found: Person[] | null = null;
+    try {
+      found = await api.listPeople();
+      if (mine === loads.current) {
+        setPeople(found);
+        setUnread(null);
+      }
+    } catch (e) {
+      // Anyone already on the page stays there.
+      if (mine === loads.current) setUnread(errorText(e));
+    }
     setStatus(await api.facesStatus().catch(() => null));
     const suggestions = await api.peopleSuggestions().catch(() => []);
     if (mine === loads.current) setSuggestions(suggestions);
+    return found;
   }, []);
   useEffect(() => void load(), [load]);
   // Browse comes back as it was, with the names and people of before: one
@@ -633,6 +648,8 @@ export default function PeopleWorkspace() {
     () => () => {
       if (loads.current < 2) return;
       const s = useStore.getState();
+      // A saved view of someone merged into another shows who they are now.
+      void s.loadSmartCollections();
       if (s.filter.personIds?.length) void s.reload();
       else void s.refreshExtraFacets();
     },
@@ -792,8 +809,8 @@ export default function PeopleWorkspace() {
     await run();
   };
 
-  const rename = async (p: Person) => {
-    const name = (names[p.id] ?? p.name ?? "").trim();
+  const rename = async (p: Person, typed: string) => {
+    const name = typed.trim();
     if (name === (p.name ?? "")) return;
     try {
       await api.setPersonName(p.id, name);
@@ -815,7 +832,8 @@ export default function PeopleWorkspace() {
         cancelLabel: t("people.workspace.namesakeApart"),
       }))
     ) {
-      await mergeInto(p, namesake);
+      // Asked already, and named the same now: `people` still has the old name.
+      await joinInto(p, namesake);
       return;
     }
     await load();
@@ -848,26 +866,49 @@ export default function PeopleWorkspace() {
       confirmLabel: t("people.merge.confirm"),
     });
   };
-  /** Every merge's toast can take it back. */
-  const undoMerge = {
+  /** Merges people, and has Browse's filter follow whoever was merged away: it
+   *  was left on someone who is gone, showing no photos. Every merge's toast can
+   *  take it back, until the next merge. */
+  const merge = async (ids: number[], merged?: () => void) => {
+    await api.mergePeople(ids);
+    merged?.();
+    const found = await load();
+    const left = ids.filter((id) => found?.some((p) => p.id === id));
+    const { filter, committedFilter } = useStore.getState();
+    const into = left.length === 1 ? left[0]! : null;
+    if (into === null) return undoMerge(() => undefined);
+    const followed = followMerge(filter, ids, into);
+    useStore.setState({ filter: followed, committedFilter: followMerge(committedFilter, ids, into) });
+    return undoMerge(() => {
+      // Unless another filter has been chosen since. Read again here, as the
+      // toast can be answered from Browse.
+      if (followed === filter || useStore.getState().filter !== followed) return;
+      useStore.setState({ filter, committedFilter });
+      void useStore.getState().reload();
+    });
+  };
+  const undoMerge = (unfollow: () => void) => ({
     label: t("common.undo"),
+    replaces: "merge",
     run: () =>
       void api
         .undoMerge()
-        .then(() => load())
-        .then(() => toast(t("people.merge.undone"), "success"))
+        .then(async (undone) => {
+          if (undone) unfollow();
+          await load();
+          if (undone) toast(t("people.merge.undone"), "success");
+          else toast(t("store.undo.nothing"), "info");
+        })
         .catch((e) => toast(String(e), "error")),
-  };
+  });
 
   const mergeSelected = async () => {
     if (selected.size < 2) return;
     if (!(await namesAgree([...selected]))) return;
     setBusy("people.busy.merging");
     try {
-      await api.mergePeople([...selected]);
-      setSelected(new Set());
-      await load();
-      toast(t("people.toast.merged"), "success", undoMerge);
+      const undo = await merge([...selected], () => setSelected(new Set()));
+      toast(t("people.toast.merged"), "success", undo);
     } catch (e) {
       toast(t("people.toast.couldNotMerge", { error: String(e) }), "error");
     } finally {
@@ -920,14 +961,16 @@ export default function PeopleWorkspace() {
 
   /** One person into another: the "same person as…" of the face review. */
   const mergeInto = async (from: Person, into: Person) => {
-    if (!(await namesAgree([into.id, from.id]))) return;
+    if (await namesAgree([into.id, from.id])) await joinInto(from, into);
+  };
+  const joinInto = async (from: Person, into: Person) => {
     setBusy("people.busy.merging");
     try {
-      await api.mergePeople([into.id, from.id]);
-      setOpen(null);
-      setSelected(new Set());
-      await load();
-      toast(t("people.toast.mergedInto", { name: into.name ?? t("people.thatPerson") }), "success", undoMerge);
+      const undo = await merge([into.id, from.id], () => {
+        setOpen(null);
+        setSelected(new Set());
+      });
+      toast(t("people.toast.mergedInto", { name: into.name ?? t("people.thatPerson") }), "success", undo);
     } catch (e) {
       toast(t("people.toast.couldNotMerge", { error: String(e) }), "error");
     } finally {
@@ -950,7 +993,11 @@ export default function PeopleWorkspace() {
   };
 
   const openPerson = async (person: Person) => {
-    setOpen({ person, faces: await api.personFaces(person.id).catch(() => []) });
+    try {
+      setOpen({ person, faces: await api.personFaces(person.id) });
+    } catch (e) {
+      toast(t("people.unplaced.couldNotList", { error: errorText(e) }), "error");
+    }
   };
 
   const detach = async (faceId: number) => {
@@ -994,11 +1041,12 @@ export default function PeopleWorkspace() {
       if (same && !(await namesAgree([question.a, question.b]))) return;
       setBusy(same ? "people.busy.merging" : "people.busy.updating");
       try {
-        if (same) await api.mergePeople([question.a, question.b]);
-        else await api.keepPeopleApart(question.a, question.b);
-        await load();
         // A merge is said, and can be taken back: it was silent.
-        if (same) toast(t("people.toast.merged"), "success", undoMerge);
+        if (same) toast(t("people.toast.merged"), "success", await merge([question.a, question.b]));
+        else {
+          await api.keepPeopleApart(question.a, question.b);
+          await load();
+        }
       } catch (e) {
         toast(String(e), "error");
       } finally {
@@ -1026,7 +1074,11 @@ export default function PeopleWorkspace() {
           title={viewing.title}
           backLabel={t("people.workspace.title")}
           filter={viewing.filter}
-          onBack={() => setViewing(null)}
+          onBack={() => {
+            setViewing(null);
+            // Faces named, and photos deleted, from the Lightbox meanwhile.
+            void load();
+          }}
         />
       )}
       {/* The page is hidden rather than unmounted while a person is open, so
@@ -1132,6 +1184,8 @@ export default function PeopleWorkspace() {
               {t("people.optIn.turnOn")}
             </button>
           </div>
+        ) : people === null && unread ? (
+          <FailureCard title={t("people.unread.title")} message={unread} onRetry={() => void load()} disabled={working} />
         ) : people === null ? (
           <div className="p-8 text-center text-caption text-faint">{t("common.loading")}</div>
         ) : people.length === 0 ? (
@@ -1165,6 +1219,9 @@ export default function PeopleWorkspace() {
           )
         ) : (
           <>
+            {unread && (
+              <FailureCard title={t("people.unread.title")} message={unread} onRetry={() => void load()} disabled={working} />
+            )}
             {failure && !stage && (
               <FailureCard message={failure} onRetry={() => void run()} disabled={working} />
             )}
@@ -1258,7 +1315,7 @@ export default function PeopleWorkspace() {
                         size={162}
                       />
                       <span className="absolute right-1.5 top-1.5 rounded-sm bg-chip px-1.5 text-label tabular-nums text-ink backdrop-blur">
-                        {p.count}
+                        {formatNumber(p.count)}
                       </span>
                     </button>
                     {/* Beside the cover rather than in it, so it is its own
@@ -1278,14 +1335,16 @@ export default function PeopleWorkspace() {
                         edge of the card. */}
                     <div className="p-1.5">
                       <input
-                        key={p.id}
+                        // Named elsewhere, the box takes the new name.
+                        key={`${p.id}:${p.name ?? ""}`}
                         className="input h-7 text-caption"
                         placeholder={t("people.workspace.namePlaceholder")}
                         defaultValue={p.name ?? ""}
-                        onChange={(e) => setNames((n) => ({ ...n, [p.id]: e.target.value }))}
-                        onBlur={() => void rename(p)}
+                        onBlur={(e) => void rename(p, e.currentTarget.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                          // Escape drops what was typed; leaving the field saves it.
+                          if (e.key === "Escape") e.currentTarget.value = p.name ?? "";
+                          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
                         }}
                       />
                       {/* One above the other: side by side, "Gesichter

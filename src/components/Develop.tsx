@@ -64,6 +64,7 @@ import ViewBar from "./dev/ViewBar";
 import { hint } from "./dev/shortcutHint";
 import { CANVAS_MIN, PRESETS_MIN, RAIL_DEFAULT, RAIL_MAX, RAIL_MIN, railFit as fitRail, savedRailWidth } from "./dev/railWidth";
 import DevelopPresets from "./DevelopPresets";
+import type { State } from "../store/types";
 import {
   DEFAULT_STACK,
   type Mask,
@@ -104,6 +105,14 @@ async function attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
     toast(t("develop.actionFailed", { error: errorText(e) }), "error");
     return undefined;
   }
+}
+
+/** The photos chosen where Develop was opened from. In Cull, those are the
+ *  survey's frames: Browse's selection, out of sight behind it, got the look
+ *  meant for them. One frame there is only where the pass is, not a choice. */
+function chosenPhotos(s: State): ReadonlySet<number> | readonly number[] {
+  if (s.mode !== "cull") return s.selected;
+  return s.cullTarget.ids.length > 1 ? s.cullTarget.ids : [];
 }
 
 export default function Develop() {
@@ -205,7 +214,7 @@ export default function Develop() {
   // copying an edit onto itself is not something to offer.
   const selectedOthers = useStore((s) => {
     let n = 0;
-    for (const id of s.selected) if (id !== s.develop?.photoId) n++;
+    for (const id of chosenPhotos(s)) if (id !== s.develop?.photoId) n++;
     return n;
   });
   const setDevelop = useStore((s) => s.setDevelopInfo);
@@ -431,7 +440,9 @@ export default function Develop() {
   // Deleting asks first: it was one hover click, and a deleted LUT
   // quietly drops out of every photo whose look used it.
   const removeLut = async (name: string) => {
-    const used = await api.lutUsage(name).catch(() => 0);
+    // Unknown is not "no photo uses it".
+    const used = await attempt(() => api.lutUsage(name));
+    if (used === undefined) return;
     const yes = await confirm({
       title: t("develop.luts.deleteTitle", { name }),
       message:
@@ -483,7 +494,7 @@ export default function Develop() {
   const pasteToSelection = async () => {
     const st = useStore.getState();
     const photoId = st.develop?.photoId;
-    const ids = [...st.selected].filter((id) => id !== photoId);
+    const ids = [...chosenPhotos(st)].filter((id) => id !== photoId);
     if (photoId === undefined || ids.length === 0) return;
     const answer = await askGroups({
       title: t("develop.copy.toSelectedAsk", { count: ids.length }),
@@ -495,6 +506,9 @@ export default function Develop() {
     const n = await attempt(() => api.copySettingsTo(photoId, ids, answer.groups));
     if (n === undefined) return;
     toast(t("develop.copy.toSelectedDone", { count: n }), "success");
+    // Leaving Develop reloads only the photos it opened: these went on
+    // showing their old look in the grid, with nothing marking them edited.
+    void useStore.getState().refreshPhotos(ids);
   };
 
   const copySettings = async () => {
@@ -582,11 +596,14 @@ export default function Develop() {
   const [eraseStarting, setEraseStarting] = useState(false);
   const [eraseError, setEraseError] = useState<string | null>(null);
   const eraseJob = useStore((s) => s.jobs["erase"]);
-  // A selection is one photo's: another photo opens without it.
+  // A selection is one photo's, at one framing: another photo opens without
+  // it, and a crop or turn lets go of it. It is kept in the frame's
+  // coordinates, so it then lay over, and erased, something else.
+  const eraseFraming = JSON.stringify(develop?.stack.geometry);
   useEffect(() => {
     setEraseSel(NO_SELECTION);
     setEraseError(null);
-  }, [develop?.photoId]);
+  }, [develop?.photoId, eraseFraming]);
   // While erasing, the photo as it now is gets encoded for click to select,
   // and the erase model loaded, in the background: on a new photo, and after
   // every erase, which changes what a click would select.
@@ -698,7 +715,8 @@ export default function Develop() {
 
   // Export lives in its own dialog off the toolbar (ExportDialog), which owns
   // every export setting; Develop only opens it and shows when it is busy.
-  const [showExport, setShowExport] = useState(false);
+  const showExport = useStore((s) => s.showDevelopExport);
+  const setShowExport = useStore((s) => s.setShowDevelopExport);
   const [exporting, setExporting] = useState(false);
 
 
@@ -775,6 +793,7 @@ export default function Develop() {
    */
   const setCropMode = (on: boolean) => {
     setCropping(on);
+    if (on) setWbPicking(false);
     // Fit on the way out as well: a zoom set while the tool drew at fit
     // used to land the moment Done was pressed.
     setZoom(null);
@@ -791,6 +810,7 @@ export default function Develop() {
   const setMaskMode = (on: boolean) => {
     setMasking(on);
     if (on) {
+      setWbPicking(false);
       setCropping(false);
       setSpotting(false);
       setZoom(null);
@@ -807,6 +827,7 @@ export default function Develop() {
     setEraseSel(NO_SELECTION);
     setEraseError(null);
     if (on) {
+      setWbPicking(false);
       setCropping(false);
       setMasking(false);
     }
@@ -978,7 +999,9 @@ export default function Develop() {
           draft: draft === committedDraft.current ? null : draft,
         }
       : null,
-    develop?.frame ?? 0,
+    // Not only the edit's own: AI noise reduction's looks are frames too, and
+    // drawn by number alone they never reached the surface.
+    frame,
     // As with the images: the mask overlay follows the frame on screen, not
     // the one asked for.
     (f) =>

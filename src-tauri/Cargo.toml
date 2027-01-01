@@ -113,7 +113,10 @@ anyhow = "1.0.104"
 async-trait = "0.1.91"
 base64 = "0.23.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }
-chrono = "0.4.45"
+# Dates and times (`clock.rs`). Already in the tree through rmcp. Windows keeps no
+# time zone files, so jiff's default features build the zones into that app only.
+# Unlicense OR MIT.
+jiff = "1.1.1"
 # Half floats, for uploading a JPEG's pixels as the develop pipeline's linear
 # image. Already in the tree through image; MIT OR Apache-2.0.
 half = "2.7"
@@ -180,7 +183,10 @@ tauri-plugin-single-instance = "2"
 # Updates for the direct-download build: fetches a signed manifest, verifies the
 # installer against the public key in tauri.conf.json, and runs it. Registered
 # only when that key and an endpoint are configured — see `updates.rs`.
-tauri-plugin-updater = "2"
+# The defaults without `zip`: that feature only opens installers packed as Tauri
+# v1's `.exe.zip` on Windows, with an old zip crate that has open advisories. We
+# ship the bare `.exe`, and macOS unpacks its `.app.tar.gz` without it.
+tauri-plugin-updater = { version = "2.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # Reopens the window where it was left (size, position, maximised, full
 # screen) — every desktop app does, and without it a Mac user rearranged the
 # window on every launch. MIT OR Apache-2.0.

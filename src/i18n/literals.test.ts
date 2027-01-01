@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isWords, literalsIn } from "./literals";
 
-/** Every component, Develop's pieces in `components/dev` included, and the
- *  shell. The developer-only tools live in `src/dev`, outside this walk. */
+/** Every component, Develop's pieces in `components/dev` included, the shell,
+ *  and the phone app's screens. The developer-only tools live in `src/dev`,
+ *  outside this walk. */
 function sources(): string[] {
   const walk = (dir: string): string[] =>
     readdirSync(dir).flatMap((f) => {
@@ -12,7 +13,8 @@ function sources(): string[] {
       if (statSync(p).isDirectory()) return walk(p);
       return p.endsWith(".tsx") && !p.endsWith(".test.tsx") ? [p] : [];
     });
-  return [...walk(join(__dirname, "..", "components")), join(__dirname, "..", "App.tsx")];
+  const src = join(__dirname, "..");
+  return [...walk(join(src, "components")), join(src, "App.tsx"), ...walk(join(src, "..", "mobile", "src"))];
 }
 
 /**

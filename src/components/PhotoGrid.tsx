@@ -39,9 +39,13 @@ export default function PhotoGrid() {
   const selected = useStore((s) => s.selected);
   const focusId = useStore((s) => s.focusId);
   const filter = useStore((s) => s.committedFilter);
-  const scanning = useStore((s) => s.scanning);
+  // Only the empty states show it. Taken always, every tick of a scan drew
+  // the whole grid again.
+  const scanning = useStore((s) => ((s.searchResults ?? s.photos).length === 0 ? s.scanning : null));
   const runScan = useStore((s) => s.runScan);
   const addFolder = useStore((s) => s.addLibraryFolder);
+  const runSemanticSearch = useStore((s) => s.runSemanticSearch);
+  const clearFilter = useStore((s) => s.clearFilter);
   const cellSize = useStore((s) => s.cellSize);
   const onSelect = useStore((s) => s.select);
   const openPhotoMenu = useStore((s) => s.openPhotoMenu);
@@ -333,8 +337,11 @@ export default function PhotoGrid() {
     // as a view closes over another.
     const st = useStore.getState();
     if (st.lightboxIndex !== null || st.compare || developShown(st) || overlayOpen()) return;
-    // Anything before the first move starts from the top-left cell.
-    const from = focusIndex < 0 ? 0 : focusIndex;
+    // Escape clears the photo in focus but leaves the ring where it is: Enter
+    // then opened the first photo, not the one ringed. Anything before the
+    // first move starts from the top-left cell.
+    const ringed = Number(el?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId);
+    const from = focusIndex >= 0 ? focusIndex : Math.max(0, cells.findIndex((c) => c.photo.id === ringed));
     switch (e.key) {
       case "ArrowRight": moveTo(from + 1, e.shiftKey); break;
       case "ArrowLeft": moveTo(from - 1, e.shiftKey); break;
@@ -371,6 +378,10 @@ export default function PhotoGrid() {
     e.stopPropagation();
   };
 
+  // Behind a full-screen view. Coming back from one is a reason to take focus
+  // again: the tile it goes back to may have been deleted there.
+  const covered = useStore((s) => s.lightboxIndex !== null || s.compare !== null || developShown(s));
+
   // Follow the focused cell: scroll its row in, then move DOM focus to it — but
   // only when focus is already inside the grid, so clicking a photo and then
   // typing in the search box doesn't yank focus back. The rAF gives the
@@ -385,14 +396,16 @@ export default function PhotoGrid() {
     rowVirtualizer.scrollToIndex(row, { align: "auto" });
     // On nothing at all, when the photo that had it was deleted: the arrow
     // keys then went nowhere.
-    const st = useStore.getState();
     const adrift =
-      document.activeElement === document.body &&
-      st.lightboxIndex === null && !st.compare && !developShown(st) && !overlayOpen();
+      document.activeElement === document.body && !covered && !overlayOpen();
     if (!adrift && !root.contains(document.activeElement)) return;
-    const raf = requestAnimationFrame(() => focusedCellRef.current?.focus({ preventScroll: true }));
+    const raf = requestAnimationFrame(() => {
+      // Not from a menu that opened on the photo meanwhile, which left its
+      // arrow keys dead.
+      if (!overlayOpen()) focusedCellRef.current?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(raf);
-  }, [focusIndex, rowOfCell, rowVirtualizer]);
+  }, [focusIndex, rowOfCell, rowVirtualizer, covered]);
 
   // Back to where the grid was left — or to the photo in focus, if that has
   // changed since. Not before the rows are measured at this width: laid out at
@@ -440,6 +453,7 @@ export default function PhotoGrid() {
   }
 
   if (photos.length === 0) {
+    const typed = filter.search?.trim() ?? "";
     // One message used to cover three different situations, and was wrong in
     // two of them: an empty library has no filter to clear, and a content query
     // lives in the top bar rather than the left rail.
@@ -449,6 +463,14 @@ export default function PhotoGrid() {
           title: t("library.grid.noMatchTitle"),
           body: t("library.grid.noMatchBody"),
         }
+      : typed
+        ? {
+            // A description typed and not yet searched for by Enter. It looks at
+            // names first, and said to clear a filter when there was none.
+            icon: "search" as const,
+            title: t("library.grid.noNameMatchTitle", { query: typed }),
+            body: t("library.grid.noNameMatchBody"),
+          }
       : !isFilterEmpty(filter)
         ? {
             icon: "search" as const,
@@ -479,13 +501,26 @@ export default function PhotoGrid() {
           <div className="mt-1 text-caption leading-relaxed text-faint">{state.body}</div>
           {/* The body offers both, so the buttons do: it said "Add a folder"
               and had only Scan. */}
+          {!isFilterEmpty(filter) && (
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {typed && !filter.semantic && (
+                <button onClick={() => void runSemanticSearch(typed)} className="btn-solid">
+                  <Icon name="search" size={14} />
+                  {t("library.grid.searchByContent")}
+                </button>
+              )}
+              <button onClick={clearFilter} className="btn-solid">
+                {t("library.grid.clearFilters")}
+              </button>
+            </div>
+          )}
           {isFilterEmpty(filter) && (
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               <button onClick={() => void addFolder()} className="btn-solid">
                 <Icon name="plus" size={14} />
                 {t("library.libraryMenu.addFolder")}
               </button>
-              <button onClick={() => void runScan()} disabled={scanning !== null} className="btn-solid">
+              <button onClick={() => void runScan(undefined, true)} disabled={scanning !== null} className="btn-solid">
                 <Icon name="import" size={14} />
                 {t("library.grid.scanForNew")}
               </button>
@@ -707,7 +742,7 @@ export default function PhotoGrid() {
                       }`}
                     >
                       {p.genre && (
-                        <span className="rounded-sm bg-chip px-1 text-label text-ink backdrop-blur">
+                        <span className="shrink-0 whitespace-nowrap rounded-sm bg-chip px-1 text-label text-ink backdrop-blur">
                           {sentenceCase(tagName(p.genre))}
                         </span>
                       )}

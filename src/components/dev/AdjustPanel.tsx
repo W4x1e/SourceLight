@@ -4,7 +4,7 @@ import { comboToLabel } from "../../lib/keymap";
 import { SAT_GRADIENT, TEMP_GRADIENT, TINT_GRADIENT } from "../../lib/developCues";
 import { Icon } from "../../lib/icons";
 import { t, type Key } from "../../i18n";
-import { BAND_NAMES, DEFAULT_STACK, type Band8, type Stack } from "../../types";
+import { BAND_NAMES, DEFAULT_STACK, lensPatch, type Band8, type Stack } from "../../types";
 import CurveEditor from "../CurveEditor";
 import GradingWheels from "../GradingWheels";
 import NumberSlider from "../NumberSlider";
@@ -450,7 +450,7 @@ export default function AdjustPanel({
         open={isOpen("optics")}
         onToggle={() => toggle("optics")}
         modified={mod.optics}
-        onReset={() => apply({ lens: { distortion: 0, vignetting: 0, chromatic: 0 } }, t("develop.history.resetOptics"))}
+        onReset={() => apply(lensPatch(draft, DEFAULT_STACK.lens), t("develop.history.resetOptics"))}
       >
         {(
           [
@@ -466,7 +466,7 @@ export default function AdjustPanel({
             min={-1}
             max={1}
             step={0.01}
-            onChange={(v) => set({ lens: { ...draft.lens, [field]: v } })}
+            onChange={(v) => set(lensPatch(draft, { ...draft.lens, [field]: v }))}
             onCommit={() => commit(t(label))}
           />
         ))}

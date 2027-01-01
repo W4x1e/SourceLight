@@ -219,9 +219,10 @@ interface FacetItem {
 const asItems = (counts: FacetCount[]): FacetItem[] =>
   counts.map((c) => ({ key: c.value, label: c.value, count: c.count }));
 
-/** A list with the values left out kept on it. Their photos are gone
- *  from every count, so without this a value would vanish the moment it was
- *  excluded, leaving nothing to click to let it back in. */
+/** A list with the values chosen or left out kept on it. One left out is gone
+ *  from every count, and one chosen may have no photos under the rest of the
+ *  filter: without this either would vanish, leaving nothing to click to let
+ *  it go. */
 const withChosen = (items: FacetItem[], kept: string[]): FacetItem[] => [
   ...items,
   ...kept.filter((k) => !items.some((it) => it.key === k)).map((k) => ({ key: k, label: k, count: 0 })),
@@ -259,10 +260,17 @@ function FacetList({
   const expanded = useStore((s) => s.railExpanded[id] ?? false);
   const setRailExpanded = useStore((s) => s.setRailExpanded);
   const setExpanded = (v: boolean) => setRailExpanded(id, v);
+  const narrowed = useStore((s) => !isFilterEmpty(s.filter));
   const LIMIT = 8;
 
   if (items.length === 0) {
-    return <div className="px-2 py-1 text-caption leading-relaxed text-faint">{empty ?? t("filters.facet.noneYet")}</div>;
+    // Under a filter an empty list says nothing about the library: "No places
+    // yet" stood over a search that matched no photos.
+    return (
+      <div className="px-2 py-1 text-caption leading-relaxed text-faint">
+        {narrowed ? t("filters.facet.noneHere") : (empty ?? t("filters.facet.noneYet"))}
+      </div>
+    );
   }
 
   const shown = expanded ? items : items.slice(0, LIMIT);
@@ -442,7 +450,7 @@ export default function FilterRail() {
         <Section id="Genre" label={t("filters.section.genre")} badge={filter.genres.length + (filter.excludeGenres?.length ?? 0)}>
           <FacetList
             id="genres"
-            items={withChosen(asItems(facets?.genres ?? []), filter.excludeGenres ?? []).map((i) => ({
+            items={withChosen(asItems(facets?.genres ?? []), [...filter.genres, ...(filter.excludeGenres ?? [])]).map((i) => ({
               ...i,
               label: tagName(i.label),
             }))}
@@ -475,14 +483,18 @@ export default function FilterRail() {
             photo" — who is together — not "any of them", unlike every other
             list here. Counted only while open; see EXTRA_SECTIONS. */}
         <Section id={EXTRA_SECTIONS.people} label={t("filters.section.people")} badge={filter.personIds?.length ?? 0} defaultOpen={false}>
-          <FacetList
-            id="people"
-            items={(extra?.people ?? []).map((p) => ({ key: String(p.id), label: p.name, count: p.count }))}
-            active={(k) => (filter.personIds ?? []).includes(Number(k))}
-            onToggle={(k) => set({ personId: null, personIds: toggle(filter.personIds ?? [], Number(k)) })}
-            capitalise={false}
-            empty={extra ? t("filters.people.empty") : t("filters.facet.counting")}
-          />
+          {!extra ? (
+            <div className="px-2 py-1 text-caption text-faint">{t("filters.facet.counting")}</div>
+          ) : (
+            <FacetList
+              id="people"
+              items={extra.people.map((p) => ({ key: String(p.id), label: p.name, count: p.count }))}
+              active={(k) => (filter.personIds ?? []).includes(Number(k))}
+              onToggle={(k) => set({ personId: null, personIds: toggle(filter.personIds ?? [], Number(k)) })}
+              capitalise={false}
+              empty={t("filters.people.empty")}
+            />
+          )}
           {(filter.personIds?.length ?? 0) > 1 && (
             <div className="px-2 pt-1 text-label text-faint">{t("filters.people.allOfThem")}</div>
           )}
@@ -502,7 +514,7 @@ export default function FilterRail() {
         >
           <FacetList
             id="conditions"
-            items={withChosen(asItems(facets?.conditions ?? []), filter.excludeConditions ?? []).map((i) => ({
+            items={withChosen(asItems(facets?.conditions ?? []), [...filter.conditions, ...(filter.excludeConditions ?? [])]).map((i) => ({
               ...i,
               label: conditionName(i.label),
             }))}
@@ -609,7 +621,7 @@ export default function FilterRail() {
               <SubLabel>{t("filters.gear.body")}</SubLabel>
               <FacetList
                 id="cameras"
-                items={asItems(extra.cameras)}
+                items={withChosen(asItems(extra.cameras), filter.cameras ?? [])}
                 active={(v) => (filter.cameras ?? []).includes(v)}
                 onToggle={(v) => set({ cameras: toggle(filter.cameras ?? [], v) })}
                 capitalise={false}
@@ -618,7 +630,7 @@ export default function FilterRail() {
               <SubLabel>{t("filters.gear.lens")}</SubLabel>
               <FacetList
                 id="lenses"
-                items={asItems(extra.lenses)}
+                items={withChosen(asItems(extra.lenses), filter.lenses ?? [])}
                 active={(v) => (filter.lenses ?? []).includes(v)}
                 onToggle={(v) => set({ lenses: toggle(filter.lenses ?? [], v) })}
                 capitalise={false}
@@ -700,7 +712,7 @@ export default function FilterRail() {
           {!extra ? (
             <div className="px-2 py-1 text-caption text-faint">{t("filters.facet.counting")}</div>
           ) : extra.palette.length === 0 && (filter.palette?.length ?? 0) === 0 ? (
-            <div className="px-2 py-1 text-caption text-faint">{t("filters.palette.empty")}</div>
+            <div className="px-2 py-1 text-caption text-faint">{t(empty ? "filters.palette.empty" : "filters.facet.noneHere")}</div>
           ) : (
             <div className="grid grid-cols-2 gap-x-1 px-1 pb-1">
               {PALETTE.map((c) => {

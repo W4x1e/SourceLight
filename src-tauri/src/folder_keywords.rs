@@ -285,6 +285,10 @@ fn is_camera_name(words: &[String]) -> bool {
 
 fn is_camera_folder(name: &str) -> bool {
     let b = name.as_bytes();
+    // "2019_iceland" is a year and a place, not folder 201.
+    if name.get(..4).is_some_and(is_year) && b.get(4) == Some(&b'_') {
+        return false;
+    }
     b.len() >= 5
         && b.len() <= 12
         && b[..3].iter().all(u8::is_ascii_digit)
@@ -337,6 +341,7 @@ mod tests {
         ("2024-05 Karoo trip", &["karoo trip"]),
         ("2024-05-01 Smith wedding", &["smith wedding"]),
         ("20240501_Smith_wedding", &["smith wedding"]),
+        ("2019_Iceland", &["iceland"]),
         ("Summer 2024", &["summer"]),
         ("Iceland 2019", &["iceland"]),
         ("2019.08.14 Reykjavik", &["reykjavik"]),

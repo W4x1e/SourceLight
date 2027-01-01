@@ -43,6 +43,8 @@ export default {
   "core.msg.noPhotoOpen": "No hay ninguna foto abierta",
   "core.msg.noBackup": "No hay ninguna copia de seguridad que supere la comprobación de integridad",
   "core.msg.backupGone": "Esa copia de seguridad ya no existe: {path}",
+  "core.msg.backupIsDestination":
+    "La carpeta de la copia de seguridad es la misma en la que estás importando. Elige una en otra unidad.",
   "core.msg.schemaNewer":
     "La base de datos de la biblioteca tiene el esquema v{current}, pero esta versión solo entiende hasta v{target}: actualiza la app",
   "core.msg.updatesNotSetUp": "Las actualizaciones no están configuradas para esta versión.",

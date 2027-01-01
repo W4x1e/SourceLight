@@ -199,6 +199,34 @@ pub(super) const NO_FILTER: &str = "1 = 1";
 /// [`build_where`] returns it.
 pub(super) type Clause = (String, Vec<Value>);
 
+/// The operator and pattern that find `typed` anywhere in a name, whatever the
+/// case.
+///
+/// `LIKE` ignores case for ASCII letters only, so "émile" missed Émile and
+/// "österreich" Österreich, and it reads the `_` of a camera's `_DSC0001` as
+/// any character. Those go to `GLOB`, with both cases of each letter.
+fn text_match(typed: &str) -> (&'static str, String) {
+    if typed.is_ascii() && !typed.contains(['%', '_']) {
+        return ("LIKE", format!("%{typed}%"));
+    }
+    let mut glob = String::from("*");
+    for c in typed.chars() {
+        // One whose other case is two letters (ß, SS) stays as typed.
+        let (mut low, mut up) = (c.to_lowercase(), c.to_uppercase());
+        let lower = low.next().filter(|_| low.next().is_none()).unwrap_or(c);
+        let upper = up.next().filter(|_| up.next().is_none()).unwrap_or(c);
+        if lower != upper {
+            glob.extend(['[', lower, upper, ']']);
+        } else if matches!(c, '*' | '?' | '[') {
+            glob.extend(['[', c, ']']);
+        } else {
+            glob.push(c);
+        }
+    }
+    glob.push('*');
+    ("GLOB", glob)
+}
+
 /// Builds the WHERE clause for a filter. `skip` omits one facet's own constraint
 /// so that facet's counts stay meaningful while it is being used. `whitelist`, if
 /// given, restricts to a specific set of photo ids — how a natural-language
@@ -406,22 +434,21 @@ pub(super) fn build_where(
             // ~3 KB embedding, then each matching photo looked up by id. As a
             // condition on `p` it read every row, in every one of the rail's
             // statements.
-            let like = format!("%{s}%");
-            clauses.push(
+            let (op, pattern) = text_match(s);
+            clauses.push(format!(
                 "p.id IN (SELECT s.id FROM photos s
-                  WHERE s.filename LIKE ?
-                     OR s.caption LIKE ?
+                  WHERE s.filename {op} ?
+                     OR s.caption {op} ?
                      OR s.id IN (SELECT pt.photo_id FROM photo_tags pt
-                                  WHERE pt.tag_id IN (SELECT id FROM tags WHERE name LIKE ?))
+                                  WHERE pt.tag_id IN (SELECT id FROM tags WHERE name {op} ?))
                      OR s.id IN (SELECT pp.photo_id FROM photo_places pp
-                                  WHERE pp.place_id IN (SELECT id FROM places WHERE name LIKE ?))
+                                  WHERE pp.place_id IN (SELECT id FROM places WHERE name {op} ?))
                      OR COALESCE(s.variant_of, s.id) IN
                           (SELECT f.photo_id FROM faces f
-                            WHERE f.person_id IN (SELECT id FROM people WHERE name LIKE ?)))"
-                    .into(),
-            );
+                            WHERE f.person_id IN (SELECT id FROM people WHERE name {op} ?)))"
+            ));
             for _ in 0..5 {
-                p.push(Value::Text(like.clone()));
+                p.push(Value::Text(pattern.clone()));
             }
         }
     }
@@ -999,6 +1026,41 @@ mod tests {
             plan.contains("SEARCH") && plan.contains("idx_photos_variant_of"),
             "the copies of a photo are scanned for: {plan}"
         );
+    }
+
+    /// The search box finds accented names typed in lower case, and takes the
+    /// `_` of a camera's file names, and glob's own characters, as typed.
+    #[test]
+    fn typed_text_ignores_case_in_every_alphabet_and_has_no_wildcards() {
+        let conn = open_memory().unwrap();
+        for name in [
+            "Émile à Österreich.jpg",
+            "_DSC0001.arw",
+            "xDSC0002.arw",
+            "a[1]*.jpg",
+        ] {
+            conn.execute(
+                "INSERT INTO photos (path, filename, file_hash, indexed_at)
+                 VALUES (?1, ?1, 'h', '2026-01-01')",
+                params![name],
+            )
+            .unwrap();
+        }
+        let found = |typed: &str| -> Vec<String> {
+            let f = PhotoFilter {
+                search: Some(typed.into()),
+                ..Default::default()
+            };
+            query_photos(&conn, &f, 10, 0)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.filename)
+                .collect()
+        };
+        assert_eq!(found("émile À öster"), ["Émile à Österreich.jpg"]);
+        assert_eq!(found("_dsc"), ["_DSC0001.arw"]);
+        assert_eq!(found("é*"), [""; 0]);
+        assert_eq!(found("dsc").len(), 2);
     }
 
     /// The set a content search ranks within: the ordinary facets, and not

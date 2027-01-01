@@ -25,8 +25,8 @@ import { usePresence } from "../lib/usePresence";
  * **It ends on a report, not a toast.** Photographers format the card
  * on the strength of what the import says, so the dialog stays open on what
  * happened: a "safe to format" verdict only when every photo is in the
- * library (and on the backup, if one was asked for) and nothing else was left
- * on the card; otherwise what didn't make it, by cause, with the way to fix
+ * library (and on the backup, if one was asked for), nothing else was left
+ * on the card, and it was the whole card that was read; otherwise what didn't make it, by cause, with the way to fix
  * each — try those files again, or finish the backup.
  */
 
@@ -184,6 +184,9 @@ export default function ImportDialog() {
   }, [source, reread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const newFiles = preview ? preview.files - preview.already : 0;
+  // With nothing new there can still be a backup to make of what the library
+  // has, or the JPEG beside a raw that a shoot is waiting for.
+  const nothingToDo = newFiles === 0 && !(preview && preview.files > 0 && (backup || resumeShoot != null));
   const example = useMemo(() => {
     const l = LAYOUTS.find((x) => x.id === layout);
     const folder = (l?.example ?? "").replace("Smith wedding", jobName.trim() || t("transfer.import.exampleJob"));
@@ -235,7 +238,8 @@ export default function ImportDialog() {
               ...out,
               copied: previous.copied + out.copied,
               skipped: previous.skipped,
-              notBackedUp: [...previous.notBackedUp, ...out.notBackedUp],
+              // What was tried again went to the backup too, or is in `out`.
+              notBackedUp: [...previous.notBackedUp.filter((p) => !only?.includes(p.path)), ...out.notBackedUp],
               shootId: out.shootId ?? previous.shootId,
             }
           : out,
@@ -261,15 +265,37 @@ export default function ImportDialog() {
     }
   };
 
-  /** Copies what the import could not to the backup, from the library. */
+  /** Copies what the import could not to the backup: from the library, as its
+   *  shoot remembers it, or from the card when all of it was in the library
+   *  already and there is no shoot. */
   const finishBackup = async () => {
-    if (report?.shootId == null) return;
+    if (!report || !source || !destination) return;
     setRunning(true);
     setActivity("backup");
     try {
-      const b = await api.finishShootBackup(report.shootId);
-      setReport({ ...report, notBackedUp: b.failed });
-      void loadShoots();
+      if (report.shootId != null) {
+        const b = await api.finishShootBackup(report.shootId);
+        setReport({ ...report, notBackedUp: b.failed });
+        void loadShoots();
+        return;
+      }
+      const again = await api.importRun({
+        source,
+        destination,
+        folders: layout,
+        rename: rename ? "{yyyymmdd}_{seq}" : "",
+        job: jobName,
+        backup,
+        only: report.notBackedUp.map((p) => p.path),
+        shootId: null,
+      });
+      setReport({
+        ...report,
+        failed: [...report.failed, ...again.failed],
+        notReached: [...report.notReached, ...again.notReached],
+        notBackedUp: again.notBackedUp,
+        shootId: again.shootId,
+      });
     } catch (e) {
       toast(String(e), "error");
     } finally {
@@ -518,7 +544,7 @@ export default function ImportDialog() {
         </div>
         )}
 
-        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
           {running && report ? (
             <span className="text-label text-faint">
               {t(
@@ -544,7 +570,7 @@ export default function ImportDialog() {
                   {t("transfer.import.retry", { count: notInLibrary(report).length })}
                 </button>
               )}
-              {report.notBackedUp.length > 0 && report.shootId != null && (
+              {report.notBackedUp.length > 0 && (
                 <button onClick={() => void finishBackup()} className="btn-ghost">
                   {t("transfer.import.finishBackup")}
                 </button>
@@ -578,7 +604,7 @@ export default function ImportDialog() {
               <button
                 onClick={() => void start()}
                 className="btn-accent"
-                disabled={!source || !destination || previewing || newFiles === 0 || (!!backup && backupMissing)}
+                disabled={!source || !destination || previewing || nothingToDo || (!!backup && backupMissing)}
               >
                 {backup && backupMissing && newFiles > 0
                   ? t("transfer.import.importNoBackup", { count: newFiles })
@@ -612,6 +638,9 @@ function Report({ report, source, backup }: { report: ImportOutcome; source: str
   if (missing > 0) verdict = { text: t("transfer.import.notCopied", { count: missing, total }), tone: "danger" };
   else if (report.notBackedUp.length > 0)
     verdict = { text: t("transfer.import.notBackedUp", { count: report.notBackedUp.length }), tone: "danger" };
+  // The volume's name for a card; the path for a folder chosen by hand.
+  else if (/[\\/]DCIM[\\/]+[^\\/]/i.test(source))
+    verdict = { text: t("transfer.import.partOfCard", { source }), tone: "warn" };
   else if (left) verdict = { text: t("transfer.import.leftBehindWarning", { what: left }), tone: "warn" };
   else
     verdict = {

@@ -41,6 +41,8 @@ let analysisRun: Promise<void> | null = null;
 let analysisAgain = false;
 /** Set by Stop: ends the whole run, not just the step in progress. */
 let analysisStopped = false;
+/** Why automatic analysis last failed, so the same reason isn't repeated. */
+let lastAnalysisFailure: string | null = null;
 /** Photos described so far this run, across its batches. */
 let describedThisRun = 0;
 
@@ -56,6 +58,13 @@ export const ANALYSIS_JOB: Record<AnalysisStep, string> = {
   faces: "faces",
   descriptions: "caption",
 };
+
+/** Stops the job a step is running, keeping what it has done. */
+async function stopStep(step: AnalysisStep, get: () => State): Promise<void> {
+  if (step === "tags") get().cancelTagging();
+  else if (canCancel(ANALYSIS_JOB[step])) await cancelJob(ANALYSIS_JOB[step]).catch(() => undefined);
+}
+
 /** Remembered per machine: automatic analysis sets AI up once, not per scan. */
 const OFFERED_KEY = "northlight.autoAnalyseOffered";
 
@@ -75,7 +84,7 @@ function waitUntil(store: StoreApi<State>, pred: (s: State) => boolean): Promise
 /**
  * Whether `purpose` can run now, without asking anything. Automatic analysis
  * never configures AI behind the user's back or picks a provider: its own
- * download is `setUpAnalysisOnce`'s, and the one here — the vision model and
+ * download is `setUpAnalysis`'s, and the one here — the vision model and
  * its runtime, when missing — needs a yes already on file and an unmetered
  * connection.
  */
@@ -93,9 +102,22 @@ async function preparedFor(purpose: "search" | "tagging" | "faces" | "captions")
  * searchable" is the whole point. One download, not one per feature met
  * later. It just starts, with a toast, unless the backend says to ask first (a
  * metered connection); a "Not now" or a cancel is remembered. A download that
- * fails is tried again on the next scan.
+ * fails, or that quitting cut off, is tried again on the next scan. Analyse
+ * now (`asked`) is someone who has changed their mind: it did nothing at all
+ * after a "Not now".
  */
-async function setUpAnalysisOnce(): Promise<void> {
+async function setUpAnalysis(asked: boolean): Promise<void> {
+  const remember = () => {
+    try {
+      localStorage.setItem(OFFERED_KEY, "1");
+    } catch {
+      // Storage unavailable: asking again next time is the lesser evil.
+    }
+  };
+  if (asked) {
+    if (await ensureAi("analysis")) remember();
+    return;
+  }
   let state;
   try {
     state = await api.ensureAiReady("analysis", false);
@@ -103,20 +125,11 @@ async function setUpAnalysisOnce(): Promise<void> {
     return;
   }
   if (state.ready || state.blocked || state.needs.length === 0) return;
-  const remember = (on: boolean) => {
-    try {
-      if (on) localStorage.setItem(OFFERED_KEY, "1");
-      else localStorage.removeItem(OFFERED_KEY);
-    } catch {
-      // Storage unavailable: asking again next time is the lesser evil.
-    }
-  };
   try {
     if (localStorage.getItem(OFFERED_KEY) === "1") return;
   } catch {
     // As above.
   }
-  remember(true);
   const size = downloadSize(state.needs.reduce((sum, r) => sum + r.approxMb, 0));
   if (state.askFirst) {
     const agreed = await confirm({
@@ -125,16 +138,18 @@ async function setUpAnalysisOnce(): Promise<void> {
       confirmLabel: t("store.aiOffer.confirm"),
       cancelLabel: t("store.dialog.notNow"),
     });
-    if (!agreed) return;
+    if (!agreed) return remember();
   } else {
     toast(t("store.aiOffer.settingUp", { size }), "info");
   }
   try {
     await api.ensureAiReady("analysis", true);
+    // Only now, not before it began: the app closing part-way left it down as
+    // settled, and nothing was ever analysed.
+    remember();
   } catch (e) {
-    if (isCancelled(e)) return;
+    if (isCancelled(e)) return remember();
     toast(errorText(e), "error");
-    remember(false);
   }
 }
 
@@ -174,14 +189,18 @@ function stopWatchingPower() {
  */
 /** One pass. Resolves true when descriptions are still waiting and the last
  *  batch made progress, so the caller runs another pass. `force` is someone
- *  pressing Analyse now: it runs even on battery. */
+ *  pressing Analyse now: it runs even on battery, and its `first` pass asks
+ *  about what is not set up. */
 async function runAnalysis(
   set: (partial: Partial<State>) => void,
   get: () => State,
   store: StoreApi<State>,
   force = false,
+  first = true,
 ): Promise<boolean> {
-  const auto = get().autoSteps;
+  // Read as each step comes up, not once: a pass over a large library runs for
+  // hours, and a step switched off meanwhile still ran.
+  const wanted = (name: AutoStep) => get().autoSteps[name];
   set({ heldForPower: false });
   // The vision model is seconds of GPU a photo: a laptop describing its
   // library on battery would be flat by the end of it. Its passes wait for the
@@ -204,12 +223,20 @@ async function runAnalysis(
     // Stopped while waiting, or by the step before: nothing more starts. A
     // stopped step returned normally, so the run went straight on.
     if (analysisStopped) return false;
+    // Switched off while it waited its turn: the steps after it still run.
+    if (name in get().autoSteps && !wanted(name as AutoStep)) return true;
     set({ autoAnalysis: name });
     try {
       await run();
       return !analysisStopped;
     } catch (e) {
-      if (!isCancelled(e)) console.error(`automatic ${name} failed`, e);
+      if (isCancelled(e)) return false;
+      console.error(`automatic ${name} failed`, e);
+      // Said once, not on every launch and import: a model that no longer runs
+      // left photos unsearchable with nothing to say why.
+      const why = errorText(e);
+      if (why !== lastAnalysisFailure) toast(why, "error");
+      lastAnalysisFailure = why;
       return false;
     }
   };
@@ -252,31 +279,43 @@ async function runAnalysis(
     if (!(await step("palette", () => api.readPalettes()))) return false;
   }
 
-  const toIndex = auto.search ? await api.searchIndexStatus().catch(() => 0) : 0;
-  const faces = auto.faces ? facesBacklog(await api.facesStatus().catch(() => null)) : 0;
-  if (toIndex > 0 || faces > 0) await setUpAnalysisOnce();
+  const toIndex = wanted("search") ? await api.searchIndexStatus().catch(() => 0) : 0;
+  const faces = wanted("faces") ? facesBacklog(await api.facesStatus().catch(() => null)) : 0;
+  if (toIndex > 0 || faces > 0) await setUpAnalysis(force && first);
   if (analysisStopped) return false;
 
   if (toIndex > 0 && (await preparedFor("search"))) {
     // A search model that won't load fails its own step, not the ones after it.
     await step("search", () => api.indexForSearch());
     if (analysisStopped) return false;
+    // The index is what a burst is found by.
+    void get().restack(true);
   }
 
   // Tags only under a provider the user has already chosen: asking the backend
   // whether tagging is ready would otherwise pick one for them.
   await get().refreshAi();
   const ai = get().ai;
-  if (auto.tags && ai?.configured && ai.provider !== "none" && (get().facets?.untagged ?? 0) > 0) {
+  if (wanted("tags") && ai?.configured && ai.provider !== "none" && (await api.taggingStatus().catch(() => 0)) > 0) {
     if (!(ai.provider === "vision" && (await waitForPower())) && (await prepare("tags", "tagging"))) {
-      if (!(await step("tags", () => api.startTagging()))) return false;
+      const tag = async () => {
+        // Marked from here, as `runTagging` does, not from the first progress
+        // event: Tag now pressed before that ran a second pass over the photos.
+        set({ tagging: { phase: "loading", current: 0, total: 0, message: t("store.tagging.preparing") } });
+        try {
+          await api.startTagging();
+        } finally {
+          set({ tagging: null });
+        }
+      };
+      if (!(await step("tags", tag))) return false;
       await get().reload();
       void learnTagNames(get().facets, true);
     }
   }
 
   if (
-    auto.faces &&
+    wanted("faces") &&
     facesBacklog(await api.facesStatus().catch(() => null)) > 0 &&
     (await preparedFor("faces"))
   ) {
@@ -290,7 +329,7 @@ async function runAnalysis(
   // fetches the model, as a rule. Not always: with a yes on file and an
   // unmetered connection, whatever is missing downloads right here — on an
   // install upgraded from Ollama, the llama.cpp runtime and the model both.
-  if (auto.descriptions && ai?.provider === "vision") {
+  if (wanted("descriptions") && ai?.provider === "vision") {
     const before = await api.captionStatus().catch(() => 0);
     if (before > 0 && !(await waitForPower()) && (await prepare("descriptions", "captions"))) {
       // Counted again each batch, so photos imported during the run join the total.
@@ -400,6 +439,8 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
   setAutoStep: (step, on) => {
     set({ autoSteps: { ...get().autoSteps, [step]: on } });
     if (on) void get().analyseNewPhotos();
+    // Off stops it if it is running now; the steps after it carry on.
+    else if (analysisRun && get().autoAnalysis === step) void stopStep(step, get);
   },
   holdOnBattery: true,
   setHoldOnBattery: (on) => {
@@ -419,11 +460,17 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     analysisStopped = true;
     analysisAgain = false;
     const step = get().autoAnalysis;
-    if (step === "tags") get().cancelTagging();
-    else if (step && canCancel(ANALYSIS_JOB[step])) await cancelJob(ANALYSIS_JOB[step]).catch(() => undefined);
+    if (step) await stopStep(step, get);
   },
   analyseNewPhotos: async (force = false) => {
     if (!force && !get().autoAnalyse) return;
+    // A run told to stop can take a while to end: it waits for Develop to
+    // close. Joining it did nothing at all, so off and on again left new
+    // photos unanalysed until the next scan.
+    if (analysisRun && analysisStopped) {
+      await analysisRun.catch(() => undefined);
+      return get().analyseNewPhotos(force);
+    }
     if (analysisRun) {
       analysisAgain = true;
       return analysisRun;
@@ -432,11 +479,13 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     describedThisRun = 0;
     analysisRun = (async () => {
       try {
+        let first = true;
         do {
           analysisAgain = false;
           // Another pass while descriptions remain, unless automatic
           // analysis was switched off in the meantime.
-          if ((await runAnalysis(set, get, store, force)) && (force || get().autoAnalyse)) analysisAgain = true;
+          if ((await runAnalysis(set, get, store, force, first)) && (force || get().autoAnalyse)) analysisAgain = true;
+          first = false;
         } while (analysisAgain && !analysisStopped);
       } finally {
         set({ autoAnalysis: null, describeRun: null });
@@ -450,6 +499,8 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     // Set up whatever tagging needs first, rather than disabling the button
     // until someone finds Settings and does it by hand.
     if (!(await ensureAi("tagging"))) return;
+    // Automatic analysis got there first: its pass is the same photos.
+    if (get().tagging) return;
     set({
       error: null,
       tagging: { phase: "loading", current: 0, total: 0, message: t("store.tagging.preparing") },
@@ -482,6 +533,8 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     // AI setup is asked for before anything is reset, so declining it leaves
     // the library exactly as it was rather than queued with nothing running.
     if (!(await ensureAi("tagging"))) return;
+    // A pass under way would tag its own list and leave the photos reset here.
+    await waitUntil(store, (s) => s.tagging === null);
     try {
       await api.resetTagging();
     } catch (e) {
@@ -497,6 +550,7 @@ export const createAiSlice: Slice<AiSlice> = (set, get, store) => ({
     set({ error: null });
     try {
       await api.indexForSearch();
+      void get().restack(true);
     } catch (e) {
       set({ error: String(e) });
     }

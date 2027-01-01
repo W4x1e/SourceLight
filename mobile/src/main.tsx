@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import ReactDOM from "react-dom/client";
-import { resolveLocale, setLocale } from "../../src/i18n";
+import { onLocaleChange, textVersion } from "../../src/i18n";
 import App from "./App";
+import { applyLanguage } from "./language";
 import "./styles.css";
 
 // The real system-bar insets on Android (MainActivity.kt), as CSS variables
@@ -23,12 +24,21 @@ applyInsets();
 window.addEventListener("sourcelight-insets", applyInsets);
 window.addEventListener("resize", applyInsets);
 
-// The phone's own language, from the system. The desktop's translations are
-// shared; strings not yet translated fall back to English.
-void setLocale(resolveLocale("system")).finally(() => {
+/** Re-renders everything when the language changes, as the desktop's does
+ *  (src/main.tsx). */
+function LocaleRoot() {
+  useSyncExternalStore(onLocaleChange, textVersion);
+  return <App />;
+}
+
+// The phone's own language unless one was chosen in the sync sheet, and the
+// phone's still when it changes while the app runs.
+window.addEventListener("languagechange", () => void applyLanguage());
+
+void applyLanguage().finally(() => {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
-      <App />
+      <LocaleRoot />
     </React.StrictMode>,
   );
 });

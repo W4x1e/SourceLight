@@ -18,7 +18,7 @@ export interface KeywordsSlice {
   setShowAiKeywords: (on: boolean) => Promise<void>;
   addTagToSelection: (name: string) => Promise<void>;
   /** Puts a keyword on these photos, or takes it off. */
-  setKeywordOn: (ids: number[], name: string, on: boolean) => Promise<void>;
+  setKeywordOn: (ids: number[], name: string, on: boolean) => Promise<boolean>;
   /** Turns folder names into keywords: one library folder's photos,
    *  one shoot's, or (both null) every photo. Says what it did in a toast. */
   addFolderKeywords: (folderId: number | null, shootId: number | null) => Promise<void>;
@@ -54,14 +54,17 @@ export const createKeywordsSlice: Slice<KeywordsSlice> = (set, get) => ({
   },
 
   setKeywordOn: async (ids, name, on) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
+    let done = true;
     try {
       if (on) await api.addTag(ids, name, "subject");
       else await api.removeTag(ids, name);
     } catch (e) {
+      done = false;
       toast(String(e), "error");
     }
     await Promise.all([get().refreshPhotos(ids), get().loadKeywords()]);
+    return done;
   },
 
   addFolderKeywords: async (folderId, shootId) => {
@@ -155,7 +158,8 @@ export const createKeywordsSlice: Slice<KeywordsSlice> = (set, get) => ({
         ? { ...f, subjects: swap(f.subjects), excludeSubjects: swap(f.excludeSubjects ?? []) }
         : f;
     set({ filter: follow(get().filter), committedFilter: follow(get().committedFilter) });
-    await Promise.all([get().loadKeywords(), get().reload()]);
+    // The saved views in memory still held the old name, and showed nothing.
+    await Promise.all([get().loadKeywords(), get().loadSmartCollections(), get().reload()]);
     return true;
   },
 

@@ -13,7 +13,8 @@ const TAP_SLOP = 10;
  * Sliders): a hairline track that fills from where the control rests to the
  * thumb, a tick at the rest of a two-way control, and the label and value in
  * white once it has moved. Dragging near the rest snaps onto it; a double
- * tap anywhere on the row puts it back, as one change (`now`).
+ * tap anywhere on the row puts it back, as one change (`now`). The arrow keys
+ * don't snap: their first step would never get away from the rest.
  */
 export default function Slider({
   label,
@@ -53,7 +54,9 @@ export default function Slider({
   // Where the finger went down, and the last tap, for telling a double tap.
   const press = useRef<{ x: number; y: number } | null>(null);
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const byKey = useRef(false);
   const onPointerDown = (e: React.PointerEvent) => {
+    byKey.current = false;
     press.current = { x: e.clientX, y: e.clientY };
   };
   const onPointerUp = (e: React.PointerEvent) => {
@@ -71,6 +74,7 @@ export default function Slider({
   return (
     <label
       className={`slider phone-slider block py-1 ${min < 0 && max > 0 ? "slider-bipolar" : ""} ${gradient ? "slider-graded" : ""}`}
+      onKeyDown={() => (byKey.current = true)}
       onPointerDown={onPointerDown}
       onPointerUp={onPointerUp}
       onPointerCancel={() => (press.current = null)}
@@ -87,7 +91,7 @@ export default function Slider({
         value={value}
         onChange={(e) => {
           const v = Number(e.target.value);
-          onChange(Math.abs(v - resetTo) <= span * SNAP ? resetTo : v);
+          onChange(!byKey.current && Math.abs(v - resetTo) <= span * SNAP ? resetTo : v);
         }}
         className="slider-track block w-full"
         style={track}

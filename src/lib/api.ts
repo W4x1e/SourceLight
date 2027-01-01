@@ -62,6 +62,7 @@ async function unwrap<T, E>(
 
 export const api = {
   checkForUpdate: () => unwrap(commands.checkForUpdate()),
+  downloadUpdate: () => unwrap(commands.downloadUpdate()),
   installUpdate: () => unwrap(commands.installUpdate()),
   quitApp: () => commands.quitApp(),
   /** Answers `quit-requested` with "stay open" (see `lib/quitGuard.ts`). */
@@ -147,7 +148,8 @@ export const api = {
   /** Deletes photos whatever their flag — only ever after the confirmation in
    *  `store.deletePhotos`. */
   deletePhotos: (photoIds: number[]) => unwrap(commands.deletePhotos(photoIds)),
-  scanLibrary: (path: string) => unwrap(commands.scanLibrary(path)),
+  scanLibrary: (path: string, retryFailed: boolean) =>
+    unwrap(commands.scanLibrary(path, retryFailed)),
 
   /** `request` marks a grid load, which the catalogue stops working on once a
    *  newer one is asked for. */
@@ -198,8 +200,10 @@ export const api = {
   moveInCollection: (collectionId: number, photoIds: number[], before: number | null) =>
     unwrap(commands.moveInCollection(collectionId, photoIds, before)),
   /** What the photos in view say about how they were made. */
-  insights: (filter: PhotoFilter) => unwrap(commands.insights(filter)),
-  lensKeywords: (filter: PhotoFilter, lenses: string[]) => unwrap(commands.lensKeywords(filter, lenses)),
+  /** `similar`: the photos of a Similar view, in place of what the filter lets through. */
+  insights: (filter: PhotoFilter, similar: number[] | null) => unwrap(commands.insights(filter, similar)),
+  lensKeywords: (filter: PhotoFilter, similar: number[] | null, lenses: string[]) =>
+    unwrap(commands.lensKeywords(filter, similar, lenses)),
   /** Photos in view by month, or by day between two dates. */
   timeline: (filter: PhotoFilter, dayFrom: string | null, dayTo: string | null) =>
     unwrap(commands.timeline(filter, dayFrom, dayTo)),
@@ -361,6 +365,8 @@ export const api = {
   localVlmStorage: () => unwrap(commands.localVlmStorage()),
   /** Turns detailed descriptions off and deletes the runtime and its models. */
   removeLocalVlm: () => unwrap(commands.removeLocalVlm()),
+  /** How many photos still need tagging, whatever the grid is filtered to. */
+  taggingStatus: () => unwrap(commands.taggingStatus()),
   /** How many photos still need a caption (the captioning job's denominator). */
   captionStatus: () => unwrap(commands.captionStatus()),
   /** Captions every uncaptioned photo with the configured VLM; progress on the

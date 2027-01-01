@@ -121,7 +121,7 @@ pub(crate) fn import_lut(
     if !name.to_ascii_lowercase().ends_with(".cube") {
         return Err("only .cube LUTs are supported".into());
     }
-    let text = std::fs::read_to_string(src).map_err(err)?;
+    let text = develop::lut::read_text(src).map_err(err)?;
     // Validate before storing, so a broken file never lands in the library.
     develop::lut::CubeLut::parse(&text).map_err(err)?;
 
@@ -184,6 +184,13 @@ fn installed_lut_names(dir: &std::path::Path) -> Vec<String> {
     }
     out.sort_by_key(|n| n.to_lowercase());
     out
+}
+
+/// Whether the LUTs folder holds a `.cube` of this name.
+pub(crate) fn lut_installed(state: &AppState, name: &str) -> bool {
+    installed_lut_names(&ensure_luts_dir(state))
+        .iter()
+        .any(|n| n == name)
 }
 
 /// Lists the installed LUTs (every `.cube` in the LUTs folder), name-sorted.

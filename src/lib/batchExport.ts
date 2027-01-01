@@ -73,6 +73,8 @@ export async function sendToPhone(req: Omit<BatchRequest, "directory" | "subfold
     const queued = await api.phoneOutboxQueue(directory);
     if (queued > 0) toast(t("transfer.phone.sent", { count: queued }), batchSucceeded(outcome) ? "success" : "error");
     else toast(summary, "error");
+    const tooLarge = outcome.written - queued;
+    if (tooLarge > 0) toast(t("transfer.phone.tooLarge", { count: tooLarge }), "error");
   } catch (e) {
     toast(t("transfer.export.failed", { error: String(e) }), "error");
   }

@@ -135,10 +135,16 @@ export const editFrameUrl = (
   stack: object,
   /** Zoomed in: `k` times the size that fits, around (`cx`, `cy`), each 0
    *  to 1 across the framed photo. */
-  view?: { k: number; cx: number; cy: number },
+  view?: { k: number; cx: number; cy: number } | null,
+  /** Uncropped, for the Crop tool. */
+  whole = false,
 ) =>
   convertFileSrc(`${width}x${height}.${quality}.${base64url(JSON.stringify(stack))}`, "editframe") +
-  (view ? `?k=${view.k.toFixed(4)}&cx=${view.cx.toFixed(5)}&cy=${view.cy.toFixed(5)}` : "");
+  (view
+    ? `?k=${view.k.toFixed(4)}&cx=${view.cx.toFixed(5)}&cy=${view.cy.toFixed(5)}${whole ? "&whole=1" : ""}`
+    : whole
+      ? "?whole=1"
+      : "");
 
 function base64url(text: string): string {
   let binary = "";
@@ -176,7 +182,9 @@ export const api = {
     invoke<{ ids: number[]; ranked: boolean }>("library_search", { filter: JSON.stringify(filter) }),
   forget: () => invoke<void>("forget"),
   tracks: () => invoke<Tracks>("tracks"),
-  trackStart: () => invoke<TrackStatus>("track_start"),
+  /** `notice` words Android's notification while it records. */
+  trackStart: (notice: { channel: string; title: string; text: string; stoppedTitle: string; stoppedText: string }) =>
+    invoke<TrackStatus>("track_start", { notice }),
   trackStop: (name: string) => invoke<Tracks>("track_stop", { name }),
   /** Scans a QR code with the camera (mobile/plugins/qr-scan). Null when
    *  the person backs out. */

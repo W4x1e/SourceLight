@@ -20,7 +20,7 @@ import PhotoMeta from "./PhotoMeta";
 function Mixed() {
   return (
     <span
-      className="rounded-sm bg-raised px-1 py-px text-label font-medium text-faint"
+      className="whitespace-nowrap rounded-sm bg-raised px-1 py-px text-label font-medium text-faint"
       title={t("library.selection.mixedTooltip")}
     >
       {t("library.selection.mixed")}
@@ -117,6 +117,18 @@ export default function SelectionPanel() {
   const rating = useMemo(() => uniformity(chosen.map((p) => p.rating)), [chosen]);
   const flag = useMemo(() => uniformity(chosen.map((p) => p.flag)), [chosen]);
   const colorLabel = useMemo(() => uniformity(chosen.map((p) => p.colorLabel)), [chosen]);
+
+  /** Takes a keyword off, from everything selected as the rest of this panel
+   *  acts: from the one photo shown, the others kept it unseen. The tagger's
+   *  own is turned down for the photo it was suggested for. */
+  const takeOff = async (keyword: string, suggested: boolean) => {
+    const ids = suggested && focus ? [focus.id] : selectedIds;
+    // Said only for the whole selection, so it is what is counted.
+    const had = chosen.filter((p) => p.subjects.includes(keyword)).length;
+    if ((await setKeywordOn(ids, keyword, false)) && ids.length > 1) {
+      toast(t("library.selection.takenOffMany", { count: had, keyword: sentenceCase(tagName(keyword)) }), "success");
+    }
+  };
   // Room for the panel to keep its slot with nothing selected.
   const roomy = useWindowWidth() >= 1180;
 
@@ -208,10 +220,11 @@ export default function SelectionPanel() {
         </div>
       )}
 
-      {/* Rate & flag */}
+      {/* Rate & flag. The flags drop to a row of their own when both are mixed:
+          side by side, the two notes pushed Reject out of the panel. */}
       <div className="border-b border-line/60 px-4 py-3.5">
         <div className="section-label px-0 pb-2">{t("library.selection.rateAndFlag")}</div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 text-lg">
             {[1, 2, 3, 4, 5].map((n) => (
               <button
@@ -231,24 +244,25 @@ export default function SelectionPanel() {
             ))}
           </div>
           {rating.kind === "mixed" && <Mixed />}
-          <div className="flex-1" />
-          {flag.kind === "mixed" && <Mixed />}
-          <button
-            onClick={() => void flagSelection(toggleTarget(flag, 1))}
-            aria-pressed={flag.kind === "uniform" && flag.value === 1}
-            className={`icon-chip ${flag.kind === "uniform" && flag.value === 1 ? "seg-on text-positive" : ""}`}
-            title={count === 1 ? t("library.photoMenu.pick") : t("library.selection.pickAll", { count })}
-          >
-            <Icon name="flag" size={17} />
-          </button>
-          <button
-            onClick={() => void flagSelection(toggleTarget(flag, -1))}
-            aria-pressed={flag.kind === "uniform" && flag.value === -1}
-            className={`icon-chip ${flag.kind === "uniform" && flag.value === -1 ? "seg-on text-danger" : ""}`}
-            title={count === 1 ? t("library.photoMenu.reject") : t("library.selection.rejectAll", { count })}
-          >
-            <Icon name="flag-off" size={17} />
-          </button>
+          <div className="ml-auto flex items-center gap-2">
+            {flag.kind === "mixed" && <Mixed />}
+            <button
+              onClick={() => void flagSelection(toggleTarget(flag, 1))}
+              aria-pressed={flag.kind === "uniform" && flag.value === 1}
+              className={`icon-chip ${flag.kind === "uniform" && flag.value === 1 ? "seg-on text-positive" : ""}`}
+              title={count === 1 ? t("library.photoMenu.pick") : t("library.selection.pickAll", { count })}
+            >
+              <Icon name="flag" size={17} />
+            </button>
+            <button
+              onClick={() => void flagSelection(toggleTarget(flag, -1))}
+              aria-pressed={flag.kind === "uniform" && flag.value === -1}
+              className={`icon-chip ${flag.kind === "uniform" && flag.value === -1 ? "seg-on text-danger" : ""}`}
+              title={count === 1 ? t("library.photoMenu.reject") : t("library.selection.rejectAll", { count })}
+            >
+              <Icon name="flag-off" size={17} />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -360,9 +374,15 @@ export default function SelectionPanel() {
                     </button>
                   )}
                   <button
-                    onClick={() => void setKeywordOn([focus.id], s, false)}
+                    onClick={() => void takeOff(s, suggested)}
                     className="chip-x"
-                    title={suggested ? t("library.selection.declineTitle") : t("library.selection.takeOffTitle")}
+                    title={
+                      suggested
+                        ? t("library.selection.declineTitle")
+                        : count > 1
+                          ? t("library.selection.takeOffManyTitle", { count })
+                          : t("library.selection.takeOffTitle")
+                    }
                     aria-label={t("library.selection.removeTag", { tag: tagName(s) })}
                   >
                     <Icon name="close" size={11} strokeWidth={2.4} />

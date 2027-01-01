@@ -16,6 +16,10 @@
 # an unverified fetch over the network is a supply chain, whether or not anyone
 # calls it one. A file that fails is deleted rather than left to be picked up
 # by the next run.
+#
+# Exits 0 with every file in place, 1 when one is not what the manifest says
+# (or anything else is wrong), and 3 when files are only missing because they
+# could not be downloaded: CI then runs every other test before it fails.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,7 +44,18 @@ digest() {
   fi
 }
 
-have=0 got=0 failed=0
+# Whether curl's failure, given its exit code and the HTTP status, means the
+# site itself is not answering, so the other files would fail the same way: no
+# such host, no connection, a stall, a TLS or network error, or a server error.
+site_down() {
+  case "$1" in
+    5|6|7|16|28|35|52|55|56|92) return 0 ;;
+    22) case "$2" in 429|5??) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
+have=0 got=0 missing=0 mismatched=0 down=""
 while IFS=$'\t' read -r name size sha url; do
   # Skip comments and blank lines.
   case "${name:-}" in ''|\#*) continue ;; esac
@@ -51,11 +66,25 @@ while IFS=$'\t' read -r name size sha url; do
     continue
   fi
 
+  # Every sample is on one site. Once it has failed to answer three times,
+  # trying it again for each of the others only makes the outage take longer.
+  if [ -n "$down" ]; then
+    echo "skipping $name: the site is not answering"
+    missing=$((missing + 1))
+    continue
+  fi
+
   printf 'fetching %s (%s MB)... ' "$name" "$((size / 1048576))"
-  if ! curl -fsSL --retry 3 --retry-delay 2 -o "$out.part" "$url"; then
-    echo "download failed"
+  # Ten seconds to connect, and no more than thirty at under 10 KB/s: a dead
+  # site is given up on in under two minutes, and a slow one is not.
+  code=0
+  http=$(curl -fsSL --retry 2 --retry-delay 2 --retry-max-time 90 --connect-timeout 10 \
+    --speed-limit 10240 --speed-time 30 -w '%{http_code}' -o "$out.part" "$url") || code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "download failed (curl $code, HTTP $http)"
     rm -f "$out.part"
-    failed=$((failed + 1))
+    missing=$((missing + 1))
+    if site_down "$code" "$http"; then down=1; fi
     continue
   fi
 
@@ -67,7 +96,7 @@ while IFS=$'\t' read -r name size sha url; do
     echo "  The upstream file changed, or the download was tampered with." >&2
     echo "  Verify the source before updating the manifest." >&2
     rm -f "$out.part"
-    failed=$((failed + 1))
+    mismatched=$((mismatched + 1))
     continue
   fi
 
@@ -78,5 +107,6 @@ while IFS=$'\t' read -r name size sha url; do
   got=$((got + 1))
 done < <(sed "s/[[:space:]]*$//" "$manifest")
 
-echo "raw fixtures: $have cached, $got fetched, $failed failed -> $dest"
-[ "$failed" -eq 0 ]
+echo "raw fixtures: $have cached, $got fetched, $missing not downloaded, $mismatched with the wrong digest -> $dest"
+[ "$mismatched" -eq 0 ] || exit 1
+[ "$missing" -eq 0 ] || exit 3

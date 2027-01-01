@@ -10,7 +10,6 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, fileUrl, fullUrl } from "../lib/api";
 import { useEditedPath } from "../lib/useEditedPath";
 import { keepingVerdicts, useStore, type PhotoPatch } from "../store";
-import { sameIds } from "../lib/gridRows";
 import { errorText } from "../lib/aiReady";
 import { toast } from "../lib/dialogs";
 import { Icon } from "../lib/icons";
@@ -66,7 +65,6 @@ export default function Lightbox() {
   const index = useStore((s) => s.lightboxIndex) ?? 0;
   const openLightbox = useStore((s) => s.openLightbox);
   const lightboxGoTo = useStore((s) => s.lightboxGoTo);
-  const reload = useStore((s) => s.reload);
   const openDevelop = useStore((s) => s.openDevelop);
   const findSimilar = useStore((s) => s.findSimilar);
   const compareApply = useStore((s) => s.compareApply);
@@ -87,20 +85,18 @@ export default function Lightbox() {
     // the Lightbox vanished and left every key dead. The grid reloads; the
     // Lightbox keeps its photo and its neighbours.
     const st = useStore.getState();
-    if (!st.lightboxSet) useStore.setState({ lightboxSet: st.searchResults ?? st.photos });
-    void reload();
-    const set = useStore.getState().lightboxSet;
-    if (!set) return;
-    void keepingVerdicts(async (land) => {
-      const fresh = await api.getPhotosByIds(set.map((p) => p.id));
-      const byId = new Map(land(fresh).map((p) => [p.id, p]));
-      // Only if the Lightbox is still on this set.
+    const stepping = st.lightboxSet ?? st.searchResults ?? st.photos;
+    const shown = stepping[st.lightboxIndex ?? -1];
+    if (!shown) return;
+    if (!st.lightboxSet) useStore.setState({ lightboxSet: stepping });
+    // This photo's row alone: one tag used to ask for all 20,000 again, twice.
+    void st.refreshPhotos([shown.id]);
+    keepingVerdicts(async (land) => {
+      const [fresh] = land(await api.getPhotosByIds([shown.id]));
       const now = useStore.getState().lightboxSet;
-      if (now && sameIds(now, set)) {
-        useStore.setState({ lightboxSet: now.map((p) => byId.get(p.id) ?? p) });
-      }
-    });
-  }, [reload]);
+      if (fresh && now) useStore.setState({ lightboxSet: now.map((p) => (p.id === fresh.id ? fresh : p)) });
+    }).catch((e) => console.error("could not refresh the photo", e));
+  }, []);
 
   // Verdicts patch in place instead. Reloading here re-ran the active filter,
   // and `index` points into that list: rating a 1 while filtered to `minRating`

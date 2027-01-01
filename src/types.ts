@@ -219,8 +219,9 @@ const NO_SHARE: ToneShare = { added: 0, left: null };
 
 export const DEFAULT_STACK: Stack = {
   // `CURRENT_VERSION` in develop/stack.rs: 2 opens at the camera's brightness,
-  // 3 balances by temperature, 4 reads the mixer's hues in OkLCh.
-  version: 4,
+  // 3 balances by temperature, 4 reads the mixer's hues in OkLCh, 5 fills the
+  // frame when distortion is corrected.
+  version: 5,
   exposure: 0,
   warmth: 0,
   tint: 0,
@@ -281,6 +282,18 @@ export const DEFAULT_STACK: Stack = {
   lut: { name: "", intensity: 1 },
   preset: { id: "", amount: 1, tone: [NO_SHARE, NO_SHARE, NO_SHARE, NO_SHARE] },
 };
+
+/**
+ * The change that gives `stack` the lens corrections `lens`. An edit made
+ * before a distortion correction filled the frame (version 4) does so from the
+ * moment its distortion is at 0, where both show the same picture; until then
+ * it keeps the picture it had. As `EditStack::sanitised` does when an edit is
+ * loaded: this is for the page's own copy, which a slider moves further.
+ */
+export function lensPatch(stack: Stack, lens: Lens): Partial<Stack> {
+  const atZero = stack.lens.distortion === 0 || lens.distortion === 0;
+  return stack.version === 4 && atZero ? { version: 5, lens } : { lens };
+}
 
 /**
  * Written out field by field rather than spread over the defaults: a spread

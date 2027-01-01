@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromView, orientedAspect, toView, transform } from "./cropView";
+import { fromView, orientedAspect, toView, transform, turnedBy } from "./cropView";
 
 const geom = (over: Partial<{ crop: { x: number; y: number; width: number; height: number }; straighten: number; quarterTurns: number; flip: boolean }> = {}) => ({
   crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 },
@@ -81,4 +81,25 @@ it("matches the develop pass's transform", () => {
   t.m.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 5));
   expect(t.c[0]).toBeCloseTo(0.45, 6);
   expect(t.c[1]).toBeCloseTo(0.475, 6);
+});
+
+/** Rotate right turned a flipped photo left, and left right. */
+it("turns the photo the way the button says, flipped or not", () => {
+  const crop = { x: 0, y: 0, width: 1, height: 1 };
+  const at = (g: ReturnType<typeof geom>, x: number, y: number) => {
+    const { m, c } = transform(g, ASPECT);
+    return [m[0]! * (x - 0.5) + m[1]! * (y - 0.5) + c[0]!, m[2]! * (x - 0.5) + m[3]! * (y - 0.5) + c[1]!];
+  };
+  for (const flip of [false, true]) {
+    for (const quarterTurns of [0, 1, 2, 3]) {
+      const g = geom({ crop, quarterTurns, flip });
+      const top = at(g, 0.5, 0);
+      const right = at({ ...g, quarterTurns: turnedBy(g, 1) }, 1, 0.5);
+      const left = at({ ...g, quarterTurns: turnedBy(g, -1) }, 0, 0.5);
+      for (const i of [0, 1]) {
+        expect(right[i]).toBeCloseTo(top[i]!, 5);
+        expect(left[i]).toBeCloseTo(top[i]!, 5);
+      }
+    }
+  }
 });
